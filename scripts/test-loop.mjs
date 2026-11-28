@@ -200,11 +200,15 @@ const GAME = [[7, 7], [8, 7], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], 
     };
   });
   const row8 = rows.find((r) => r.i === 8);
-  report("3 复盘只有一个面:曲线就是时间线、手数跳转、威胁 → 落点 → 惩罚 → 替代,证据分层可见",
-    closedSide && !!row8 && row8.tier === "tier-hard" && /可证明|proven/.test(side.head) && modalCount === 0 && side.curveShown
-      && !side.hidden && side.cur === "8" && side.lines.length === 4 && /G8|L8/.test(side.lines[0]) && /K7/.test(side.lines[1]) && /G8|L8/.test(side.lines[3])
+  // v3.3:解释收成一两句人话,「哪里」画在棋盘上(实心点 = 更好的一手 · 红圈 = 对手的落点 · 细线 = 威胁);
+  // 坐标关着时不报坐标,也不再挂「可证明」这类档名 —— 确定性由实心芯片(tier-hard)表达
+  const marks = await page.evaluate(() => window.GobanReview.marks(8));
+  report("3 复盘只有一个面:曲线就是时间线、手数跳转、一两句解释 + 棋盘上的标记,证据分层靠实心 / 空心",
+    closedSide && !!row8 && row8.tier === "tier-hard" && !/可证明|proven|引擎|engine/i.test(side.head + side.lines.join("")) && modalCount === 0 && side.curveShown
+      && !side.hidden && side.cur === "8" && side.lines.length >= 1 && side.lines.length <= 2 && !/[A-O]\d/.test(side.lines.join(""))
+      && !!marks && marks.firm && !!marks.punish && marks.punish.r === 7 && (marks.punish.c === 6 || marks.punish.c === 11) && !!marks.line
       && !side.actionsHidden && side.pos === "8 / 9",
-    JSON.stringify({ rows, side, modalCount, errs: page.__errors }));
+    JSON.stringify({ rows, side, marks, modalCount, errs: page.__errors }));
   await page.close();
 }
 

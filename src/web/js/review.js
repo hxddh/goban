@@ -41,7 +41,8 @@
    * @param {(n:number) => string[][]} d.boardAfter
    * @param {(n:number) => object|null} d.winLineAt
    * @param {(pre:string[][], color:string, played:object) => object|null} d.coachFacts
-   * @param {(board:string[][], me:string) => number} d.evaluateBoard
+   * @param {(board:string[][], me:string) => number} d.evaluateBoard 曲线用的局面评估(v3.3 起是 C3 的)
+   * @param {(board:string[][], me:string, toMove:string) => number} [d.searchScore] 引擎比较的分差用(C3 小搜索)
    * @param {(board:string[][], color:string) => {r,c}[]} [d.winCells] 规则版成五点
    * @param {(opts:object) => Promise<{r,c}|null>} [d.aiMoveAsync]
    */
@@ -147,11 +148,16 @@
     return data;
   }
 
-  /** 某一着之后,从 color 视角的压缩评估。 */
+  /**
+   * 某一着之后,从 color 视角的压缩评估。v3.3:有 searchScore 时用它(C3 在同一个拟合评估上
+   * 的一次小预算搜索,轮到对手走)—— 引擎首选常是一手冲四、一手做杀,它的好处在两三手之后
+   * 才兑现;静态评估看「这一手之后」只会觉得差不多,于是升不成「引擎更优」、退回软失着。
+   */
   function scoreAfter(board, mv, color) {
     const b = board.map((row) => row.slice());
     b[mv.r][mv.c] = color;
-    return squash(deps.evaluateBoard(b, color));
+    const opp = color === "b" ? "w" : "b";
+    return squash(deps.searchScore ? deps.searchScore(b, color, opp) : deps.evaluateBoard(b, color));
   }
 
   /**
@@ -220,6 +226,8 @@
     return deepenPromise;
   }
 
+  /** v3.3:芯片的提示里不再挂「可证明 / 引擎比较 / 局势波动」这些工程词 —— 确定性改由实心 /
+   *  空心(芯片、曲线上的点、棋盘上的标记)表达。这里只留给导出与调试用。 */
   function tierLabel(b) {
     if (b.tier === "hard") return t("review.tier.hard");
     if (b.tier === "engine") return t("review.tier.engine");
@@ -229,38 +237,77 @@
   function coord(p) {
     return p ? String.fromCharCode(65 + p.c) + (15 - p.r) : "";
   }
+  /** 坐标只在用户开着坐标时才说,而且一条解释里只说一次:棋盘上的标记已经指出了「哪里」 */
+  function cellNote(p) {
+    return p && deps.getShowCoords && deps.getShowCoords() ? " " + coord(p) : "";
+  }
 
   /**
-   * 一条失着的结构化解释:当时的威胁 → 你的落点 → 对手可以怎样惩罚 → 可行替代。
-   * 每一句都来自可验证的事实(成五点 / 引擎首选),不由自由文本模型编造。
+   * 一条失着的解释:一两句人话。v3.3 起不再逐句复述坐标(「当时…在 H8 / 你落在了 O1 / 替代:H8」),
+   * 「哪里」交给棋盘上的标记(见 marks):实心点是更好的一手,红圈是对手的落点,细线是对手的那条威胁。
+   * 每一句仍来自可验证的事实(成五点 / 引擎首选),不由自由文本模型编造。
    */
   function explain(i) {
     const d = compute();
     const b = d.blunders.find((x) => x.i === i);
     if (!b) return null;
-    const history = deps.getHistory();
-    const played = history[i - 1];
-    const who = t(b.color === "b" ? "side.black" : "side.white");
-    const oppo = t(b.color === "b" ? "side.white" : "side.black");
     const lines = [];
     if (b.kind === "missedWin") {
-      lines.push(t("review.ex.threatWin", { who: who, cell: coord(b.best) }));
-      lines.push(t("review.ex.played", { cell: coord(played) }));
-      lines.push(t("review.ex.altWin", { cell: coord(b.best) }));
+      lines.push(t("review.ex.missedWin", { cell: cellNote(b.best) }));
     } else if (b.kind === "missedBlock") {
-      lines.push(t("review.ex.threatBlock", { oppo: oppo, cell: coord(b.punish || b.best) }));
-      lines.push(t("review.ex.played", { cell: coord(played) }));
-      lines.push(t("review.ex.punishWin", { oppo: oppo, cell: coord(b.punish || b.best) }));
-      lines.push(t("review.ex.altBlock", { cell: coord(b.best) }));
+      lines.push(t("review.ex.missedBlock", { cell: cellNote(b.punish || b.best) }));
     } else if (b.tier === "engine") {
-      lines.push(t("review.ex.played", { cell: coord(played) }));
-      if (b.punish) lines.push(t("review.ex.punishEngine", { oppo: oppo, cell: coord(b.punish) }));
-      lines.push(t("review.ex.altEngine", { cell: coord(b.best) }));
+      lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
+      if (b.punish) lines.push(t("review.ex.punish"));
     } else {
-      lines.push(t("review.ex.played", { cell: coord(played) }));
       lines.push(t("review.ex.soft"));
     }
-    return { i: i, color: b.color, tier: b.tier, label: tierLabel(b), reason: b.reason, lines: lines, best: b.best, punish: b.punish };
+    return { i: i, color: b.color, tier: b.tier, label: tierLabel(b), reason: b.reason, lines: lines, best: b.best, punish: b.punish, firm: b.tier !== "soft" };
+  }
+
+  /**
+   * 复盘时画在主棋盘上的标记(第 i 手之后的局面上):
+   *   best   这一手本该下的点 —— firm 时实心,只是「可再看」时空心
+   *   punish 对手接下来的落点(成五点 / 引擎给的惩罚手),红圈
+   *   line   对手借 punish 连起来的那条线(≥ 3 子,允许一个空),只画两端
+   * 没有失着的手回 null。
+   */
+  function marks(i) {
+    if (!data) return null;
+    const b = data.blunders.find((x) => x.i === i);
+    if (!b) return null;
+    const board = deps.boardAfter(i);
+    const empty = (p) => p && board[p.r] && !board[p.r][p.c];
+    const best = empty(b.best) ? b.best : null;
+    // 漏防时该挡的点就是对手的成五点:两样都画,红圈里一颗实心点 —— 「这里,你得下在这里」
+    const punish = empty(b.punish) ? b.punish : null;
+    const oppo = b.color === "b" ? "w" : "b";
+    const p = b.punish && empty(b.punish) ? b.punish : null;
+    return { best: best, punish: punish, line: p ? threatLine(board, p, oppo) : null, firm: b.tier !== "soft" };
+  }
+
+  /** 过 p(假设 color 落在这里)子数最多的那个方向上的连线两端;不足 3 子回 null */
+  function threatLine(board, p, color) {
+    const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
+    const at = (r, c) => (r === p.r && c === p.c ? color : r >= 0 && r < 15 && c >= 0 && c < 15 ? board[r][c] : null);
+    let best = null, bestN = 0;
+    for (const [dr, dc] of DIRS) {
+      const ends = [];
+      let n = 1;
+      for (const sgn of [1, -1]) {
+        let r = p.r, c = p.c, gap = 0, last = { r: p.r, c: p.c };
+        for (let k = 1; k <= 5; k++) {
+          r += dr * sgn; c += dc * sgn;
+          const v = at(r, c);
+          if (v === color) { n++; last = { r, c }; continue; }
+          if (v === "" && gap === 0 && at(r + dr * sgn, c + dc * sgn) === color) { gap = 1; continue; }
+          break;
+        }
+        ends.push(last);
+      }
+      if (n > bestN) { bestN = n; best = ends; }
+    }
+    return bestN >= 3 ? best : null;
   }
 
   /** 本局「值得记住的一手」:优先可证明战术,其次引擎比较,再次分差最大。 */
@@ -384,7 +431,7 @@
     el.type = "button";
     el.className = "review-chip tier-" + b.tier + (b.i === viewIndex ? " cur" : "");
     el.dataset.i = b.i;
-    el.title = b.reason + " · " + tierLabel(b);
+    el.title = b.reason;
     el.textContent = String(b.i);
     return el;
   }
@@ -447,10 +494,6 @@
         // v1.74(B10):「第 11 手」不从数字后面断开
         head.textContent = (t("review.blunderRow", { n: info.i, color: who }) + " · " + info.reason)
           .replace(/\u7b2c (\d+) \u624b/g, "\u7b2c\u00a0$1\u00a0\u624b").replace(/\b(move|Move) (\d+)/g, "$1\u00a0$2");
-        const tier = document.createElement("span");
-        tier.className = "rb-tier";
-        tier.textContent = info.label;
-        head.appendChild(tier);
         ex.appendChild(head);
         const ol = document.createElement("ol");
         ol.className = "rs-lines";
@@ -468,7 +511,7 @@
   }
 
   global.GobanReview = {
-    init, invalidate, getData, compute, deepen, explain, keyMoves, curveIndexAt,
+    init, invalidate, getData, compute, deepen, explain, marks, keyMoves, curveIndexAt,
     render: renderSide, renderSide, setSideOpen, isSideOpen, toggleSoft,
     ENGINE_GAP,
   };

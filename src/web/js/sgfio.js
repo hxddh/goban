@@ -34,8 +34,8 @@
     return Sgf.fileNameFromDate(deps.getGame().originalStartedAt);
   }
 
-  function downloadBlob(sgf, name) {
-    const blob = new Blob([sgf], { type: "application/x-go-sgf" });
+  function downloadBlob(text, name, mime) {
+    const blob = new Blob([text], { type: mime || "application/x-go-sgf" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = name;
@@ -45,26 +45,68 @@
 
   async function copyText(sgf) { await Host.writeClipboard(sgf); }
 
-  /** Native save dialog when hosted; Blob download in a plain browser; clipboard as the last resort. */
-  async function exportString(sgf, name) {
-    const toast = deps.toast;
-    if (Host.hasZero()) {
+  function hosted() {
+    return Host.hasZero() && typeof global.zero.invoke === "function";
+  }
+
+  /**
+   * v3.3:把一段文本存成文件,并**如实**说出结果 —— 此前宿主里出任何错(包括宿主拒收超过
+   * 640 KB 的 FileTooLarge、磁盘写不进)都被吞掉,悄悄改走 Blob 下载:WKWebView 里那条路什么
+   * 都不会发生,却照样弹「已导出」;备份那边更糟,用户在保存框里点了取消也弹「备份完成」。
+   *   saved       宿主里写进了用户选的路径
+   *   downloaded  浏览器里交给了下载
+   *   clipboard   浏览器下载不了,退到剪贴板(o.clipboard === false 时不退)
+   *   cancelled   用户在保存框里取消了 —— 什么也不说
+   *   failed      失败;tooLarge 表示宿主因为超过上限拒收
+   * 宿主里失败**不**降级成 Blob 下载:那条路在应用里走不通,降级只是把失败藏起来。
+   * @param {string} text
+   * @param {string} name
+   * @param {{title?:string, mime?:string, clipboard?:boolean}} [o]
+   */
+  async function saveText(text, name, o) {
+    const opt = o || {};
+    if (hosted()) {
+      let path;
       try {
-        const path = await Host.saveFileDialog({ title: t("export.title"), defaultName: name });
-        if (path == null) return; // 取消了,不用说
-        await Host.writeTextFile(path, sgf);
-        await Host.revealPath(path);
-        toast(t("export.done", { name: name }));
-        return;
-      } catch (e) {}
+        path = await Host.saveFileDialog({ title: opt.title || t("export.title"), defaultName: name });
+      } catch (e) {
+        return { status: "failed", error: e, tooLarge: false };
+      }
+      if (path == null || path === "") return { status: "cancelled" };
+      try {
+        await Host.writeTextFile(path, text);
+      } catch (e) {
+        return { status: "failed", error: e, tooLarge: Host.isTooLarge(e) };
+      }
+      await Host.revealPath(path);
+      return { status: "saved", path: path };
     }
     try {
-      downloadBlob(sgf, name);
-      toast(t("export.done", { name: name }));
-    } catch (_) {
-      try { await copyText(sgf); toast(t("export.toClipboard")); }
-      catch (e2) { toast(t("export.fail")); }
+      downloadBlob(text, name, opt.mime);
+      return { status: "downloaded" };
+    } catch (e) {
+      if (opt.clipboard === false) return { status: "failed", error: e, tooLarge: false };
+      try { await copyText(text); return { status: "clipboard" }; }
+      catch (e2) { return { status: "failed", error: e2, tooLarge: false }; }
     }
+  }
+
+  /** 失败原因(拼进 export.fail / backup.fail 的 {why}):太大,或写不进去 */
+  function failWhy(r) {
+    return r && r.tooLarge ? t("file.why.tooBig") : r && r.error ? t("file.why.write") : "";
+  }
+
+  /** SGF: native save dialog when hosted; Blob download in a plain browser; clipboard as the last resort. */
+  async function exportString(sgf, name) {
+    const toast = deps.toast;
+    const r = await saveText(sgf, name, { title: t("export.title"), mime: "application/x-go-sgf" });
+    if (r.status === "saved" || r.status === "downloaded") toast(t("export.done", { name: name }));
+    else if (r.status === "clipboard") toast(t("export.toClipboard"));
+    else if (r.status === "failed") {
+      const why = failWhy(r);
+      toast(t("export.fail", { why: why }));
+    }
+    return r;
   }
 
   async function download() {
@@ -72,5 +114,5 @@
     await exportString(buildSgf(), fileName());
   }
 
-  global.GobanSgfIo = { init, buildSgf, fileName, exportString, copyText, download };
+  global.GobanSgfIo = { init, buildSgf, fileName, exportString, saveText, failWhy, copyText, download };
 })(typeof window !== "undefined" ? window : globalThis);

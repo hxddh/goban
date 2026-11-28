@@ -17,6 +17,14 @@
  *     bare fifth, not a minor buzz. What it says is 「这局结束了」, not
  *     「你错了」.
  *
+ * API(v3.3):
+ *   init(isEnabled)            —— 接上「声音」开关
+ *   playMove(color, accent?)   —— color 'b'|'w';accent 省略 = 普通一手,
+ *                                 'threat' = 关键的威胁手(冲四 / 活三),略实、略亮,
+ *                                 'win' = 成五那一手,略沉、略长。差别刻意很小。
+ *                                 每一手都带一点随机的音高 / 滤波 / 力度起伏。
+ *   playEnd('win'|'loss'|'draw'),playAnswer(correct)
+ *
  * @module audio
  */
 (function (global) {
@@ -64,6 +72,9 @@
     const g = ctx.createGain();
     osc.type = o.type || "triangle";
     osc.frequency.setValueAtTime(o.f0, o.at);
+    // v3.3:落子的音高起伏走 detune(音分),不动 f0 —— f0 是这个声音的身份,
+    // 闸门 AA 正是按黑 250 / 白 340 把落子声从旋律里剔出去的
+    if (o.detune && osc.detune) osc.detune.setValueAtTime(o.detune, o.at);
     if (o.f1 && o.f1 !== o.f0) {
       osc.frequency.exponentialRampToValueAtTime(o.f1, o.at + (o.glide || o.dur));
     }
@@ -84,31 +95,52 @@
     return at + freqs.length * gap;
   }
 
+  /**
+   * 每一手的手感。v3.3 之前每一子的声音逐个采样相同,连下几手就是机器在敲。
+   * 真的棋子每次落下的角度、力度都不一样,所以给三样东西各一点起伏:
+   *   音高 ±3%(±50 音分以内)、清脆度(带通中心 ±6%)、力度(±12%)。
+   * 再小听不出来,再大就像换了一副棋子。accent 在这之上整体挪一小步:
+   *   threat 力度 ×1.15、带通 ×1.08、音高 +20 音分 —— 「啪」得实一点、亮一点;
+   *   win    力度 ×1.25、带通 ×0.92、音高 −60 音分、木体音长 1/3 —— 沉一点,落得住。
+   * 都比一手和下一手的随机起伏大不了多少:它是手感,不是提示音。
+   */
+  const ACCENT = {
+    threat: { gain: 1.15, bp: 1.08, cents: 20, dur: 1 },
+    win: { gain: 1.25, bp: 0.92, cents: -60, dur: 1.33 },
+  };
+  function jitter(span) { return (Math.random() * 2 - 1) * span; }
+
   // A stone on a wooden board is a percussive click (bandpassed noise) plus a
   // short woody body resonance — far more tactile than a bare sine beep.
-  function playMove(color) {
+  function playMove(color, accent) {
     if (!enabled()) return;
     try {
       const ctx = ensureAudio();
       const t0 = ctx.currentTime;
+      const a = ACCENT[accent] || { gain: 1, bp: 1, cents: 0, dur: 1 };
+      const vel = a.gain * (1 + jitter(0.12));
+      const cents = a.cents + jitter(45);
       // 1) the clack: brief bandpassed noise burst
       const src = ctx.createBufferSource();
       src.buffer = noiseBuffer(ctx);
+      // 噪声缓冲是固定的那一段;播放速率和起播点各随机一点,每一下的「沙」都不一样
+      if (src.playbackRate) src.playbackRate.value = 1 + jitter(0.04);
       const bp = ctx.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.value = color === "b" ? 1900 : 2300;
+      bp.frequency.value = (color === "b" ? 1900 : 2300) * a.bp * (1 + jitter(0.06));
       bp.Q.value = 0.9;
       const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.22, t0);
+      ng.gain.setValueAtTime(0.22 * vel, t0);
       ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
       src.connect(bp); bp.connect(ng); ng.connect(ctx.destination);
-      src.start(t0); src.stop(t0 + 0.06);
+      src.start(t0, Math.random() * 0.008); src.stop(t0 + 0.06);
       // 2) the body: fast-decaying woody tone, black lower than white
       tone(ctx, {
         at: t0,
         f0: color === "b" ? 250 : 340,
         f1: color === "b" ? 180 : 250,
-        glide: 0.08, peak: 0.1, attack: 0.008, dur: 0.12, tail: 0.01,
+        detune: cents,
+        glide: 0.08, peak: 0.1 * vel, attack: 0.008, dur: 0.12 * a.dur, tail: 0.01,
       });
     } catch (_) {}
   }

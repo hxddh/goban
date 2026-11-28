@@ -121,7 +121,8 @@ async function play(page, r, c) {
       const b = Array.from({ length: 15 }, () => Array(15).fill(""));
       for (const m of sgf.matchAll(/;([BW])\[([a-o])([a-o])\]/g))
         b[m[3].charCodeAt(0) - 97][m[2].charCodeAt(0) - 97] = m[1].toLowerCase();
-      const mv = window.GobanAi.aiMove({ board: b, side: "b", difficulty: "normal", timeMs: 500 });
+      // v3.3:黑也用 C3(普通档就是它)—— 此前黑用 C1,两边并不同强度,二十来手就被白打穿,截到的是终局
+      const mv = (window.GobanAi3 || window.GobanAi).aiMove({ board: b, side: "b", difficulty: "normal", timeMs: 550 });
       return mv ? [mv.r, mv.c] : null;
     });
   for (let k = 0; k < 11; k++) {
@@ -131,7 +132,8 @@ async function play(page, r, c) {
   }
   console.log("全景:", JSON.stringify(await state(page)));
   await page.mouse.move(5, 5);            // 移开指针，否则会画出悬停预览
-  await page.waitForTimeout(500);
+  // 万一还是下完了:等「赢的那一刻」演完(约 1 秒的底色),别截到半透明的棋子
+  await page.waitForTimeout(/胜|Win|平局|Draw/.test((await state(page)).status) ? 1600 : 500);
   await page.screenshot({ path: path.join(OUT, "board.png") });
   console.log("✓ board.png");
 

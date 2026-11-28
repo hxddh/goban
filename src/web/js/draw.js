@@ -2,14 +2,15 @@
  * Canvas board rendering (themes + paint).
  * Model via attach(canvas, ctx, modelFn):
  *   board, history, viewIndex, themeId, placeAnim, winLine, winFlashUntil,
- *   clearPlaceAnim, hover {r,c,color}|null, hint {r,c}|null
+ *   clearPlaceAnim, hover {r,c,color}|null, hint {r,c}|null,
+ *   reviewMarks {best,punish,line,firm}|null (v3.3)
  */
 (function (global) {
   const SIZE = (global.GobanCore && global.GobanCore.SIZE) || 15;
 
   /** Rendered board luminance per theme, measured off the painted base.
    *  Drives how much edge a stone needs to keep its silhouette. */
-  const BOARD_LUM = { wood: 188, night: 41, day: 227 };
+  const BOARD_LUM = { wood: 188, night: 38, day: 227 };
 
   /** Stone radius as a fraction of the grid pitch. THE radius — see paintStone. */
   const STONE_R = 0.46;
@@ -44,8 +45,11 @@
          muted brick while the status pill and the frame glow used this, so a
          win wore two different colours in one app. */
       winGlow: "#a8e6cf",
-      boardTop: "#1e332c", boardMid: "#172822", boardBot: "#101c18",
-      line: "#5a7a6c", star: "#7dcea0",
+      // v3.3:夜盘往「深而静」调 —— 饱和度降一档(色度 21 → 16)、上下的明暗差收窄
+      // (亮度 46→25 改为 40→30)。旧的右下角只有 25,黑子在那里几乎化进盘里;
+      // 现在整盘更均匀,黑子在哪个角都立得住。线和星位跟着收一点,不再是亮薄荷色
+      boardTop: "#1c2c28", boardMid: "#182723", boardBot: "#13211d",
+      line: "#56716a", star: "#74c49c",
       style: "stone",
       lastB: "rgba(168,230,207,0.9)",
       lastW: "rgba(16,40,32,0.66)",
@@ -247,6 +251,109 @@
     ctx.stroke();
   }
 
+  /**
+   * v3.3 材质:盘面上一层极淡的纹理 —— 木盘是顺着竖线的细木纤维,日间/练习本是纸的细绒。
+   * v1.66 撤掉木纹的理由仍成立(纹理会和格线抢视线),所以这里只到「近看才有」:
+   * 振幅 ±1–3 级亮度,远小于格线的 Δ>12(闸门 Y),线两侧 4px 的差也压在 10 以内。
+   *
+   * 只画进静态层(paintPosition),从不逐帧画;纹理是一块 256px 的可平铺小图,按
+   * 「种类 × dpr」缓存一次,之后每次重画静态层只是一次 pattern 填充。
+   * 种子固定(mulberry32),同一台机器、同一个尺寸画出来逐像素相同 —— 截图闸门要的是这个。
+   * 夜盘不加:暗面上同样振幅的噪点看起来重得多(韦伯定律),而夜盘要的是「静」。
+   */
+  const GRAIN = {
+    // amp 是最大 alpha;dark/light 是压暗/提亮用的颜色(带盘面自己的色相,不用纯黑白,免得发灰)
+    wood: { kind: "fibre", seed: 0x51a7e, amp: 0.042, dark: [92, 56, 24], light: [255, 236, 204] },
+    day: { kind: "paper", seed: 0x9a9e2, amp: 0.03, dark: [120, 96, 64], light: [255, 252, 240] },
+    notebook: { kind: "paper", seed: 0x0b00c, amp: 0.03, dark: [110, 110, 120], light: [255, 255, 255] },
+  };
+  const GRAIN_T = 256;
+  const _grainCache = {};
+
+  function mulberry32(a) {
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** 一块可平铺的纹理图(256×256 设备像素)。颗粒按 CSS 像素算,2 倍屏上不会细到看不见、1 倍屏上不会粗。 */
+  function grainTile(themeId, dpr) {
+    const spec = GRAIN[themeId];
+    if (!spec || typeof document === "undefined") return null;
+    const cell = dpr >= 2 ? 2 : 1;   // 一粒 = 1 CSS 像素
+    const key = themeId + "@" + cell;
+    if (_grainCache[key] !== undefined) return _grainCache[key];
+    const T = GRAIN_T, N = T / cell;  // N×N 个颗粒,周期 = 一块图,所以拼缝处无缝
+    const rnd = mulberry32(spec.seed);
+    const white = new Float32Array(N * N);
+    for (let i = 0; i < white.length; i++) white[i] = rnd() * 2 - 1;
+    const v = new Float32Array(N * N);
+    if (spec.kind === "fibre") {
+      // 木纤维:竖向拉长的噪点(沿列方向 9 粒滑动平均)+ 一条随 x 起伏的年轮式明暗,
+      // 后者用整数周期的正弦叠加,首尾接得上
+      const ph = [rnd(), rnd(), rnd(), rnd()].map((p) => p * Math.PI * 2);
+      const ks = [3, 7, 17, 41], ws = [0.22, 0.18, 0.14, 0.1];
+      for (let x = 0; x < N; x++) {
+        let band = 0;
+        for (let k = 0; k < 4; k++) band += ws[k] * Math.sin((2 * Math.PI * ks[k] * x) / N + ph[k]);
+        for (let y = 0; y < N; y++) {
+          let s = 0;
+          for (let d = -4; d <= 4; d++) s += white[((y + d + N) % N) * N + x];
+          v[y * N + x] = band + 0.55 * (s / 9) * 3 + 0.25 * white[y * N + x];
+        }
+      }
+    } else {
+      // 纸:细绒(单粒白噪,轻轻 3×3 平均一下去掉「电视雪花」感)+ 稀疏的短纤维
+      for (let y = 0; y < N; y++)
+        for (let x = 0; x < N; x++) {
+          let s = 0;
+          for (let dy = -1; dy <= 1; dy++)
+            for (let dx = -1; dx <= 1; dx++) s += white[((y + dy + N) % N) * N + ((x + dx + N) % N)];
+          v[y * N + x] = 0.6 * white[y * N + x] + 0.4 * (s / 9) * 2.4;
+        }
+      for (let f = 0; f < N / 3; f++) {
+        let x = rnd() * N, y = rnd() * N;
+        const a = rnd() * Math.PI, len = 3 + rnd() * 6, sgn = rnd() < 0.5 ? -0.6 : 0.6;
+        for (let t = 0; t < len; t++) {
+          const ix = ((Math.round(x) % N) + N) % N, iy = ((Math.round(y) % N) + N) % N;
+          v[iy * N + ix] += sgn;
+          x += Math.cos(a); y += Math.sin(a);
+        }
+      }
+    }
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = T;
+    const g = cv.getContext("2d");
+    const img = g.createImageData(T, T);
+    const d = img.data;
+    for (let y = 0; y < T; y++)
+      for (let x = 0; x < T; x++) {
+        const n = Math.max(-1, Math.min(1, v[((y / cell) | 0) * N + ((x / cell) | 0)]));
+        const c = n < 0 ? spec.dark : spec.light;
+        const i = (y * T + x) * 4;
+        d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2];
+        d[i + 3] = Math.round(Math.abs(n) * spec.amp * 255);
+      }
+    g.putImageData(img, 0, 0);
+    _grainCache[key] = cv;
+    return cv;
+  }
+
+  /** 盘面底色之上、格线之下铺一层纹理。没有 document(node 里的闸门)时什么也不做。 */
+  function paintGrain(ctx, themeId, w, dpr) {
+    const tile = grainTile(themeId, dpr);
+    if (!tile) return;
+    const pat = ctx.createPattern(tile, "repeat");
+    if (!pat) return;
+    ctx.save();
+    ctx.fillStyle = pat;
+    ctx.fillRect(0, 0, w, w);
+    ctx.restore();
+  }
+
   function easeOutCubic(t) {
     const t1 = 1 - t;
     return 1 - t1 * t1 * t1;
@@ -313,25 +420,32 @@
     //   白子是微暖的蛤碁石白,体积由明暗给出 —— 中间亮、向下向右渐暗到一圈带暖灰的边;
     //        此前那圈灰描边(木盘上 alpha ≈ 0.36)读起来像矢量剪贴画。
     //   黑子是哑光板岩,冷一点的深灰,高光宽而弱;此前一块灰斑,像塑料。
+    // v3.3:还是有点塑料 —— 渐变的亮心是一个 0.05rr 的硬点,而且离中心太近,像注塑件上的
+    //   一颗反光。亮心放大到 0.2rr、往左上再偏一点,黑子中段多一档,从亮到暗是一片慢坡(板岩
+    //   的漫反射),不是一个点。白子多一档 0.9 的过渡,边缘一圈落得软(蛤壳的厚边),
+    //   最外一档的颜色一点没动:S8 轮廓闸门和日间白子的边都靠它。
     const sg = ctx.createRadialGradient(
-      x - rr * 0.34, y - rr * 0.4, rr * 0.05, x + rr * 0.06, y + rr * 0.08, rr * 1.02
+      x - rr * 0.38, y - rr * 0.44, rr * 0.2, x + rr * 0.04, y + rr * 0.06, rr * 1.02
     );
     if (s === "b") {
       if (themeId === "night") {
-        sg.addColorStop(0, mute("#4c5056"));
-        sg.addColorStop(0.3, mute("#212327"));
-        sg.addColorStop(0.75, mute("#0e0f11"));
+        sg.addColorStop(0, mute("#43474d"));
+        sg.addColorStop(0.28, mute("#2a2c31"));
+        sg.addColorStop(0.58, mute("#17181b"));
+        sg.addColorStop(0.86, mute("#0b0c0e"));
         sg.addColorStop(1, mute("#040405"));
       } else {
-        sg.addColorStop(0, mute("#5e6268"));
-        sg.addColorStop(0.32, mute("#2a2c30"));
-        sg.addColorStop(0.75, mute("#121315"));
+        sg.addColorStop(0, mute("#52565c"));
+        sg.addColorStop(0.3, mute("#303237"));
+        sg.addColorStop(0.6, mute("#1b1c1f"));
+        sg.addColorStop(0.86, mute("#0e0f11"));
         sg.addColorStop(1, mute("#050506"));
       }
     } else {
       sg.addColorStop(0, mute("#fffefb"));
-      sg.addColorStop(0.45, mute("#f4f2ec"));
-      sg.addColorStop(0.82, mute("#e2ded6"));
+      sg.addColorStop(0.4, mute("#f6f4ee"));
+      sg.addColorStop(0.72, mute("#ebe8e1"));
+      sg.addColorStop(0.9, mute("#dedad1"));
       // v1.74:木盘的外圈从 #bab4a8 提到 #d9d4ca。旧的暖灰与木盘受光的左上半边几乎同亮
       // (亮度 ≈180 对 ≈170),白子的边只在个别棋盘尺寸下量得出来;亮一档的边在五种尺寸下都 ≥ 96%
       sg.addColorStop(1, mute(themeId === "day" ? "#aba699" : themeId === "night" ? "#cdc8bd" : "#d9d4ca"));
@@ -344,7 +458,7 @@
     // on a 788px board sit the same way. Cost of the switch: +0.1ms/113 stones.
     ctx.save();
     if (!ghost) {
-      // 夜盘盘面本来就暗(亮度 41),0.5 的投影看不出影子,只会把黑子右下的轮廓压没
+      // 夜盘盘面本来就暗(亮度 41,v3.3 起 38),0.5 的投影看不出影子,只会把黑子右下的轮廓压没
       ctx.shadowColor = themeId === "night" ? "rgba(0,0,0,0.28)" : "rgba(0,0,0,0.32)";
       ctx.shadowBlur = rr * 0.36;
       ctx.shadowOffsetX = rr * 0.05;
@@ -396,9 +510,18 @@
     }
 
     if (!ghost) {
-      // 镜面高光:一小片,边缘柔 —— 让子「有釉」,而不是整片发亮
-      const hl = ctx.createRadialGradient(x - rr * 0.36, y - rr * 0.42, 0, x - rr * 0.36, y - rr * 0.42, rr * 0.42);
-      hl.addColorStop(0, s === "b" ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.7)");
+      // 镜面高光:一小片,边缘柔 —— 让子「有釉」,而不是整片发亮。
+      // v3.3:高光偏离亮心(更靠左上、更扁平的衰减),黑子只留一层薄薄的光泽(0.16 → 0.11,
+      // 带一档中间值,没有亮边);白子从 0.7 收到 0.55 —— 蛤碁石是温润的,不是上了清漆。
+      const hx = x - rr * 0.42, hy = y - rr * 0.48;
+      const hl = ctx.createRadialGradient(hx, hy, 0, hx, hy, rr * (s === "b" ? 0.5 : 0.46));
+      if (s === "b") {
+        hl.addColorStop(0, "rgba(236,242,248,0.11)");
+        hl.addColorStop(0.45, "rgba(236,242,248,0.045)");
+      } else {
+        hl.addColorStop(0, "rgba(255,255,255,0.55)");
+        hl.addColorStop(0.5, "rgba(255,255,255,0.2)");
+      }
       hl.addColorStop(1, "rgba(255,255,255,0)");
       ctx.beginPath();
       ctx.arc(x, y, rr, 0, Math.PI * 2);
@@ -504,6 +627,7 @@
     if (th.style === "pencil") {
       ctx.fillStyle = th.paper;
       ctx.fillRect(0, 0, w, w);
+      paintGrain(ctx, themeId, w, dpr);
       ctx.strokeStyle = th.grid;
       ctx.lineWidth = Math.max(1, w / 700);
       for (let i = 0; i < SIZE; i++) {
@@ -564,7 +688,9 @@
       g.addColorStop(1, th.boardBot);
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, w);
-      // v1.66 起不画木纹:盘面只是一层渐变底色,纹理只会和格线抢视线
+      // v1.66 起不画木纹:盘面只是一层渐变底色,纹理只会和格线抢视线。
+      // v3.3:加回的只是一层近看才有的细纤维(见 GRAIN),不是木纹图案
+      paintGrain(ctx, themeId, w, dpr);
 
       ctx.strokeStyle = th.line;
       // Authored in CSS pixels. w/500 drifted with the board — 3 device px on
@@ -791,6 +917,45 @@
       ctx.moveTo(x, y - s);
       ctx.lineTo(x, y + s);
       ctx.stroke();
+      ctx.restore();
+    }
+
+    // v3.3 复盘标记:让棋盘自己说「哪里」(坐标默认关,此前解释只能靠字母数字)。
+    //   细线  对手借红圈那一点连起来的威胁(两端),细而淡的朱砂 —— 穿过棋子也不抢子的轮廓
+    //   红圈  对手接下来的落点:朱砂空心环 —— 与赢棋那五圈同一个颜色,意思也近
+    //   实心点 本该下的地方,用提示色;只是「可再看」(没有确定证据)时画成空心
+    // 三样都比真棋子小一圈、不带阴影,不会被看成落了子。
+    const rm = m.reviewMarks;
+    if (rm) {
+      const vermilion = "#c8452c";
+      const px = (p) => pad + p.c * step, py = (p) => pad + p.r * step;
+      ctx.save();
+      if (rm.line && rm.line.length === 2) {
+        ctx.globalAlpha = 0.38;
+        ctx.strokeStyle = vermilion;
+        ctx.lineWidth = Math.max(1.5, step * 0.055);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(px(rm.line[0]), py(rm.line[0]));
+        ctx.lineTo(px(rm.line[1]), py(rm.line[1]));
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      if (rm.punish && !board[rm.punish.r][rm.punish.c]) {
+        ctx.strokeStyle = vermilion;
+        ctx.lineWidth = Math.max(1.8, step * 0.075);
+        ctx.beginPath();
+        ctx.arc(px(rm.punish), py(rm.punish), Math.max(4, step * 0.3), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (rm.best && !board[rm.best.r][rm.best.c]) {
+        const col = th.hint || "rgba(40,110,180,0.85)";
+        const rr = Math.max(3.5, step * (rm.firm ? 0.2 : 0.22));
+        ctx.beginPath();
+        ctx.arc(px(rm.best), py(rm.best), rr, 0, Math.PI * 2);
+        if (rm.firm) { ctx.fillStyle = col; ctx.fill(); }
+        else { ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.6, step * 0.065); ctx.stroke(); }
+      }
       ctx.restore();
     }
 

@@ -198,8 +198,9 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 {
   const page = await newPage();
   const P = (r, c) => String.fromCharCode(97 + c) + String.fromCharCode(97 + r);
-  // 第 9 手黑放着 (7,7) 的五不下:可证明;前面还有几手只有静态分差
-  const moves = [[7, 3], [7, 2], [7, 4], [0, 0], [7, 5], [0, 2], [7, 6], [0, 4], [14, 14]];
+  // 白在第 8 列连成活四,第 9 手黑去下 (7,3) 不挡:可证明;第 3、5 手黑往角上丢子,只有曲线下滑(软)。
+  // v3.3:曲线换成 C3 的评估后,旧局面(黑放着五不下)里已经没有软失着可折叠 —— 换一局真有的
+  const moves = [[7, 7], [7, 8], [14, 0], [6, 8], [14, 2], [8, 8], [14, 4], [5, 8], [7, 3], [9, 8]];
   const sgf = "(;GM[4]FF[4]SZ[15]" + moves.map(([r, c], i) => ";" + (i % 2 ? "W" : "B") + "[" + P(r, c) + "]").join("") + ")";
   await page.evaluate(async (x) => { await navigator.clipboard.writeText(x); }, sgf);
   await page.evaluate(() => document.getElementById("sgf-paste").click());

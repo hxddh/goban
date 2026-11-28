@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build frontend dist, compile ReleaseFast, package Goban.app + zip.
+# Build frontend dist, compile ReleaseSafe (v3.3, same as CI), package Goban.app + zip.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -48,8 +48,8 @@ if [[ "${SKIP_STRENGTH:-0}" != "1" ]]; then
   node scripts/test-strength.mjs
 fi
 
-echo "==> zig build -Doptimize=ReleaseFast"
-zig build -Doptimize=ReleaseFast
+echo "==> zig build -Doptimize=ReleaseSafe"
+zig build -Doptimize=ReleaseSafe
 
 echo "==> native package"
 mkdir -p dist

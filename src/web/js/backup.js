@@ -68,7 +68,10 @@
     if (!obj || typeof obj !== "object" || obj.format !== FORMAT) {
       return { ok: false, error: "format" };
     }
-    if (!(obj.formatVersion <= FORMAT_VERSION)) return { ok: false, error: "version" };
+    // v3.3:必须是正整数。此前 `!(v <= 1)` 放过了 null / "" / false / 0 / "1"(都 <= 1 为真)
+    const v = obj.formatVersion;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) return { ok: false, error: "format" };
+    if (v > FORMAT_VERSION) return { ok: false, error: "version" };
     if (!obj.data || typeof obj.data !== "object") return { ok: false, error: "format" };
     const keys = Object.keys(obj.data).filter(
       (k) => KEYS.indexOf(k) >= 0 && typeof obj.data[k] === "string"
