@@ -148,22 +148,23 @@
       --font-num: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
     }
     [data-theme="night"] {
+      /* v3.3:底色与棋盘外框跟着盘面往深、往静调(饱和度降一档),强调色与星位同一个薄荷绿 */
       --primary-from: #a3dfc0;
       --primary-to: #6fbf94;
       --primary-fg: #0b1a13;
-      --bg: #0b1210;
+      --bg: #0a100e;
       --panel: #121a18;
-      --panel-border: #24332e;
+      --panel-border: #22302b;
       --text: #dce8e3;
       --fg: var(--text);
       --muted: #8aa399;
-      --accent: #7dcea0;
+      --accent: #74c49c;
       --btn: #1c2a25;
       --btn-hover: #2a3d36;
       --win: #a8e6cf;
       --bad: #f88379;
-      --chrome-bg: linear-gradient(180deg, rgba(11,18,16,.9), rgba(11,18,16,.35) 75%, transparent);
-      --board-frame: linear-gradient(145deg, #1a2e28, #15241f 50%, #101c18);
+      --chrome-bg: linear-gradient(180deg, rgba(10,16,14,.9), rgba(10,16,14,.35) 75%, transparent);
+      --board-frame: linear-gradient(145deg, #1a2a26, #16231f 50%, #111c19);
       --board-shadow: 0 10px 36px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.06);
       --card: rgba(255,255,255,.03);
       --card-border: rgba(255,255,255,.05);
@@ -1078,6 +1079,14 @@
     .end-card-body { margin: 6px 0 8px; color: var(--text); }
     .endcard-key { font-weight: 400; color: var(--text); }
     .endcard-line, .endcard-more { font-size: var(--fs-ui); margin-top: 2px; }
+    /* v3.3「试试下一档」:终局卡最下面一行字链,次要位置、不抢「再来一局」 */
+    .endcard-next {
+      display: block; margin-top: 6px; padding: 0; border: 0; background: none;
+      font: inherit; font-size: var(--fs-ui); color: var(--muted);
+      text-decoration: underline; text-underline-offset: 2px; text-decoration-color: var(--card-border);
+      cursor: pointer; text-align: left;
+    }
+    .endcard-next:hover, .endcard-next:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
     .end-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .end-card-actions .tool-btn { flex: 1 1 auto; }
     /* v3.0:「再来一局」独占一行,次要按钮在下面一行 */
@@ -1148,15 +1157,9 @@
     /* v1.74(B10):不再整段均衡换行 —— 中文没有词边界,v1.73 的 balance 把「第 11 手」
        从数字后面切开。改为「第 N 手」内部用不断行空格粘住(app.js / review.js 的 glueMove)。 */
     .rs-head { font-weight: 600; font-size: var(--fs-title); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
-    .rs-lines { margin: 6px 0 0; padding-left: 18px; }
+    /* v3.3:解释收成一两句人话,不再编号;确定性的标签(可证明 / 引擎比较)也撤了,交给实心 / 空心 */
+    .rs-lines { margin: 6px 0 0; padding-left: 0; list-style: none; }
     .rs-lines li { margin: 2px 0; }
-    .rb-tier {
-      font-size: var(--fs-micro); font-weight: 600; color: var(--muted);
-      padding: 1px 6px; border-radius: 999px;
-      border: var(--hair) solid var(--card-border);
-      white-space: nowrap;
-    }
-    .tier-hard .rb-tier { color: var(--bad); border-color: var(--bad); }
     .review-side-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .review-side-actions .tool-btn { flex: 1 1 auto; }
 

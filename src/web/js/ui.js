@@ -128,19 +128,27 @@
       return;
     }
     if (appEl) appEl.classList.add("swap2-on");
+    // v3.3:人机下可能是电脑布子(swap2.lead === "ai"):它布 3 子时只说「在布」,玩家加两手后
+    // 由它挑边,那一刻没有按钮
+    const aiLead = vsAi && swap2.lead === "ai";
     if (swap2.phase === "place" || swap2.phase === "place2") {
       const target = swap2.phase === "place" ? 3 : 5;
       btns.innerHTML = "";
-      // v2.0:swap2 的说明只在这里说一次(此前顶栏、对阵行、toast 各说一遍,toast 还压着这条);
-      // 人机下要说清电脑几乎总选黑、你执白 —— 这句话原来在 toast 里
-      msg.textContent = t(vsAi && swap2.phase === "place" ? "swap2.placeAi" : "swap2.place", { n: placed + 1, total: target });
+      // v2.0:swap2 的说明只在这里说一次(此前顶栏、对阵行、toast 各说一遍,toast 还压着这条)
+      const key = aiLead
+        ? (swap2.phase === "place" ? "swap2.aiPlacing" : "swap2.placeAdd")
+        : vsAi && swap2.phase === "place" ? "swap2.placeAi" : "swap2.place";
+      msg.textContent = t(key, { n: placed + 1, total: target });
       bar.hidden = false;
       return;
     }
     let items;
     if (swap2.phase === "p2choose") {
-      msg.textContent = t("swap2.p2choose");
+      msg.textContent = t(aiLead ? "swap2.p2chooseAi" : "swap2.p2choose");
       items = [["black", t("swap2.takeBlack")], ["white", t("swap2.takeWhite")], ["add2", t("swap2.add2")]];
+    } else if (aiLead) { // p1choose,电脑挑
+      msg.textContent = t("swap2.aiChoosing");
+      items = [];
     } else { // p1choose
       msg.textContent = t("swap2.p1choose");
       items = [["black", t("swap2.takeBlack")], ["white", t("swap2.takeWhite")]];

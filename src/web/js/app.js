@@ -148,6 +148,7 @@
     // An import replaces the game outright — cancel any in-progress swap2
     // opening, or its overlay would keep hijacking board clicks.
     swap2 = null;
+    swap2Lead = null;
     hideSwap2Bar();
     hoverCell = null;
     importPaused = !!s.importPaused;
@@ -407,6 +408,8 @@
     if (!THEMES[id]) id = "wood";
     themeId = id;
     document.documentElement.setAttribute("data-theme", id);
+    // v3.3:夜盘时让 macOS 的标题栏 / 红绿灯区域跟着暗下来(其余主题交还系统;Windows 上是空操作)
+    if (Host.setWindowColorScheme) Host.setWindowColorScheme(id === "night" ? "dark" : "system");
     saveSettings();
     syncSettingsUI();
     draw();
@@ -685,7 +688,8 @@
 
   // Sound synthesis lives in GobanAudio (js/audio.js); it reads soundOn lazily.
   Audio2.init(() => soundOn);
-  function playMoveSound(color) { Audio2.playMove(color); }
+  /** v3.3:accent 让落子声分出轻重 —— "win" 成五、"threat" 冲四(下一手就能成五),其余不传 */
+  function playMoveSound(color, accent) { Audio2.playMove(color, accent); }
   /**
    * 一局结束的声音,按**用户**的处境选,不是按「有人赢了」。
    *
@@ -727,6 +731,7 @@
       // mid-swap2 quits must resume inside the opening protocol, not as a
       // normal game — otherwise the side-choice step is silently swallowed
       swap2Phase: swap2 ? swap2.phase : null,
+      swap2Lead: swap2Lead,
       // Sticky id so a resumed finished game can unrecord on undo and not
       // double-count if somehow re-finalized without undo.
       statsEndedAt:
@@ -815,6 +820,7 @@
     // (mid-opening save/restore must resume the choice flow, not skip it).
     swap2 = null;
     hideSwap2Bar();
+    swap2Lead = s.swap2Lead === "ai" || s.swap2Lead === "human" ? s.swap2Lead : null;
     if (result === "play" && typeof s.swap2Phase === "string") {
       const len = history.length;
       const phaseOk =
@@ -823,10 +829,13 @@
         (s.swap2Phase === "place2" && (len === 3 || len === 4)) ||
         (s.swap2Phase === "p1choose" && len === 5);
       if (phaseOk) {
-        swap2 = { phase: s.swap2Phase };
+        swap2 = { phase: s.swap2Phase, lead: swap2Lead === "ai" && mode === "ai" ? "ai" : "human" };
         renderSwap2Bar();
-        if (s.swap2Phase === "p2choose" && mode === "ai") {
-          setTimeout(aiSwap2Choose, 500); // the pending AI side-choice resumes
+        if (mode === "ai") {
+          // the pending AI step resumes: laying its three, or choosing a side
+          if (swap2.lead === "ai" && s.swap2Phase === "place") setTimeout(aiLaySwap2, 500);
+          else if (swap2.lead !== "ai" && s.swap2Phase === "p2choose") setTimeout(aiSwap2Choose, 500);
+          else if (swap2.lead === "ai" && s.swap2Phase === "p1choose") setTimeout(aiSwap1Choose, 500);
         }
       }
     }
@@ -893,8 +902,12 @@
     boardAfter,
     winLineAt,
     coachFacts,
-    evaluateBoard: Ai.evaluateBoard,
+    // v3.3:曲线与引擎比较都用 C3 自己的评估(拟合棋型分 + 一眼可见的胜负、知禁手),
+    // 不再用 C1 的静态评估 —— 那个看不见形状,C3 搜出来的战术手常被它判成「差不多」
+    evaluateBoard: (b, me) => window.GobanAi3.evaluateBoard(b, me, { renju: isRenju() }),
+    searchScore: (b, me, toMove) => window.GobanAi3.searchScore(b, me, { renju: isRenju(), toMove: toMove, nodeBudget: 4000 }),
     getRenju: isRenju,
+    getShowCoords: () => !!showCoords,
     winCells: winCellsRule,
     aiMoveAsync: (o) => aiMoveAsync(o),
   });
@@ -1079,6 +1092,7 @@
     viewIndex = history.length;
     importPaused = false;
     swap2 = null;
+    swap2Lead = null;
     hideSwap2Bar();
     aiThinking = false;
     hintBusy = false;
@@ -1151,6 +1165,23 @@
   }
   function hideEndCard() { endCardOn = false; syncEndCard(); }
 
+  const TIER_ORDER = ["easy", "normal", "hard", "extreme"];
+  const NEXT_TIER_STREAK = 3;
+  /** 每档每次启动只提一次(在这一局的终局卡上一直留着,直到开下一局) */
+  const nextTierOffered = {};
+  let nextTierShownGen = -1;
+  function nextTierOffer() {
+    if (mode !== "ai" || retry || result !== humanColor) return null;
+    const i = TIER_ORDER.indexOf(difficulty);
+    if (i < 0 || i >= TIER_ORDER.length - 1) return null;
+    if (nextTierShownGen !== gameGen) {
+      if (nextTierOffered[difficulty] || Stats.winStreakAt(difficulty) < NEXT_TIER_STREAK) return null;
+      nextTierOffered[difficulty] = true;
+      nextTierShownGen = gameGen;
+    }
+    return TIER_ORDER[i + 1];
+  }
+
   function syncEndCard() {
     const card = document.getElementById("end-card");
     if (!card) return;
@@ -1204,6 +1235,24 @@
           more.textContent = t("endcard.more", { list: keys.slice(1).map((k) => k.i).join(t("list.sep")) });
           body.appendChild(more);
         }
+      }
+    }
+    if (body) {
+      const nx = nextTierOffer();
+      if (nx) {
+        // v3.3:在这一档连赢几局后,终局卡最下面给一句轻声的「试试下一档」—— 不弹窗、不设段位,
+        // 每档每次启动最多说一次;点了就按下一档开新局,不点什么也不变
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "link-btn endcard-next";
+        b.textContent = t("endcard.nextTier", { n: NEXT_TIER_STREAK, tier: t("diff." + nx + ".full") });
+        b.onclick = () => {
+          nextTierOffered[difficulty] = true;
+          prefs.difficulty = nx;
+          saveSettings();
+          reset();
+        };
+        body.appendChild(b);
       }
     }
     if (retryBtn) {
@@ -1450,6 +1499,8 @@
     winTone: mode === "ai" && result !== "play" && result !== "draw" && result !== humanColor ? "loss" : "win",
     hover: hoverCell,
     hint: hintCell,
+    // v3.3:复盘面板开着、看的是一处失着时,把「更好的一手 / 对手的落点 / 威胁线」画在盘上
+    reviewMarks: Review.isSideOpen() && !hintCell && !(variationCells && variationCells.length) ? Review.marks(viewIndex) : null,
     variation: variationCells,
     forbidden: forbiddenPoints(),
     cursor: kbCursor,
@@ -1609,9 +1660,61 @@
   }
 
   // --- swap2 balanced opening ---
-  function startSwap2() {
-    swap2 = { phase: "place" };
+  /**
+   * v3.3:人机下谁布开局。此前永远是玩家布 3 子、电脑挑边 —— 电脑拿静态评估挑,几乎总选黑,
+   * 规则在人机下等于「你执白」。现在跟着「轮到谁先手」:这一局玩家执白(电脑先手)时由电脑
+   * 布 3 子,执黑 / 执白 / 加两手交给玩家;玩家加两手,再由电脑挑边。双人对局不变。
+   * lead 记在 swap2 上;swap2Lead 是这一局的(选完边 swap2 就清了,轮流执子还要看它)。
+   */
+  let swap2Lead = null;
+  function startSwap2(lead) {
+    swap2Lead = lead || (mode === "ai" && humanColor === "w" ? "ai" : "human");
+    swap2 = { phase: "place", lead: swap2Lead };
     renderSwap2Bar();
+    if (swap2Lead === "ai") setTimeout(aiLaySwap2, 450);
+  }
+
+  /** 电脑布的 3 子:黑 (0,0)、白、黑的相对位置,按 C3 小搜索选出最接近均势的六种(轮到白,
+   *  |分| ≤ 700,自由与连珠同一批)。每局随机取一种、再随机转一个对称。 */
+  const SWAP2_OPENINGS = [
+    [[0, 0], [-1, 1], [2, -2]], [[0, 0], [-1, 0], [2, -2]], [[0, 0], [-1, 1], [-2, 2]],
+    [[0, 0], [-1, 1], [-2, -2]], [[0, 0], [-1, 0], [2, -1]], [[0, 0], [-1, 0], [1, -2]],
+  ];
+  const SYM8 = [(r, c) => [r, c], (r, c) => [c, -r], (r, c) => [-r, -c], (r, c) => [-c, r],
+    (r, c) => [r, -c], (r, c) => [-c, -r], (r, c) => [-r, c], (r, c) => [c, r]];
+
+  function swap2OpeningCells() {
+    // 恢复时可能已布了一两子:挑一个与已布的子吻合的形(以第一子为原点)
+    const at = history[0] || { r: 7, c: 7 };
+    const options = [];
+    for (const shape of SWAP2_OPENINGS) for (const f of SYM8) {
+      const cells = shape.map(([dr, dc]) => { const [a, b] = f(dr, dc); return { r: at.r + a, c: at.c + b }; });
+      if (cells.some((p) => p.r < 0 || p.r > 14 || p.c < 0 || p.c > 14)) continue;
+      if (history.every((h, i) => h.r === cells[i].r && h.c === cells[i].c)) options.push(cells);
+    }
+    return options.length ? options[Math.floor(Math.random() * options.length)] : null;
+  }
+
+  function aiLaySwap2() {
+    if (!swap2 || swap2.phase !== "place" || swap2.lead !== "ai") return;
+    const gen = gameGen;
+    const cells = swap2OpeningCells();
+    const step = () => {
+      if (gen !== gameGen || !swap2 || swap2.phase !== "place") return;
+      const n = history.length;
+      let p = cells && cells[n];
+      if (!p || boardAfter(n)[p.r][p.c]) {
+        // 与已布的子对不上(旧存档):在第一子两格内找个空点
+        const b = boardAfter(n), o = history[0] || { r: 7, c: 7 };
+        p = null;
+        for (let d = 1; d <= 2 && !p; d++) for (let r = o.r - d; r <= o.r + d && !p; r++) for (let c = o.c - d; c <= o.c + d && !p; c++) {
+          if (r >= 0 && r < 15 && c >= 0 && c < 15 && !b[r][c]) p = { r, c };
+        }
+      }
+      layOpeningStone(p.r, p.c);
+      if (swap2 && swap2.phase === "place") setTimeout(step, 520);
+    };
+    step();
   }
 
   function hideSwap2Bar() { Ui.hideSwap2Bar(appEl); }
@@ -1621,7 +1724,12 @@
   /** Lay one opening stone (strictly alternating by parity). */
   function swap2PlaceStone(r, c, fromAi) {
     if (!swap2) return;
-    if (fromAi) return; // AI's 加两手 stones are placed programmatically
+    if (fromAi) return; // AI's opening stones are placed programmatically (aiLaySwap2)
+    if (swap2.lead === "ai" && swap2.phase === "place") return; // 电脑在布子
+    layOpeningStone(r, c);
+  }
+
+  function layOpeningStone(r, c) {
     board = boardAfter(history.length);
     if (board[r][c]) return;
     const color = history.length % 2 === 0 ? "b" : "w";
@@ -1638,11 +1746,13 @@
     const target = swap2.phase === "place" ? 3 : 5;
     if (history.length >= target) {
       swap2.phase = swap2.phase === "place" ? "p2choose" : "p1choose";
-      if (swap2.phase === "p2choose" && mode === "ai") {
+      const aiChooses = mode === "ai" && (swap2.phase === "p2choose" ? swap2.lead !== "ai" : swap2.lead === "ai");
+      if (aiChooses) {
         renderSwap2Bar();
         sync();
         saveGame();
-        setTimeout(aiSwap2Choose, 350); // AI (P2) decides its side
+        // AI decides its side: as P2 after three stones, or as P1 after the player added two
+        setTimeout(swap2.phase === "p2choose" ? aiSwap2Choose : aiSwap1Choose, 350);
         return;
       }
     }
@@ -1651,15 +1761,23 @@
     saveGame(); // opening stones + phase persist even on abrupt quit
   }
 
-  /** AI (P2) takes whichever side its static eval values higher. */
+  /**
+   * 电脑挑边:哪边好拿哪边。v3.3 起用 C3 的小搜索(轮到白)判这一盘,此前是 C1 的静态评估 ——
+   * 那个带着「子多、靠中心就加分」的材料项,三子布局里黑多一子,于是几乎总选黑。
+   */
+  function aiTakesBlack() {
+    const bd = boardAfter(history.length);
+    const toMove = history.length % 2 === 0 ? "b" : "w";
+    return window.GobanAi3.searchScore(bd, "b", { renju: isRenju(), toMove: toMove, nodeBudget: 20000 }) > 0;
+  }
   function aiSwap2Choose() {
     if (!swap2 || swap2.phase !== "p2choose") return;
-    const bd = boardAfter(history.length);
-    const evalB = Ai.evaluateBoard(bd, "b");
-    const evalW = Ai.evaluateBoard(bd, "w");
-    const aiTakesWhite = evalW >= evalB; // white also moves next → tempo
     // 选完以后座位上写着谁执黑谁执白,不再弹一句
-    settleSwap2(aiTakesWhite ? "b" : "w"); // human gets the other side
+    settleSwap2(aiTakesBlack() ? "w" : "b"); // human gets the other side
+  }
+  function aiSwap1Choose() {
+    if (!swap2 || swap2.phase !== "p1choose") return;
+    settleSwap2(aiTakesBlack() ? "w" : "b");
   }
 
   /** Human clicked a swap2 choice button. */
@@ -1674,10 +1792,13 @@
         return;
       }
       const p2Color = kind === "black" ? "b" : "w";
-      settleSwap2(opp(p2Color)); // P1 (human, in AI mode) gets the opposite side
+      // 人机:电脑布的子,玩家是 P2,选的就是自己;玩家布的子轮不到这里(电脑挑)。双人:P1 拿另一边
+      if (mode === "ai" && swap2.lead === "ai") settleSwap2(p2Color);
+      else settleSwap2(opp(p2Color));
       return;
     }
     if (swap2.phase === "p1choose") {
+      if (mode === "ai" && swap2.lead === "ai") return; // 电脑在挑边
       settleSwap2(kind === "black" ? "b" : "w"); // P1 chooses own side
     }
   }
@@ -1796,8 +1917,8 @@
     clearVariation();
     placeAnim = { r, c, t0: performance.now(), ai: !!fromAi };
     ensureAnimLoop();
-    playMoveSound(turn);
     const line = findWin(r, c, turn);
+    playMoveSound(turn, line ? "win" : winCellsRule(board, turn).length ? "threat" : undefined);
     if (line) {
       // 顺序要紧:nowElapsed() 在 result !== "play" 时直接返回 elapsedBaseMs,
       // 所以必须**先**把这一段走过的时间累进去,再把 result 设成终局。
@@ -1938,7 +2059,12 @@
     // 轮流执子:上一局玩家下过子才换色(见 gameFromPrefs)。数的是人的子 ——
     // 执白时电脑先手,盘上已有一子,人一手没下就点新局不算下过
     // 「上一局」就是被替换的这一局:它是人机局时用它实际执的颜色(第一次启动时存储里还没有记录)
-    if (gameFromPrefs(mode === "ai" && humanStones() > 0, mode === "ai" ? humanColor : null)) saveSettings();
+    // swap2 局:选完边后的执色是挑出来的,轮流看的是「这局谁先手(谁布子)」
+    const prevColor = swap2Lead ? (swap2Lead === "ai" ? "w" : "b") : humanColor;
+    // 电脑还在布那 3 子时点新局:玩家一手没下
+    const played = humanStones() > 0 && !(swap2 && swap2.lead === "ai" && swap2.phase === "place");
+    if (gameFromPrefs(mode === "ai" && played, mode === "ai" ? prevColor : null)) saveSettings();
+    swap2Lead = null;
     board = emptyBoard();
     turn = "b";
     result = "play";
@@ -2671,6 +2797,7 @@
   if (verEl) verEl.textContent = window.GOBAN_VERSION || "—";
   document.documentElement.setAttribute("lang", I18n.lang() === "en" ? "en" : "zh-CN");
   document.documentElement.setAttribute("data-theme", themeId);
+  if (themeId === "night" && Host.setWindowColorScheme) Host.setWindowColorScheme("dark");
 
   try { migrateSlots(); } catch (_) {}
   const resumed = tryLoadSave();
@@ -2706,10 +2833,16 @@
     try {
       const text = Backup.serialize(Host);
       const n = Object.keys(JSON.parse(text).data).length;
-      await SgfIo.exportString(text, Backup.fileName());
-      toast(t("backup.done", { n: n }));
+      // v3.3:备份有自己的标题与 .json 类型;取消就是取消(此前也弹「已备份」),失败说清为什么,
+      // 不退到剪贴板(那条退路的提示讲的是 SGF)
+      const r = await SgfIo.saveText(text, Backup.fileName(), { title: t("backup.saveTitle"), mime: "application/json", clipboard: false });
+      if (r.status === "saved" || r.status === "downloaded") toast(t("backup.done", { n: n }));
+      else if (r.status === "failed") {
+        const why = SgfIo.failWhy(r);
+        toast(t("backup.fail", { why: why }));
+      }
     } catch (_) {
-      toast(t("backup.fail"));
+      toast(t("backup.fail", { why: "" }));
     }
   };
 

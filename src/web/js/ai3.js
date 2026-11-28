@@ -20,8 +20,9 @@
  *   杀     原生 VCF:只走冲四,对手唯一的挡点就是下一层;根上先查己方 VCF,再用对手的
  *          VCF 过滤候选(找不到不被连四杀的手时,退回搜索的结果)。
  *
- * 规则:搜索按自由式算(与 C1 相同);连珠档黑方在根上剔除禁手点、连杀的第一手须合法,
- *      出口的 C1.legalizeRenju 仍兜底。
+ * 规则:连珠档下黑的禁手点在搜索里一律视为走不了(v3.1,forb[]);v3.3 起这份标记在整棵
+ *      搜索树里与裁判一致(非共轴的递归双三也跟着翻,见 susList / fbAt)。根上再验一次、连杀
+ *      的第一手须合法,出口的 C1.legalizeRenju 仍兜底(test-game 断言它不再被用到)。
  * 开局 ≤ 2 子时交给 C1 的开局册。
  * @module ai3
  */
@@ -168,11 +169,30 @@
   const cnt = new Int32Array(2 * NP4);         // [side*NP4 + p4] 空点计数
   const sum = new Float64Array(2);             // 各方空点分值之和
   // v3.1 连珠:黑方的禁手点在搜索里一律视为「黑走不了」。forb[cell] = 1 时黑在这一点的组合型
-  // 与分值都记 0(没有五、没有四、不是候选);rb 是棋盘的二维镜像,只给精确判定用。
+  // 与分值都记 0(没有五、没有四、不是候选)。精确判定见 fbAt。
   const forb = new Uint8Array(N);
   let renjuB = false;
-  const rb = [];
-  for (let r = 0; r < SZ; r++) rb.push(new Array(SZ).fill(""));
+  // v3.3:「嫌疑点」—— 黑在这一点的模式表够得上禁手(两个方向 ≥ 活三 / 冲四,或有活四、五),
+  // 只有它们的 forb 可能是 1。禁手是递归的:双三里那条三算不算活三,要看它的成四点是不是禁手,
+  // 而那个成四点又看它自己的线 —— 一颗**不在这一点四条线上**的子(或第 5 格上的子)就能把
+  // 它翻过来,make() 只刷新四条线 ±4 格,看不见。所以每次落子后把不在刷新范围里的嫌疑点
+  // 重判一遍。嫌疑点通常只有零到几个,而且只在连珠档有。susAt[cell] 是它在 susList 里的下标 + 1。
+  const susList = new Int16Array(N);
+  const susAt = new Int16Array(N);
+  let susN = 0;
+  const seen = new Int32Array(N);
+  let seenStamp = 0;
+  function setSus(cell, on) {
+    const at = susAt[cell];
+    if (on) {
+      if (at) return;
+      susList[susN++] = cell; susAt[cell] = susN;
+    } else if (at) {
+      const last = susList[--susN];
+      susList[at - 1] = last; susAt[last] = at;
+      susAt[cell] = 0;
+    }
+  }
   let stones = 0;
 
   function lineCode(cell, d, side) {
@@ -203,7 +223,11 @@
       let sc = VAL[a0] + VAL[a1] + VAL[a2] + VAL[a3] + COMBO[q];
       if (s === 0) {
         forb[cell] = 0;
-        if (renjuB && blackForbidden(cell, a0, a1, a2, a3)) { forb[cell] = 1; q = 0; sc = 0; }
+        if (renjuB) {
+          const sus = suspect(a0, a1, a2, a3);
+          setSus(cell, sus);
+          if (sus && blackForbidden(cell, a0, a1, a2, a3)) { forb[cell] = 1; q = 0; sc = 0; }
+        }
       }
       p4[i] = q;
       score[i] = sc;
@@ -218,6 +242,17 @@
    *   活三的真假要递归看,模式表看不出来)。PAT 把「同线双四」(`B.BBB.B`)也记作 F4,而它是禁手
    *   (v3.2.1 起裁判按 RIF 数成两个四),所以只要有一个方向是 F4 也交给裁判:真活四在那里回 null。
    */
+  /**
+   * 模式表上够不够得着禁手。必须是裁判的**超集**(这里说不是,裁判就一定说不是):
+   *   长连 → 那个方向是 FIVE(窗口里已有连着的四子);双四 → 两个方向 ≥ 冲四,或同线双四(F4);
+   *   双三 → 两个方向 ≥ 活三。裁判的「四」若因补上会成长连而不算,模式表看不见第 5 格,只会
+   *   往高里报 —— 所以把冲四也计进「≥ 活三」的方向数:一个冲四方向 + 一个活三方向,裁判可能
+   *   把前者认作活三(补的点在窗口外一格是空的…)而判双三,v3.2 的门在这里漏过一类。
+   */
+  function suspect(a0, a1, a2, a3) {
+    if (a0 >= F4 || a1 >= F4 || a2 >= F4 || a3 >= F4) return true;
+    return (a0 >= F3) + (a1 >= F3) + (a2 >= F3) + (a3 >= F3) >= 2;
+  }
   function blackForbidden(cell, a0, a1, a2, a3) {
     let five = false, over = false;
     if (a0 === FIVE || a1 === FIVE || a2 === FIVE || a3 === FIVE) {
@@ -233,11 +268,101 @@
       if (five) return false;
       if (over) return true;
     }
-    const fours = (a0 === B4 || a0 === F4) + (a1 === B4 || a1 === F4) + (a2 === B4 || a2 === F4) + (a3 === B4 || a3 === F4);
-    const threes = (a0 === F3) + (a1 === F3) + (a2 === F3) + (a3 === F3);
-    const f4 = a0 === F4 || a1 === F4 || a2 === F4 || a3 === F4;
-    if (fours < 2 && threes < 2 && !f4) return false;
-    return !!Core.renjuForbidden(rb, (cell / SZ) | 0, cell % SZ);
+    if (!suspect(a0, a1, a2, a3)) return false;
+    // v3.3:裁判的结论只取决于整盘与这一点,按「盘面散列 × 点」记下来。逐层加深每一层都把
+    // 同一批局面再走一遍,嫌疑点重判(见 make)又让判定次数翻了几倍 —— 记住之后大多是查表
+    const i = ((fh1 ^ Math.imul(cell + 1, 0x9e3779b1)) >>> 0) & FC_MASK;
+    const k2 = fh2 ^ cell;
+    if (fcK1[i] === fh1 && fcK2[i] === k2) return fcV[i] === 1;
+    const v = fbAt(cell, 0);
+    fcK1[i] = fh1; fcK2[i] = k2; fcV[i] = v;
+    return v === 1;
+  }
+  /*
+   * v3.3:裁判 Core.renjuForbidden 的逐字镜像,只是跑在 bd(Int8Array)上、不分配数组。
+   * 裁判每次判定要建十几个小数组(axisEmpties、成五点列表),在搜索里是大头;规则一行不改 ——
+   * 成五优先、长连、双四(同线双四算两个)、双三(活三要能长成**含落子点的**真活四 `.BBBB.`,
+   * 且那个点本身不是禁手,递归到 Core 同样的深度 4 为止)。test-game 拿它与裁判在随机局面上
+   * 逐点对拍。
+   */
+  const RJ_DEPTH = 4;
+  const fbKs = new Int8Array(16);
+  function runLen(r, c, dr, dc) {
+    let n = 1;
+    for (let y = r + dr, x = c + dc; y >= 0 && y < SZ && x >= 0 && x < SZ && bd[y * SZ + x] === 1; y += dr, x += dc) n++;
+    for (let y = r - dr, x = c - dc; y >= 0 && y < SZ && x >= 0 && x < SZ && bd[y * SZ + x] === 1; y -= dr, x -= dc) n++;
+    return n;
+  }
+  /** 过 (r,c) 这一方向的成五点个数,各点的偏移 k 写在 fbKs[o…] */
+  function fivePoints(r, c, dr, dc, o) {
+    let n = 0;
+    for (let k = -4; k <= 4; k++) {
+      if (k === 0) continue;
+      const y = r + dr * k, x = c + dc * k;
+      if (y < 0 || y >= SZ || x < 0 || x >= SZ) continue;
+      const i = y * SZ + x;
+      if (bd[i]) continue;
+      bd[i] = 1;
+      if (runLen(r, c, dr, dc) === 5) fbKs[o + n++] = k;
+      bd[i] = 0;
+    }
+    return n;
+  }
+  function openFour(r, c, dr, dc) {
+    return fivePoints(r, c, dr, dc, 8) === 2 && Math.abs(fbKs[9] - fbKs[8]) === 5;
+  }
+  function openThree(r, c, dr, dc, depth) {
+    for (let k = -4; k <= 4; k++) {
+      if (k === 0) continue;
+      const y = r + dr * k, x = c + dc * k;
+      if (y < 0 || y >= SZ || x < 0 || x >= SZ) continue;
+      const i = y * SZ + x;
+      if (bd[i]) continue;
+      bd[i] = 1;
+      const grows = openFour(r, c, dr, dc);
+      bd[i] = 0;
+      if (!grows) continue;
+      if (depth < RJ_DEPTH && fbAt(i, depth + 1)) continue;
+      return true;
+    }
+    return false;
+  }
+  function fbAt(cell, depth) {
+    if (bd[cell]) return 0;
+    const r = (cell / SZ) | 0, c = cell % SZ;
+    bd[cell] = 1;
+    let res = 0;
+    let over = false, five = false;
+    for (let d = 0; d < 4; d++) {
+      const n = runLen(r, c, DIRS[d][0], DIRS[d][1]);
+      if (n === 5) { five = true; break; }
+      if (n > 5) over = true;
+    }
+    if (!five) {
+      if (over) res = 1;
+      else {
+        let fours = 0, threes = 0;
+        for (let d = 0; d < 4; d++) {
+          const dr = DIRS[d][0], dc = DIRS[d][1];
+          const n = fivePoints(r, c, dr, dc, 0);
+          const f = n === 0 ? 0 : n === 2 && Math.abs(fbKs[1] - fbKs[0]) === 5 ? 1 : n;
+          if (f) fours += f;
+          else if (openThree(r, c, dr, dc, depth)) threes++;
+        }
+        if (fours >= 2 || threes >= 2) res = 1;
+      }
+    }
+    bd[cell] = 0;
+    return res;
+  }
+  // 判定缓存的盘面散列:与置换表的 h1/h2 分开维护(在 make / unmake / resetFrom 里),
+  // 测试与评估直接调 make() 而不碰 h1/h2,缓存不能依赖它们
+  const FC_BITS = 16, FC_MASK = (1 << FC_BITS) - 1;
+  const fcK1 = new Int32Array(1 << FC_BITS), fcK2 = new Int32Array(1 << FC_BITS), fcV = new Int8Array(1 << FC_BITS);
+  let fh1 = 0, fh2 = 0;
+  function fhXor(cell, color) {
+    const j = (cell * 2 + (color - 1)) * 2;
+    fh1 ^= zob[j]; fh2 ^= zob[j + 1];
   }
   function refreshDir(cell, d) {
     cellOut(cell);
@@ -248,12 +373,14 @@
   function resetFrom(board2d) {
     stones = 0;
     usp = 0; fsp = 0;
-    for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) rb[r][c] = board2d[r][c] || "";
     forb.fill(0);
+    for (let i = 0; i < susN; i++) susAt[susList[i]] = 0;
+    susN = 0;
+    fh1 = 0; fh2 = 0;
     for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) {
       const v = board2d[r][c];
       bd[r * SZ + c] = v === "b" ? 1 : v === "w" ? 2 : 0;
-      if (bd[r * SZ + c]) stones++;
+      if (bd[r * SZ + c]) { stones++; fhXor(r * SZ + c, bd[r * SZ + c]); }
     }
     cnt.fill(0); sum[0] = sum[1] = 0;
     for (let cell = 0; cell < N; cell++) {
@@ -279,7 +406,7 @@
     const u = usp;
     UNDO[u] = c; UNDO[u + 1] = d;
     if (d >= 0) { UNDO[u + 2] = pat[c * 4 + d]; UNDO[u + 3] = pat[(N + c) * 4 + d]; }
-    UNDO[u + 4] = p4[c] | (forb[c] << 8); UNDO[u + 5] = p4[N + c];
+    UNDO[u + 4] = p4[c] | (forb[c] << 8) | ((susAt[c] ? 1 : 0) << 9); UNDO[u + 5] = p4[N + c];
     UNDO[u + 6] = score[c]; UNDO[u + 7] = score[N + c];
     usp = u + 8;
   }
@@ -289,20 +416,42 @@
     cellOut(cell);
     for (let s = 0; s < 2; s++) { p4[s * N + cell] = 0; score[s * N + cell] = 0; }
     bd[cell] = color;
-    if (renjuB) rb[(cell / SZ) | 0][cell % SZ] = color === 1 ? "b" : "w";
     stones++;
     nodes++;
+    if (!renjuB) {
+      for (let d = 0; d < 4; d++) {
+        const base = (cell * 4 + d) * 8;
+        for (let k = 0; k < 8; k++) {
+          const nb = NB[base + k];
+          if (nb >= 0 && bd[nb] === 0) { save(nb, d); refreshDir(nb, d); }
+        }
+      }
+      return;
+    }
+    fhXor(cell, color);
+    forb[cell] = 0;
+    setSus(cell, false);
+    const st = ++seenStamp;
     for (let d = 0; d < 4; d++) {
       const base = (cell * 4 + d) * 8;
       for (let k = 0; k < 8; k++) {
         const nb = NB[base + k];
-        if (nb >= 0 && bd[nb] === 0) { save(nb, d); refreshDir(nb, d); }
+        if (nb >= 0 && bd[nb] === 0) { save(nb, d); refreshDir(nb, d); seen[nb] = st; }
       }
+    }
+    // v3.3:四条线以外的嫌疑点重判(见 susList)。模式没变,只有 forb 可能翻 —— 翻了才记一笔
+    // 撤销、按新的 forb 重算这一点的组合型与分值;没翻(绝大多数)只花一次判定
+    for (let i = 0; i < susN; i++) {
+      const c = susList[i];
+      if (seen[c] === st) continue;
+      const b = c * 4;
+      const f = blackForbidden(c, pat[b], pat[b + 1], pat[b + 2], pat[b + 3]) ? 1 : 0;
+      if (f !== forb[c]) { save(c, 0); cellOut(c); cellIn(c); }
     }
   }
   function unmake(cell) {
+    if (renjuB) fhXor(cell, bd[cell]);
     bd[cell] = 0;
-    if (renjuB) rb[(cell / SZ) | 0][cell % SZ] = "";
     stones--;
     const start = FRAME[--fsp];
     for (let u = usp - 8; u >= start; u -= 8) {
@@ -312,7 +461,9 @@
         cellOut(c);
         pat[c * 4 + d] = UNDO[u + 2]; pat[(N + c) * 4 + d] = UNDO[u + 3];
       }
-      p4[c] = UNDO[u + 4] & 255; forb[c] = UNDO[u + 4] >> 8; p4[N + c] = UNDO[u + 5];
+      const w4 = UNDO[u + 4];
+      p4[c] = w4 & 255; forb[c] = (w4 >> 8) & 1; p4[N + c] = UNDO[u + 5];
+      if (renjuB) setSus(c, (w4 >> 9) & 1);
       score[c] = UNDO[u + 6]; score[N + c] = UNDO[u + 7];
       sum[0] += score[c]; sum[1] += score[N + c];
       cnt[p4[c]]++; cnt[NP4 + p4[N + c]]++;
@@ -704,6 +855,16 @@
   let easySkipOwnF4 = false;
 
   function toRC(cell) { return { r: (cell / SZ) | 0, c: cell % SZ }; }
+  /** 合法(连珠黑方不含禁手点)的空点里两方棋型分之和最高的一点;没有就 −1 */
+  function bestLegal(side) {
+    let best = -1, bestSc = -1;
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell] || (renjuB && side === 0 && forb[cell])) continue;
+      const sc = score[cell] + score[N + cell];
+      if (sc > bestSc) { bestSc = sc; best = cell; }
+    }
+    return best;
+  }
 
   function aiMoveCore(opts) {
     const board2d = opts.board;
@@ -726,7 +887,14 @@
     }
     // 1) 成五 / 挡五
     if (has(side, P_FIVE)) { lastStage = "win"; return toRC(findCell(side, P_FIVE)); }
-    if (has(op, P_FIVE)) { lastStage = "blockwin"; return toRC(findCell(op, P_FIVE)); }
+    if (has(op, P_FIVE)) {
+      const blk = findCell(op, P_FIVE);
+      // v3.3 连珠黑方:挡点是禁手就挡不了(输棋已定)—— 也不能把禁手点交出去指望出口换掉,
+      // 交一手合法的、棋型分最高的点
+      if (!(renjuB && side === 0 && forb[blk])) { lastStage = "blockwin"; return toRC(blk); }
+      lastStage = "lost";
+      return toRC(bestLegal(side));
+    }
 
     nodes = 0; aborted = false;
     moveStartMs = nowMs(); moveBudgetMs = prof.budgetMs; timeManaged = prof.timeManaged;
@@ -746,6 +914,7 @@
         let best = -1, bestSc = -1;
         for (let cell = 0; cell < N; cell++) {
           if (bd[cell] || p4[op * N + cell] >= P_F3 || p4[side * N + cell] >= P_F4) continue;
+          if (renjuB && side === 0 && forb[cell]) continue; // v3.3:「没看见活三」也不能看不见禁手
           const sc = score[side * N + cell] + (score[op * N + cell] >> 1);
           if (sc > bestSc) { bestSc = sc; best = cell; }
         }
@@ -782,7 +951,9 @@
       const safe = [];
       // 挡连四杀要看全部空点里的防点,不只看宽度内的前几名
       const all = [];
-      for (let cell = 0; cell < N; cell++) if (!bd[cell] && (score[side * N + cell] + score[op * N + cell]) > 0) all.push(cell);
+      // v3.3:连珠黑方的禁手点不进防点池(forb 在搜索树内与裁判一致,见 susList)
+      const noForb = renjuB && side === 0;
+      for (let cell = 0; cell < N; cell++) if (!bd[cell] && !(noForb && forb[cell]) && (score[side * N + cell] + score[op * N + cell]) > 0) all.push(cell);
       for (const cell of all) {
         make(cell, side + 1); hashXor(cell, side + 1);
         vcfNodes = 0;
@@ -877,12 +1048,94 @@
     return finishMove(opts, aiMoveCore(opts));
   }
 
+  /*
+   * v3.3 复盘用的局面评估。复盘此前用 C1 的静态评估(Ai.evaluateBoard)画曲线、比较「实际着
+   * vs 引擎首选」:C1 看不见形状,也不知道禁手 —— 引擎(C3)搜出来的深层战术手常被它判成
+   * 「差不多」甚至更差,于是升不成「引擎更优」、退回软失着。这里换成 C3 自己的那一套:
+   *   evaluateBoard  拟合过的棋型评估(搜索叶子用的同一个),加上一眼可见的胜负:轮到的一方
+   *                  有成五点 / 对手有两个成五点(或唯一挡点是黑的禁手)/ 活四对方无冲四可抢 /
+   *                  轮到的一方有冲四连杀。连珠档黑的禁手点不算黑的点(forb)。
+   *   searchScore    同一个评估上的一次小预算搜索(节点数封顶,确定性),给「这一手之后局面
+   *                  到底怎样」一个看得见战术的分。
+   * 两者都同步、在调用线程上跑(复盘在主线程,8 条失着 × 2 次 × 几千节点),不碰 worker。
+   * 返回值以 me 的视角计;±WIN 量级表示已分胜负。
+   */
+  function setupEval(board2d, opts) {
+    renjuB = !!(opts && opts.renju);
+    resetFrom(board2d);
+    h1 = 0; h2 = 0;
+    for (let cell = 0; cell < N; cell++) if (bd[cell]) hashXor(cell, bd[cell]);
+    deadline = 0; nodeCap = 0; aborted = false; timeManaged = false;
+    let nb = 0, nw = 0;
+    for (let cell = 0; cell < N; cell++) { if (bd[cell] === 1) nb++; else if (bd[cell] === 2) nw++; }
+    const tm = opts && (opts.toMove === "b" || opts.toMove === "w") ? opts.toMove : nb <= nw ? "b" : "w";
+    return tm === "b" ? 0 : 1;
+  }
+  /** 轮到 side 时一眼可见的胜负:+1 side 胜,−1 side 负,0 未定 */
+  function tacticalVerdict(side, vcfCap) {
+    const op = 1 - side;
+    if (has(side, P_FIVE)) return 1;
+    const opFive = count(op, P_FIVE);
+    if (opFive >= 2) return -1;
+    if (opFive === 1) {
+      if (renjuB && side === 0 && forb[findCell(op, P_FIVE)]) return -1;
+      return 0;
+    }
+    if (has(side, P_F4) && fourPoints(op) === 0) return 1;
+    if (vcfCap > 0) {
+      vcfNodes = VCF_NODE_CAP - vcfCap;
+      const f = vcf(side, 16);
+      aborted = false;
+      if (f >= 0 && !(renjuB && side === 0 && forb[f])) return 1;
+    }
+    return 0;
+  }
+  const EVAL_WIN = 1000000;
+  function evaluateBoard(board2d, me, opts) {
+    const saveRenju = renjuB;
+    try {
+      const side = setupEval(board2d, opts);
+      const v = tacticalVerdict(side, 3000);
+      // 先手系数与搜索同一个 1.15 —— 一手棋带来的棋型增量与盘上的棋型总量成正比,只有乘法的
+      // 先手才把「黑下完 / 白下完」之间的锯齿抵掉(自对弈 16 局实测:不带先手锯齿 0.76,1.15 时
+      // 0.01;减掉空盘那份 0.15 又回到 0.56)。空盘本身记 0:还没下,谁也不优
+      const raw = v ? v * EVAL_WIN : stones === 0 ? 0 : evaluate(side);
+      return (me === "b" ? 0 : 1) === side ? raw : -raw;
+    } finally { renjuB = saveRenju; }
+  }
+  function searchScore(board2d, me, opts) {
+    const saveRenju = renjuB;
+    try {
+      const side = setupEval(board2d, opts);
+      const v = tacticalVerdict(side, 4000);
+      let raw;
+      if (v) raw = v * EVAL_WIN;
+      else {
+        nodes = 0; nodeCap = (opts && opts.nodeBudget) || 4000; aborted = false;
+        ttGen = (ttGen % 250) + 1;
+        killers.fill(-1); history.fill(0);
+        rootWidth = 20; inner = [12, 9, 7];
+        const n = genMoves(side, 0, 20, -1);
+        if (n === 0) raw = has(1 - side, P_FIVE) ? -EVAL_WIN : evaluate(side);
+        else {
+          const res = searchRoot(side, 10, Array.from(moveBuf[0].subarray(0, n)));
+          raw = res.score === -Infinity ? evaluate(side) : res.score >= WIN_MIN ? EVAL_WIN : res.score <= -WIN_MIN ? -EVAL_WIN : res.score;
+        }
+        nodeCap = 0; aborted = false;
+      }
+      return (me === "b" ? 0 : 1) === side ? raw : -raw;
+    } finally { renjuB = saveRenju; }
+  }
+
   global.GobanAi3 = {
     aiMove,
+    evaluateBoard,
+    searchScore,
+    EVAL_WIN,
     lastStage: () => lastStage,
     lastInfo: () => lastInfo,
     profileFor,
-    _debug: { sane, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, evaluate, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },
+    _debug: { sane, fbAt, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, evaluate, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },
   };
 })(typeof window !== "undefined" ? window : globalThis);
 

@@ -57,9 +57,12 @@ jobs:
           cp src/web/js/*.js frontend/dist/js/
           node scripts/gen-worker-src.mjs frontend/dist/js
           node scripts/build-info.mjs
+      # v3.3:ReleaseSafe 而不是 ReleaseFast —— 越界 / 溢出 / unreachable 在正式包里也是
+      # 带栈的 panic(走 capturePanic),不是悄悄的未定义行为。宿主只做桥和文件 IO,
+      # 安全检查的开销可以忽略;棋力全在 JS 里,不受影响。
       - name: zig build
         shell: bash
-        run: zig build -Doptimize=ReleaseFast -Dplatform=windows -Dnative-sdk-path="$SDK_PATH"
+        run: zig build -Doptimize=ReleaseSafe -Dplatform=windows -Dnative-sdk-path="$SDK_PATH"
       - name: package + zip
         shell: bash
         run: |

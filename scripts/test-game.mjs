@@ -951,50 +951,43 @@ const Practice = ctx.GobanPractice;
     assert(Core.wouldWinRule(preFive, 7, 4, "b", true) === false, "已占点不算赢");
   }
 
-  // ⑬ 「平衡开局」那句提示与实际行为对得上(v1.59)。
+  // ⑬ 「三手交换」那句提示与实际行为对得上(v1.59 立,v3.3 改)。
   //
-  // 人机模式下 swap2 的选边由 app.js 的 aiSwap2Choose 做:
-  //     const aiTakesWhite = Ai.evaluateBoard(bd, "w") >= Ai.evaluateBoard(bd, "b");
-  // evaluateBoard 带一项「离中心越近、子越多分越高」的材料分,而 swap2 布完
-  // B,W,B 之后黑恒定多一子 —— 实测 **±4 范围内全部 6320 个三子开局,选白 0 次**。
-  // 也就是说人机模式下用户 100% 执白,而那些局面**黑胜 83%**(12 局难档自战)。
-  //
-  // 这不是选错了:黑确实几乎总是更好,「永远选黑」近似正确。真正的问题是用户
-  // 不知道自己被换到了 17% 的那一边,而选项叫「平衡」。v1.59 的处理是如实告知。
-  //
-  // 这条闸门守的是**说法与行为一致**,不是字符串在不在(那会是同义反复):
-  // 一旦有人把选边策略改成有时选白,这里就会红,提示文案必须跟着改。
+  // v1.59–v3.2:电脑挑边用 C1 的 evaluateBoard,它带「子多、靠中心就加分」的材料项,±4 内
+  // 6320 个三子开局选白 0 次 —— 提示如实写「它几乎总选黑,你执白」。v3.3 换成 C3 的小搜索
+  // (app.js aiTakesBlack:轮到白,searchScore > 0 拿黑)。黑在自由式里本来就占优,所以随手
+  // 布的三子它仍然多半拿黑;但布得均衡时它会拿白 —— 提示改成这么说。这条闸门守的仍是**说法
+  // 与行为一致**:判据换了、比例变了,这里会红,文案得跟着改。
   {
-    const crit = (bd) => Ai.evaluateBoard(bd, "w") >= Ai.evaluateBoard(bd, "b"); // true = AI 拿白
+    const C3 = ctx.GobanAi3;
+    const takesBlack = (bd) => C3.searchScore(bd, "b", { toMove: "w", nodeBudget: 4000 }) > 0; // 与 app.js 同一判据(预算小一档)
     let n = 0, white = 0;
-    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++)
-    for (let er = -2; er <= 2; er++) for (let ec = -2; ec <= 2; ec++) {
-      if (!dr && !dc) continue; if (!er && !ec) continue;
-      if (dr === er && dc === ec) continue;
-      const bd = Core.emptyBoard();
-      bd[7][7] = "b"; bd[7 + dr][7 + dc] = "w"; bd[7 + er][7 + ec] = "b";
-      n++; if (crit(bd)) white++;
+    for (let wr = -1; wr <= 1; wr++) for (let wc = -1; wc <= 1; wc++) {
+      if (!wr && !wc) continue;
+      for (let er = -2; er <= 2; er++) for (let ec = -2; ec <= 2; ec++) {
+        if (!er && !ec) continue; if (er === wr && ec === wc) continue;
+        const bd = Core.emptyBoard();
+        bd[7][7] = "b"; bd[7 + wr][7 + wc] = "w"; bd[7 + er][7 + ec] = "b";
+        n++; if (!takesBlack(bd)) white++;
+      }
     }
-    assert(n > 400, "题面够大(得到 " + n + " 个三子开局)");
-    assert(white / n <= 0.05,
-      "行为与提示一致:电脑几乎总选黑(选白 " + white + "/" + n + ")");
-    // 反证:把判据反过来,这条闸门必须当场红 —— 否则它守不住任何东西
-    let flipped = 0;
-    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++)
-    for (let er = -2; er <= 2; er++) for (let ec = -2; ec <= 2; ec++) {
-      if (!dr && !dc) continue; if (!er && !ec) continue;
-      if (dr === er && dc === ec) continue;
+    assert(n > 150 && white / n <= 0.15, "随手布的三子电脑多半拿黑(选白 " + white + "/" + n + ")");
+    // 电脑自己布的六种均衡开局(app.js SWAP2_OPENINGS):里面要有它会拿白的 —— 「布得均衡它才会执白」
+    const appSrc = fs.readFileSync(path.join(root, "src/web/js/app.js"), "utf8");
+    const m = appSrc.match(/const SWAP2_OPENINGS = (\[[\s\S]*?\]);/);
+    const shapes = m ? JSON.parse(m[1].replace(/\s+/g, "").replace(/,\]/g, "]")) : [];
+    let shapeWhite = 0, shapeBlack = 0;
+    for (const sh of shapes) {
       const bd = Core.emptyBoard();
-      bd[7][7] = "b"; bd[7 + dr][7 + dc] = "w"; bd[7 + er][7 + ec] = "b";
-      if (!crit(bd)) flipped++;
+      sh.forEach(([dr, dc], i) => { bd[7 + dr][7 + dc] = i === 1 ? "w" : "b"; });
+      if (takesBlack(bd)) shapeBlack++; else shapeWhite++;
     }
-    assert(flipped / n > 0.05,
-      "反证:判据反过来就不满足「几乎总选黑」(得到 " + flipped + "/" + n + ")");
-    // 两种语言都得把这件事说出来 —— 只改中文等于只对一半用户诚实
+    assert(shapes.length === 6 && shapeWhite >= 1 && shapeBlack >= 1,
+      "电脑布的均衡开局两边都有人要(拿白 " + shapeWhite + " · 拿黑 " + shapeBlack + ")");
     const i18nSrc = fs.readFileSync(path.join(root, "src/web/js/i18n.js"), "utf8");
-    // v2.0:这句话从 toast 挪进了棋盘上的 swap2 提示条(swap2.placeAi)
-    assert(/swap2\.placeAi[\s\S]{0,200}执白/.test(i18nSrc), "中文提示说了「你执白」");
-    assert(/swap2\.placeAi[\s\S]{0,240}play white/.test(i18nSrc), "英文提示说了 play white");
+    assert(/swap2\.placeAi[\s\S]{0,200}黑通常更好[\s\S]{0,40}执白/.test(i18nSrc), "中文提示说了「黑通常更好,布得均衡它才会执白」");
+    assert(/swap2\.placeAi[\s\S]{0,240}black is usually better[\s\S]{0,60}take white/.test(i18nSrc), "英文提示说了同一件事");
+    assert(!/几乎总选黑|almost always takes black/.test(i18nSrc), "旧说法(几乎总选黑 / 你执白)不再出现");
   }
 
   // ⑫ 失着圆点不再借用「胜」色(v1.56)。
@@ -1579,7 +1572,7 @@ const Practice = ctx.GobanPractice;
         return p ? Core.findWin(Core.boardAfter(hist, n), p.r, p.c, (n - 1) % 2 === 0 ? "b" : "w") : null;
       },
       coachFacts,
-      evaluateBoard: (b, me) => Ai.evaluateBoard(b, me),
+      evaluateBoard: (b, me) => ctx.GobanAi3.evaluateBoard(b, me, {}), // v3.3:与 app.js 同一个(C3)
     });
     Review.invalidate();
     return Review.compute();
@@ -2614,7 +2607,7 @@ const Practice = ctx.GobanPractice;
       boardAfter: (n) => Core.boardAfter(hist, n),
       winLineAt: (n) => Core.winLineAt(hist, n, false),
       coachFacts: kindFacts,
-      evaluateBoard: (b, me) => Ai.evaluateBoard(b, me),
+      evaluateBoard: (b, me) => ctx.GobanAi3.evaluateBoard(b, me, {}), // v3.3:与 app.js 同一个(C3)
       winCells: (b, color) => Ai.listWinCells(b, color),
       aiMoveAsync: engine,
     });
@@ -2627,11 +2620,22 @@ const Practice = ctx.GobanPractice;
   const b9 = d.blunders.find((b) => b.i === 9), b10 = d.blunders.find((b) => b.i === 10);
   assert(b9 && b9.tier === "hard" && b9.kind === "missedWin" && b9.best && b9.best.r === 7, "move 9 is a proven missed win with the winning cell");
   assert(b10 && b10.tier === "hard" && b10.kind === "missedBlock" && b10.best && b10.punish, "move 10 is a proven missed block, with the block point as both alternative and punishment");
+  // v3.3:解释收成一两句,不逐句复述坐标 —— 「哪里」交给棋盘上的标记(Review.marks)。
+  // 坐标关着(默认)时一个坐标也不说;开着时只说一次
   const ex9 = Review.explain(9);
-  assert(ex9 && ex9.tier === "hard" && ex9.lines.length === 3 && /C8|H8/.test(ex9.lines[0]) && /O1/.test(ex9.lines[1]),
-    "explanation names the threat cell and the played cell (" + JSON.stringify(ex9 && ex9.lines) + ")");
+  assert(ex9 && ex9.tier === "hard" && ex9.lines.length === 1 && !/[A-O]\d/.test(ex9.lines.join("")),
+    "missed-win explanation is one plain sentence, no coordinates while coordinates are off (" + JSON.stringify(ex9 && ex9.lines) + ")");
   const ex10 = Review.explain(10);
-  assert(ex10 && ex10.lines.length === 4 && /C8|H8/.test(ex10.lines[2]), "missed-block explanation says where the opponent then wins");
+  assert(ex10 && ex10.lines.length <= 2 && !/[A-O]\d/.test(ex10.lines.join("")), "missed-block explanation: ≤ 2 sentences, no coordinates");
+  assert(Review.explain(3) === null, "a normal move has no explanation");
+  const allLines = [9, 10].map((i) => Review.explain(i).lines.join(" ")).join(" ");
+  assert(!/可证明|引擎|局势波动|proven|engine/i.test(allLines), "no engineering words in the explanation (" + allLines + ")");
+  // 标记:第 9 手黑放着 (7,7) 的五不下 → 实心点在 (7,7);第 10 手白没挡 → 红圈是黑的成五点,细线是黑那四子
+  const m9 = Review.marks(9), m10 = Review.marks(10);
+  assert(m9 && m9.firm && m9.best && m9.best.r === 7 && (m9.best.c === 7 || m9.best.c === 2), "marks: a missed win puts a solid dot on the winning point (" + JSON.stringify(m9) + ")");
+  assert(m10 && m10.punish && m10.punish.r === 7 && (m10.punish.c === 7 || m10.punish.c === 2) && m10.line && m10.line.every((p) => p.r === 7),
+    "marks: a missed block rings the opponent's five point and draws their line (" + JSON.stringify(m10) + ")");
+  assert(Review.marks(3) === null, "marks: a normal move draws nothing");
   assert(Review.explain(3) === null, "a normal move has no explanation");
   const km = Review.keyMoves("b");
   assert(km.length >= 1 && km[0].i === 9, "key move for black is the missed win");
@@ -2803,6 +2807,217 @@ const Practice = ctx.GobanPractice;
     }
     assert(worst <= 2000 + 64, "C3 节点预算管到 VCF:预算 2000,200 个中盘局面最多用 " + worst);
   }
+}
+
+// --- v3.3 C3 连珠:搜索树内的禁手状态与裁判一致 ---
+// make() 只刷新落子点四条线 ±4 格。禁手是递归的 —— 双三里那条三算不算活三,看它的成四点是不是
+// 禁手,而成四点又看它自己的线 —— 所以一颗**不在这一点任何一条线上**的子也能把禁手翻过来。
+// v3.2.1 时 forb[] 两个方向都会停在旧值上:原本双三、已经合法的点仍记 1(搜索当它走不了),
+// 原本合法、已经成双三的点仍记 0(搜索去走它,交货时被出口换掉)。
+{
+  const C3 = ctx.GobanAi3, D = C3._debug;
+  const B = (bl, wh) => { const b = Core.emptyBoard(); for (const [r, c] of bl) b[r][c] = "b"; for (const [r, c] of wh) b[r][c] = "w"; return b; };
+  const X = 7 * 15 + 7;
+  // 局面:X=(7,7) 横向是跳三 (7,5)_X(7,8),唯一成四点 Y=(7,6);纵向是活三 X(8,7)(9,7)。
+  // Y 自己有一条纵向活三 (5,6)(6,6)Y,与一条斜线 Y(8,5)…。斜线上再添 (9,4) → Y 成双三(禁手)
+  // → X 的横向不再是活三 → X 合法。(9,4) 与 X 不共线(差 2 行 3 列)。
+  const base = [[7, 5], [7, 8], [8, 7], [9, 7], [5, 6], [6, 6], [8, 5]];
+  const probe = (bl, wh, mv, color) => {
+    const b = B(bl, wh);
+    D.setRenju(true); D.resetFrom(b);
+    const before = [Core.renjuForbidden(b, 7, 7), D.forb[X]];
+    const cell = mv[0] * 15 + mv[1];
+    D.make(cell, color === "b" ? 1 : 2); b[mv[0]][mv[1]] = color;
+    const after = [Core.renjuForbidden(b, 7, 7), D.forb[X]];
+    D.unmake(cell);
+    const back = D.forb[X];
+    D.setRenju(false);
+    return { before, after, back };
+  };
+  const notOnLine = (a, b) => { const dr = b[0] - a[0], dc = b[1] - a[1]; return dr !== 0 && dc !== 0 && Math.abs(dr) !== Math.abs(dc); };
+  // 正:双三 → 合法(落一颗不共线的黑子)
+  const pos = probe(base, [], [9, 4], "b");
+  assert(notOnLine([7, 7], [9, 4]) && pos.before[0] === "double3" && pos.before[1] === 1 && pos.after[0] === null,
+    "构造:X 原是双三,不共线的黑子落下后裁判判它合法 (" + JSON.stringify(pos) + ")");
+  assert(pos.after[1] === 0 && pos.back === 1,
+    "C3 增量:非共轴递归使双三变合法 → forb 跟着变 0,提子后还原 1 (" + JSON.stringify(pos) + ")");
+  // 反:合法 → 双三(落一颗不共线的白子,堵死 Y 的斜三)
+  const neg = probe(base.concat([[9, 4]]), [], [10, 3], "w");
+  assert(notOnLine([7, 7], [10, 3]) && neg.before[0] === null && neg.before[1] === 0 && neg.after[0] === "double3",
+    "构造:X 原合法,不共线的白子落下后裁判判它双三 (" + JSON.stringify(neg) + ")");
+  assert(neg.after[1] === 1 && neg.back === 0,
+    "C3 增量:非共轴递归使合法点变双三 → forb 跟着变 1,提子后还原 0 (" + JSON.stringify(neg) + ")");
+
+  // 随机对拍:随机局面上随机落 1–3 子(黑白都有),之后每个空点的 forb 与裁判一致;全部提回后与从头重建一致
+  {
+    let x = 4242; const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    let drift = 0, checks = 0, restoreBad = 0, flips = 0;
+    for (let t = 0; t < 1500; t++) {
+      const b = Core.emptyBoard(); const n = 10 + Math.floor(rnd() * 30);
+      for (let i = 0; i < n; i++) { const r = 2 + Math.floor(rnd() * 11), c = 2 + Math.floor(rnd() * 11); if (!b[r][c]) b[r][c] = rnd() < 0.62 ? "b" : "w"; }
+      D.setRenju(true); D.resetFrom(b);
+      const ref = Array.from(D.forb).join("") + Array.from(D.p4).join(",");
+      const seq = []; const k = 1 + Math.floor(rnd() * 3);
+      for (let j = 0; j < k; j++) { let cell; do { cell = Math.floor(rnd() * 225); } while (D.bd[cell]); const col = rnd() < 0.5 ? 1 : 2; D.make(cell, col); seq.push(cell); b[(cell / 15) | 0][cell % 15] = col === 1 ? "b" : "w"; }
+      for (let cell = 0; cell < 225; cell++) {
+        if (D.bd[cell]) continue;
+        checks++;
+        const truth = !!Core.renjuForbidden(b, (cell / 15) | 0, cell % 15);
+        if (truth !== !!D.forb[cell]) drift++;
+      }
+      while (seq.length) D.unmake(seq.pop());
+      if (Array.from(D.forb).join("") + Array.from(D.p4).join(",") !== ref) restoreBad++;
+    }
+    D.setRenju(false);
+    assert(drift === 0 && restoreBad === 0 && checks > 200000,
+      "C3 连珠增量:1500 个随机局面 × 随机落子后 " + checks + " 个空点的 forb 与裁判逐点一致,提子后与重建一致 (漂移 " + drift + " · 还原错 " + restoreBad + ")");
+  }
+  // 镜像判定(fbAt)与裁判逐点对拍:密集黑子,三种禁手与递归双三都覆盖到
+  {
+    let x = 77; const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    let bad = 0, n = 0; const seen = {};
+    for (let t = 0; t < 600; t++) {
+      const b = Core.emptyBoard(); const k = 10 + Math.floor(rnd() * 60), lo = Math.floor(rnd() * 5), span = 15 - 2 * lo;
+      for (let i = 0; i < k; i++) { const r = lo + Math.floor(rnd() * span), c = lo + Math.floor(rnd() * span); if (!b[r][c]) b[r][c] = rnd() < 0.7 ? "b" : "w"; }
+      D.resetFrom(b);
+      for (let cell = 0; cell < 225; cell++) {
+        const r = (cell / 15) | 0, c = cell % 15;
+        if (b[r][c]) continue;
+        n++;
+        const w = Core.renjuForbidden(b, r, c);
+        if (w) seen[w] = (seen[w] || 0) + 1;
+        if (!!w !== !!D.fbAt(cell, 0)) bad++;
+      }
+    }
+    assert(bad === 0 && seen.double3 > 100 && seen.double4 > 100 && seen.overline > 100,
+      "C3 镜像禁手判定与 Core.renjuForbidden 在 " + n + " 个空点上逐点一致 (" + bad + " 处不同 · " + JSON.stringify(seen) + ")");
+  }
+  // 出口兜底不再被用到:挡五点是黑的长连点 → 黑挡不了,交一手合法棋,不交禁手点等出口换
+  {
+    const lost = B([[3, 2], [3, 3], [3, 4], [3, 6], [3, 7], [8, 5]], [[4, 5], [5, 5], [6, 5], [7, 5]]);
+    assert(Core.renjuForbidden(lost, 3, 5) === "overline", "构造:白的唯一成五点 (3,5) 是黑的长连点");
+    const before = Ai.renjuFallbacks();
+    const m = C3.aiMove({ board: lost, side: "b", difficulty: "hard", timeMs: 200, vary: false, renju: true });
+    assert(m && !lost[m.r][m.c] && !Core.renjuForbidden(lost, m.r, m.c) && Ai.renjuFallbacks() === before && C3.lastStage() === "lost",
+      "C3 连珠:挡不了的五不去「挡」禁手点,直接交合法一手 (" + JSON.stringify(m) + " · " + C3.lastStage() + " · 兜底 +" + (Ai.renjuFallbacks() - before) + ")");
+  }
+  // 自对弈中盘:黑方三档(入门按最坏情况 —— 每次都「漏看活三」)每一手都合法,且一次也不靠出口兜底
+  {
+    let x = 9; const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const before = Ai.renjuFallbacks();
+    let moves = 0, illegal = 0;
+    for (let g = 0; g < 12; g++) {
+      const b = Core.emptyBoard();
+      b[7][7] = "b"; b[6 + Math.floor(rnd() * 3)][8] = "w"; b[8][6 + Math.floor(rnd() * 3)] = "b";
+      let side = "w";
+      for (let ply = 0; ply < 36; ply++) {
+        const diffT = side === "b" ? ["easy", "normal", "hard"][(g + ply) % 3] : "normal";
+        const m = C3.aiMove({ board: b, side, difficulty: diffT, nodeBudget: 2500, vary: false, renju: true, rng: () => 0 });
+        if (!m || b[m.r][m.c]) { illegal++; break; }
+        if (side === "b") { moves++; if (Core.renjuForbidden(b, m.r, m.c)) illegal++; }
+        b[m.r][m.c] = side;
+        if (Core.findWinRule(b, m.r, m.c, side, true) || Core.boardFull(b)) break;
+        side = Core.opp(side);
+      }
+    }
+    assert(illegal === 0 && moves >= 100 && Ai.renjuFallbacks() === before,
+      "C3 连珠自对弈:黑方 " + moves + " 手(入门 / 普通 / 困难)全部合法,出口兜底 0 次 (不合法 " + illegal + " · 兜底 +" + (Ai.renjuFallbacks() - before) + ")");
+  }
+}
+
+// --- v3.3 复盘与 C3 对齐:引擎搜出的战术优着不会被静态评估判成「差不多」 ---
+// 自对弈里抽出的一局(8 手):第 7 手黑 (8,5) 之后,引擎(C3)的首选 (6,5) 是一手冲四起头的连杀。
+// v3.2 的复盘用 C1 静态评估画曲线、比分差:冲四之后两边都顶到 ±1,分差 0,这一手连失着都标不出;
+// v3.3 曲线用 C3 评估、分差用 C3 小搜索,它被标出并升为「有更好的一手」,更好的一手就是 (6,5)。
+{
+  load("src/web/js/review.js");
+  const Review = ctx.GobanReview, C3 = ctx.GobanAi3;
+  const hist = [[7, 7], [6, 8], [8, 6], [6, 6], [7, 5], [6, 7], [8, 5], [6, 4]].map(([r, c]) => ({ r, c }));
+  const run = async (useC3) => {
+    const gen = {};
+    Review.init({
+      getHistory: () => hist, getGameGen: () => gen, getViewIndex: () => 0,
+      boardAfter: (n) => Core.boardAfter(hist, n), winLineAt: (n) => Core.winLineAt(hist, n, false),
+      coachFacts: () => null,
+      evaluateBoard: useC3 ? (b, me) => C3.evaluateBoard(b, me, {}) : (b, me) => Ai.evaluateBoard(b, me),
+      searchScore: useC3 ? (b, me, tm) => C3.searchScore(b, me, { toMove: tm, nodeBudget: 4000 }) : undefined,
+      aiMoveAsync: async (o) => C3.aiMove({ board: o.board, side: o.side, difficulty: "normal", nodeBudget: 3000, vary: false }),
+    });
+    Review.invalidate();
+    Review.compute();
+    await Review.deepen({ difficulty: "normal" });
+    return Review.getData().blunders.find((b) => b.i === 7) || null;
+  };
+  const now = await run(true);
+  assert(now && now.tier === "engine" && now.best && now.best.r === 6 && now.best.c === 5 && now.gap >= Review.ENGINE_GAP,
+    "C3 复盘:引擎的连杀首选被认出,第 7 手升为「有更好的一手」,更好的一手是 (6,5) (" + JSON.stringify(now && { tier: now.tier, best: now.best, gap: +now.gap.toFixed(2) }) + ")");
+  const old = await run(false);
+  assert(!old || old.tier !== "engine", "反证:换回 C1 静态评估,这一手认不出来 (" + JSON.stringify(old && old.tier) + ")");
+  // 曲线不再动不动顶到头:同一局 C3 曲线碰到 ±1 的手数比 C1 少
+  const rails = (f) => Array.from({ length: hist.length + 1 }, (_, i) => f(Core.boardAfter(hist, i))).filter((v) => Math.abs(v) >= 20000).length;
+  const rC3 = rails((b) => C3.evaluateBoard(b, "b", {})), rC1 = rails((b) => Ai.evaluateBoard(b, "b"));
+  assert(rC3 < rC1, "C3 曲线在这局里顶格的手数少于 C1 (" + rC3 + " < " + rC1 + ")");
+  // 空盘读 0:没下,谁也不优(1.15 的先手系数不能把空盘读成黑优)
+  assert(C3.evaluateBoard(Core.emptyBoard(), "b", {}) === 0, "C3 评估:空盘是 0");
+}
+
+// --- v3.3 备份 / 导出链路:保存框的三种结局分清楚,不吞错、不偷偷降级 ---
+{
+  load("src/web/js/backup.js");
+  const Bk = ctx.GobanBackup;
+  const mk = (v) => JSON.stringify({ format: "goban-backup", formatVersion: v, data: { "goban.v12.save": "{}" } });
+  const bad = [null, 0, "", "1", false, 1.5, -1, undefined].filter((v) => Bk.inspect(mk(v)).ok);
+  assert(bad.length === 0, "备份 formatVersion 必须是正整数:null / 0 / \"\" / \"1\" / false / 1.5 / −1 / 缺省都拒 (放过了 " + JSON.stringify(bad) + ")");
+  assert(Bk.inspect(mk(1)).ok && Bk.inspect(mk(2)).error === "version", "反证:1 照收,更新的版本仍报 version");
+
+  // sgfio 在一个独立的上下文里跑,宿主与 DOM 全是假的
+  const run = async (host, opts) => {
+    const c = { console, Date, setTimeout, clearTimeout, Blob: class { constructor(p, o) { this.type = o && o.type; c.lastMime = this.type; } } };
+    c.globalThis = c; c.window = c;
+    c.URL = { createObjectURL: () => "blob:x", revokeObjectURL: () => {} };
+    c.document = { createElement: () => ({ click() { if (c.blobThrows) throw new Error("no dl"); } }) };
+    c.navigator = {};
+    vm.createContext(c);
+    for (const f of ["src/web/js/i18n.js", "src/web/js/core.js", "src/web/js/sgf.js"]) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), c);
+    c.zero = host ? { invoke: () => {} } : undefined;
+    c.blobThrows = !!(opts && opts.blobThrows);
+    const calls = [];
+    c.GobanHost = {
+      hasZero: () => !!host,
+      saveFileDialog: async (o) => { calls.push(["dialog", o.title]); if (host.dialog instanceof Error) throw host.dialog; return host.dialog; },
+      writeTextFile: async (p) => { calls.push(["write", p]); if (host.write) throw host.write; },
+      isTooLarge: (e) => /FileTooLarge/.test(String(e && e.message)),
+      revealPath: async () => {},
+      writeClipboard: async () => { calls.push(["clip"]); },
+    };
+    vm.runInContext(fs.readFileSync(path.join(root, "src/web/js/sgfio.js"), "utf8"), c);
+    const toasts = [];
+    c.GobanSgfIo.init({ getGame: () => ({ history: [{ r: 7, c: 7 }], result: "play", mode: "pvp", originalStartedAt: 0 }), toast: (m) => toasts.push(m) });
+    const r = await c.GobanSgfIo.saveText("{}", "goban.json", Object.assign({ title: "保存备份", mime: "application/json", clipboard: false }, opts || {}));
+    return { r, calls, toasts, c };
+  };
+  const cancel = await run({ dialog: null });
+  assert(cancel.r.status === "cancelled" && !cancel.calls.some((x) => x[0] === "write"), "保存框点取消 → cancelled,不写文件(此前备份照样弹「已备份」)");
+  const ok = await run({ dialog: "/tmp/a.json" });
+  assert(ok.r.status === "saved" && ok.calls[0][1] === "保存备份", "写进去了 → saved,对话框用调用方给的标题(不再是「导出 SGF」)");
+  const big = await run({ dialog: "/tmp/a.json", write: new Error("FileTooLarge") });
+  assert(big.r.status === "failed" && big.r.tooLarge && big.c.lastMime === undefined,
+    "宿主拒收超限 → failed + tooLarge,不偷偷改走 Blob 下载 (" + JSON.stringify(big.r.status) + ")");
+  const wr = await run({ dialog: "/tmp/a.json", write: new Error("HandlerFailed") });
+  assert(wr.r.status === "failed" && !wr.r.tooLarge && /写入/.test(wr.c.GobanSgfIo.failWhy(wr.r)),
+    "写入出错 → failed,原因说「没能写入」(" + wr.c.GobanSgfIo.failWhy(wr.r) + ")");
+  const dl = await run(null);
+  assert(dl.r.status === "downloaded" && dl.c.lastMime === "application/json", "浏览器里:Blob 下载用调用方给的 MIME(备份是 application/json)");
+  const noClip = await run(null, { blobThrows: true });
+  assert(noClip.r.status === "failed" && !noClip.calls.some((x) => x[0] === "clip"), "备份不退到剪贴板(那条退路的提示讲的是 SGF)");
+  // SGF 导出:失败时那句提示带上原因,不出现字面 {why}
+  const sgfFail = await (async () => { const x = await run({ dialog: "/tmp/a.sgf", write: new Error("FileTooLarge") }); const toasts = []; x.c.GobanSgfIo.init({ getGame: () => ({ history: [] }), toast: (m) => toasts.push(m) }); await x.c.GobanSgfIo.exportString("(;)", "a.sgf"); return toasts; })();
+  assert(sgfFail.length === 1 && /640/.test(sgfFail[0]) && !/\{why\}/.test(sgfFail[0]), "SGF 导出失败:一条提示,说明太大,不带字面占位符 (" + sgfFail + ")");
+  // 来源闸:app.js 的备份按钮走 saveText,MIME 是 json,不再借 exportString
+  const appSrc = fs.readFileSync(path.join(root, "src/web/js/app.js"), "utf8");
+  const exp = appSrc.slice(appSrc.indexOf('getElementById("backup-export")'), appSrc.indexOf('getElementById("backup-import")'));
+  assert(/SgfIo\.saveText\([\s\S]{0,160}application\/json/.test(exp) && !/exportString/.test(exp) && /status === "failed"/.test(exp),
+    "app.js 备份导出走 saveText(json),分开处理成功 / 失败,取消不提示");
 }
 
 // --- v1.64 index.html 结构:弹层之间互不嵌套,div 开合配平 ---

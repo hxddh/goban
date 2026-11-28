@@ -14,7 +14,8 @@
   }
 
   function base64ToString(b64) {
-    const raw = typeof b64 === "string" ? b64 : String(b64);
+    // v3.3:宿主把空文件读成 "",atob("") 就是 "";null 也当空,别变成字面的 "null"
+    const raw = b64 == null ? "" : typeof b64 === "string" ? b64 : String(b64);
     const bin = atob(raw);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -55,6 +56,17 @@
     if (!hasZero() || typeof global.zero.invoke !== "function") return null;
     const o = options || {};
     return global.zero.invoke("goban.openDialog", { title: o.title || "" });
+  }
+
+  /**
+   * v3.3 · 按窗口设配色(SDK 0.11.1 setWindowColorScheme):夜盘时标题栏 / 红绿灯一带跟着变暗。
+   * scheme: "dark" | "light" | "system"。浏览器里、旧宿主、Windows 都是空操作,出错一律吞掉。
+   */
+  async function setWindowColorScheme(scheme) {
+    if (!hasZero() || typeof global.zero.invoke !== "function") return;
+    try {
+      await global.zero.invoke("goban.windowColorScheme", { scheme: String(scheme) });
+    } catch (_) {}
   }
 
   async function revealPath(path) {
@@ -214,6 +226,7 @@
     isTooLarge,
     saveFileDialog,
     openFileDialog,
+    setWindowColorScheme,
     revealPath,
     writeClipboard,
     readClipboard,

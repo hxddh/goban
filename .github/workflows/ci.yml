@@ -24,6 +24,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+      # v3.3:前端静态闸门 —— node --check 全部脚本 + 只收「名字找不到 / TDZ / 顶层撞名」
+      # 的 TypeScript 诊断(完整 checkJs 在这套无类型代码上全是假阳性,见脚本头注释)。
+      # typescript 钉死版本、装在仓库外,不碰 package.json 里的 @native-sdk/core。
+      - name: front-end static check
+        env:
+          REQUIRE_TS: "1"
+        run: |
+          npm install --prefix "$RUNNER_TEMP/ts" --no-save --no-fund --no-audit typescript@5.9.3
+          TYPESCRIPT_MODULE="$RUNNER_TEMP/ts/node_modules/typescript/lib/typescript.js" node scripts/check-js.mjs
       - name: unit tests (core / sgf / state / stats / 每日 / 题库)
         run: node scripts/test-game.mjs
 
