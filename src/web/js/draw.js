@@ -39,6 +39,7 @@
       win: "rgba(160, 70, 50, 0.55)",
       hint: "rgba(40, 110, 180, 0.75)",
       forbid: "rgba(122, 38, 24, 0.85)",
+      reviewMark: "#8b2514",
     },
     night: {
       /* Matches the CSS --win token; before v1.36 the board used its own
@@ -56,6 +57,7 @@
       win: "rgba(125, 206, 160, 0.55)",
       hint: "rgba(120, 220, 180, 0.8)",
       forbid: "rgba(232, 119, 106, 0.85)",
+      reviewMark: "#e8776a",
     },
     day: {
       /* Matches the CSS --win token; before v1.36 the board used its own
@@ -70,6 +72,7 @@
       win: "rgba(140, 90, 50, 0.5)",
       hint: "rgba(50, 100, 170, 0.75)",
       forbid: "rgba(160, 58, 36, 0.85)",
+      reviewMark: "#a6321e",
     },
     notebook: {
       /* Matches the CSS --win token; before v1.36 the board used its own
@@ -90,6 +93,7 @@
       win: "rgba(120, 60, 55, 0.5)",
       hint: "rgba(30, 100, 160, 0.85)",
       forbid: "rgba(192, 57, 43, 0.85)",
+      reviewMark: "#c0392b",
     },
   };
 
@@ -766,6 +770,35 @@
 
   }
 
+  /** Shared hover-stone preview (used by both main board and practice board). */
+  function paintHover(ctx, x, y, step, color, themeId, dpr) {
+    const th = THEMES[themeId] || THEMES.wood;
+    const c = color === "w" ? "w" : "b";
+    ctx.save();
+    ctx.globalAlpha = th.style === "pencil" ? 0.45 : 1;
+    if (th.style === "pencil") {
+      const ink = c === "b" ? (th.pencilB || th.pencil) : (th.pencilW || th.pencil);
+      const lw = Math.max(1.5, step * 0.07);
+      if (c === "b") drawOutlineTriangle(ctx, x, y, step * 0.72, ink, lw);
+      else drawOutlineCircle(ctx, x, y, step * 0.34, ink, lw);
+    } else {
+      paintStone(ctx, x, y, step * STONE_R, c, themeId, { ghost: true, dpr: dpr || 1 });
+    }
+    ctx.restore();
+  }
+
+  /** Shared keyboard focus cursor (used by both main board and practice board). */
+  function paintCursor(ctx, x, y, step, themeId) {
+    const th = THEMES[themeId] || THEMES.wood;
+    const s2 = Math.max(6, step * 0.38);
+    ctx.save();
+    ctx.strokeStyle = th.hint || "rgba(40,110,180,0.75)";
+    ctx.lineWidth = Math.max(2, step * 0.08);
+    ctx.lineJoin = "round";
+    ctx.strokeRect(x - s2, y - s2, s2 * 2, s2 * 2);
+    ctx.restore();
+  }
+
   function draw() {
     const m = getM();
     if (!m || !_ctx || !_canvas) return;
@@ -844,20 +877,7 @@
     // Hover ghost (next stone preview)
     const hover = m.hover;
     if (hover && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c]) {
-      const x = pad + hover.c * step;
-      const y = pad + hover.r * step;
-      const color = hover.color === "w" ? "w" : "b";
-      ctx.save();
-      ctx.globalAlpha = th.style === "pencil" ? 0.45 : 1;
-      if (th.style === "pencil") {
-        const ink = color === "b" ? (th.pencilB || th.pencil) : (th.pencilW || th.pencil);
-        const lw = Math.max(1.5, step * 0.07);
-        if (color === "b") drawOutlineTriangle(ctx, x, y, step * 0.72, ink, lw);
-        else drawOutlineCircle(ctx, x, y, step * 0.34, ink, lw);
-      } else {
-        paintStone(ctx, x, y, step * STONE_R, color, themeId, { ghost: true, dpr: _dpr });
-      }
-      ctx.restore();
+      paintHover(ctx, pad + hover.c * step, pad + hover.r * step, step, hover.color, themeId, _dpr);
     }
 
     if (viewIndex > 0 && history[viewIndex - 1]) {
@@ -883,15 +903,7 @@
     // 大一圈、实线、用提示色 —— 四套主题里这个尺寸的方框没人用,与禁手不混。
     const cursor = m.cursor;
     if (cursor && cursor.r >= 0 && cursor.c >= 0) {
-      const x = pad + cursor.c * step;
-      const y = pad + cursor.r * step;
-      const s2 = Math.max(6, step * 0.38);
-      ctx.save();
-      ctx.strokeStyle = th.hint || "rgba(40,110,180,0.75)";
-      ctx.lineWidth = Math.max(2, step * 0.08);
-      ctx.lineJoin = "round";
-      ctx.strokeRect(x - s2, y - s2, s2 * 2, s2 * 2);
-      ctx.restore();
+      paintCursor(ctx, pad + cursor.c * step, pad + cursor.r * step, step, themeId);
     }
 
     // Hint marker (suggested move, not placed)
@@ -927,11 +939,11 @@
     // 三样都比真棋子小一圈、不带阴影,不会被看成落了子。
     const rm = m.reviewMarks;
     if (rm) {
-      const vermilion = "#c8452c";
+      const vermilion = th.reviewMark || "#8b2514";
       const px = (p) => pad + p.c * step, py = (p) => pad + p.r * step;
       ctx.save();
       if (rm.line && rm.line.length === 2) {
-        ctx.globalAlpha = 0.38;
+        ctx.globalAlpha = 0.42;
         ctx.strokeStyle = vermilion;
         ctx.lineWidth = Math.max(1.5, step * 0.055);
         ctx.lineCap = "round";
@@ -1036,6 +1048,9 @@
     paintPosition: paintPosition,
     /** 一颗棋子。虚影(ghost)与真子共用,见 paintStone 的注释。 */
     paintStone: paintStone,
+    /** 悬停落点虚影与键盘游标:主盘与练习盘共用。 */
+    paintHover: paintHover,
+    paintCursor: paintCursor,
     /** 整数格距:同一条规则给两块棋盘用,否则又会各算各的。 */
     pitchFor: pitchFor,
     attach: attach,

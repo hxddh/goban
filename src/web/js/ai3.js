@@ -22,13 +22,13 @@
  *
  * 规则:连珠档下黑的禁手点在搜索里一律视为走不了(v3.1,forb[]);v3.3 起这份标记在整棵
  *      搜索树里与裁判一致(非共轴的递归双三也跟着翻,见 susList / fbAt)。根上再验一次、连杀
- *      的第一手须合法,出口的 C1.legalizeRenju 仍兜底(test-game 断言它不再被用到)。
- * 开局 ≤ 2 子时交给 C1 的开局册。
+ *      的第一手须合法,出口的 GobanAiUtil.legalizeRenju 仍兜底(test-game 断言它不再被用到)。
+ * 开局 ≤ 2 子时交给 GobanAiUtil.bookMove。
  * @module ai3
  */
 (function (global) {
   const Core = global.GobanCore;
-  const C1 = global.GobanAi;
+  const Util = global.GobanAiUtil || global.GobanAi;
   const nowMs = () =>
     typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
 
@@ -218,7 +218,7 @@
     for (let s = 0; s < 2; s++) {
       const i = s * N + cell;
       const b = i * 4;
-      const a0 = pat[b], a1 = pat[b + 1], a2 = pat[b + 2], a3 = pat[b + 3];
+      let a0 = pat[b], a1 = pat[b + 1], a2 = pat[b + 2], a3 = pat[b + 3];
       let q = P4OF[a0 * 1000 + a1 * 100 + a2 * 10 + a3];
       let sc = VAL[a0] + VAL[a1] + VAL[a2] + VAL[a3] + COMBO[q];
       if (s === 0) {
@@ -227,6 +227,17 @@
           const sus = suspect(a0, a1, a2, a3);
           setSus(cell, sus);
           if (sus && blackForbidden(cell, a0, a1, a2, a3)) { forb[cell] = 1; q = 0; sc = 0; }
+          else if (q < P_FIVE && (a0 === F4 || a0 === B4 || a1 === F4 || a1 === B4 || a2 === F4 || a2 === B4 || a3 === F4 || a3 === B4)) {
+            // 连珠黑方:PAT 只看 ±4 格且把长连当成五,可能把被长连封死的假冲四/假活四抬高。
+            // 对 B4/F4 方向核对真实的「恰好五连」点数,避免搜索误判必胜活四或假冲四。
+            const r = (cell / SZ) | 0, c = cell % SZ;
+            if (a0 === F4 || a0 === B4) { const n = fivePoints(r, c, DIRS[0][0], DIRS[0][1], 0); a0 = n >= 2 ? F4 : n === 1 ? B4 : DEAD; }
+            if (a1 === F4 || a1 === B4) { const n = fivePoints(r, c, DIRS[1][0], DIRS[1][1], 0); a1 = n >= 2 ? F4 : n === 1 ? B4 : DEAD; }
+            if (a2 === F4 || a2 === B4) { const n = fivePoints(r, c, DIRS[2][0], DIRS[2][1], 0); a2 = n >= 2 ? F4 : n === 1 ? B4 : DEAD; }
+            if (a3 === F4 || a3 === B4) { const n = fivePoints(r, c, DIRS[3][0], DIRS[3][1], 0); a3 = n >= 2 ? F4 : n === 1 ? B4 : DEAD; }
+            q = P4OF[a0 * 1000 + a1 * 100 + a2 * 10 + a3];
+            sc = VAL[a0] + VAL[a1] + VAL[a2] + VAL[a3] + COMBO[q];
+          }
         }
       }
       p4[i] = q;
@@ -376,6 +387,7 @@
     forb.fill(0);
     for (let i = 0; i < susN; i++) susAt[susList[i]] = 0;
     susN = 0;
+    if (seenStamp > 1e9) { seenStamp = 0; seen.fill(0); }
     fh1 = 0; fh2 = 0;
     for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) {
       const v = board2d[r][c];
@@ -437,6 +449,24 @@
       for (let k = 0; k < 8; k++) {
         const nb = NB[base + k];
         if (nb >= 0 && bd[nb] === 0) { save(nb, d); refreshDir(nb, d); seen[nb] = st; }
+      }
+    }
+    // 连珠黑子落子会影响四条线上 ±5 格的空点能否「恰好成五」(长连封死原本的冲四/活四);
+    // NB 只覆盖 ±4 格,这里补刷 ±5 格上有 B4/F4 棋型的空点,保持 make 与 resetFrom 一致。
+    if (color === 1) {
+      const r = (cell / SZ) | 0, c = cell % SZ;
+      for (let d = 0; d < 4; d++) {
+        const dr = DIRS[d][0] * 5, dc = DIRS[d][1] * 5;
+        for (let s = -1; s <= 1; s += 2) {
+          const y = r + dr * s, x = c + dc * s;
+          if (y < 0 || y >= SZ || x < 0 || x >= SZ) continue;
+          const nb5 = y * SZ + x;
+          if (bd[nb5] !== 0) continue;
+          const p = pat[nb5 * 4 + d];
+          if (p === B4 || p === F4) {
+            save(nb5, d); cellOut(nb5); cellIn(nb5); seen[nb5] = st;
+          }
+        }
       }
     }
     // v3.3:四条线以外的嫌疑点重判(见 susList)。模式没变,只有 forb 可能翻 —— 翻了才记一笔
@@ -882,8 +912,8 @@
     nodes = 0; // 每一手从零数(resetFrom 摆子也经 make,早退的阶段不能带着上一手的数)
 
     if (stones <= 2) {
-      lastStage = "book";
-      return C1.aiMove({ board: board2d, side: me2, difficulty: "hard", timeMs: 200, vary: false });
+      const bk = Util && Util.bookMove ? Util.bookMove(board2d, me2) : null;
+      if (bk) { lastStage = "book"; return bk; }
     }
     // 1) 成五 / 挡五
     if (has(side, P_FIVE)) { lastStage = "win"; return toRC(findCell(side, P_FIVE)); }
@@ -1040,11 +1070,11 @@
   }
 
   function finishMove(opts, mv) {
-    return C1.legalizeRenju(opts, C1.varyBySymmetry(opts.board, sane(opts.board, mv), opts));
+    return Util.legalizeRenju(opts, Util.varyBySymmetry(opts.board, sane(opts.board, mv), opts));
   }
 
   function aiMove(opts) {
-    // 出口闸与 C1 / C2 共用:对称变化只在最外层做一次,禁手合法性在最后验
+    // 出口闸统一由 GobanAiUtil 承接:对称变化只在最外层做一次,禁手合法性在最后验
     return finishMove(opts, aiMoveCore(opts));
   }
 
@@ -1052,8 +1082,8 @@
    * v3.3 复盘用的局面评估。复盘此前用 C1 的静态评估(Ai.evaluateBoard)画曲线、比较「实际着
    * vs 引擎首选」:C1 看不见形状,也不知道禁手 —— 引擎(C3)搜出来的深层战术手常被它判成
    * 「差不多」甚至更差,于是升不成「引擎更优」、退回软失着。这里换成 C3 自己的那一套:
-   *   evaluateBoard  拟合过的棋型评估(搜索叶子用的同一个),加上一眼可见的胜负:轮到的一方
-   *                  有成五点 / 对手有两个成五点(或唯一挡点是黑的禁手)/ 活四对方无冲四可抢 /
+   *   evaluateBoard  拟合过的棋型评估(搜索叶子用的同一个),加上一眼可见的胜负:盘面已有成五 /
+   *                  轮到的一方有成五点 / 对手有两个成五点(或唯一挡点是黑的禁手)/ 活四对方无冲四可抢 /
    *                  轮到的一方有冲四连杀。连珠档黑的禁手点不算黑的点(forb)。
    *   searchScore    同一个评估上的一次小预算搜索(节点数封顶,确定性),给「这一手之后局面
    *                  到底怎样」一个看得见战术的分。
@@ -1070,6 +1100,23 @@
     for (let cell = 0; cell < N; cell++) { if (bd[cell] === 1) nb++; else if (bd[cell] === 2) nw++; }
     const tm = opts && (opts.toMove === "b" || opts.toMove === "w") ? opts.toMove : nb <= nw ? "b" : "w";
     return tm === "b" ? 0 : 1;
+  }
+  /** 盘面上是否已经存在成五(按当前规则):1 黑胜 · 2 白胜 · 0 未终局 */
+  function existingWinner() {
+    for (let cell = 0; cell < N; cell++) {
+      const c = bd[cell];
+      if (!c) continue;
+      const r = (cell / SZ) | 0, col = cell % SZ;
+      for (let d = 0; d < 4; d++) {
+        const dr = DIRS[d][0], dc = DIRS[d][1];
+        const pr = r - dr, pc = col - dc;
+        if (pr >= 0 && pr < SZ && pc >= 0 && pc < SZ && bd[pr * SZ + pc] === c) continue;
+        let n = 1;
+        for (let y = r + dr, x = col + dc; y >= 0 && y < SZ && x >= 0 && x < SZ && bd[y * SZ + x] === c; y += dr, x += dc) n++;
+        if (renjuB && c === 1 ? n === 5 : n >= 5) return c;
+      }
+    }
+    return 0;
   }
   /** 轮到 side 时一眼可见的胜负:+1 side 胜,−1 side 负,0 未定 */
   function tacticalVerdict(side, vcfCap) {
@@ -1095,6 +1142,8 @@
     const saveRenju = renjuB;
     try {
       const side = setupEval(board2d, opts);
+      const ew = existingWinner();
+      if (ew) return (ew === 1 ? "b" : "w") === me ? EVAL_WIN : -EVAL_WIN;
       const v = tacticalVerdict(side, 3000);
       // 先手系数与搜索同一个 1.15 —— 一手棋带来的棋型增量与盘上的棋型总量成正比,只有乘法的
       // 先手才把「黑下完 / 白下完」之间的锯齿抵掉(自对弈 16 局实测:不带先手锯齿 0.76,1.15 时
@@ -1107,6 +1156,8 @@
     const saveRenju = renjuB;
     try {
       const side = setupEval(board2d, opts);
+      const ew = existingWinner();
+      if (ew) return (ew === 1 ? "b" : "w") === me ? EVAL_WIN : -EVAL_WIN;
       const v = tacticalVerdict(side, 4000);
       let raw;
       if (v) raw = v * EVAL_WIN;
@@ -1127,10 +1178,34 @@
     } finally { renjuB = saveRenju; }
   }
 
+  /**
+   * Public VCF lookup for puzzles / oracle tests: returns first forcing move
+   * `{ r, c }` within `maxD` follow-up fours, or `null`.
+   */
+  function findVCF(board2d, side, maxD, renju) {
+    const saveRenju = renjuB;
+    try {
+      renjuB = !!renju;
+      resetFrom(board2d);
+      h1 = 0; h2 = 0;
+      for (let cell = 0; cell < N; cell++) if (bd[cell]) hashXor(cell, bd[cell]);
+      deadline = 0; nodeCap = 0; aborted = false; timeManaged = false;
+      const s = side === "b" ? 0 : 1;
+      vcfNodes = 0;
+      const mv = vcf(s, (typeof maxD === "number" ? maxD : 6) + 1);
+      if (mv < 0) return null;
+      if (renjuB && s === 0 && forb[mv]) return null;
+      return toRC(mv);
+    } finally {
+      renjuB = saveRenju;
+    }
+  }
+
   global.GobanAi3 = {
     aiMove,
     evaluateBoard,
     searchScore,
+    findVCF,
     EVAL_WIN,
     lastStage: () => lastStage,
     lastInfo: () => lastInfo,
@@ -1143,13 +1218,11 @@
  * 档位 → 引擎,全应用只此一处(app.js、ai-worker.js、评测脚本都读它)。
  * 此前这张表写在三处(app.js 的 engineFor、worker 的 dispatch、bench 的 TIERS),
  * 改档位要记得改三遍。
- *   简 —— C1(掷骰子式的弱,v1.66 重做)
- *   普 / 难 / 极 —— C3
+ *   简 / 普 / 难 / 极 —— C3
  */
 (function (global) {
   global.GobanTier = {
     engineFor: function (difficulty) {
-      // v1.66 起四档都走 C3;C1 只剩开局库与禁手出口
       return global.GobanAi3 || global.GobanAi;
     },
   };

@@ -83,13 +83,12 @@
     const variations = opts.variations || null;
     const pendingAlts = [];
     // 变着要写成兄弟节点:`(;主线…)(;变着…)`。主线自己也得进一对括号,
-    // 而括号从第一处有变着的手开始,一直包到终点 —— 所以先数需要关几层。
-    let open = 0;
+    // 而括号从第一处有变着的手开始,一直包到终点 —— 统一按 pendingAlts 由内向外关闭。
     for (let i = 0; i < history.length; i++) {
       const p = history[i];
       const tag = i % 2 === 0 ? "B" : "W";
       const alts = variations && variations[i] && variations[i].length ? variations[i] : null;
-      if (alts) { s += "("; open++; }
+      if (alts) s += "(";
       s += ";" + tag + "[" + sgfCoord(p.r, p.c) + "]";
       if (comments && comments[i] != null) s += "C[" + sgfText(comments[i]) + "]";
       if (alts) {

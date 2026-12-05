@@ -52,15 +52,39 @@ jobs:
 
   browser:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cross-1
+            cmd: node scripts/test-cross.mjs --shard=1/2
+          - name: cross-2
+            cmd: node scripts/test-cross.mjs --shard=2/2
+          - name: surface
+            cmd: node scripts/test-surface.mjs
+          - name: loop-daily
+            cmd: node scripts/test-daily.mjs && node scripts/test-loop.mjs
+    env:
+      PW_VERSION: "1.65.2"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+      - name: cache playwright browsers
+        id: pw-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ env.PW_VERSION }}
       - name: install playwright + chromium
         run: |
-          npm install --no-save --no-fund --no-audit playwright
-          npx playwright install --with-deps chromium
+          npm install --no-save --no-fund --no-audit "playwright@${PW_VERSION}"
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" = "true" ]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
       - name: resolve chromium path
         id: pw
         run: |
@@ -68,30 +92,12 @@ jobs:
           echo "chromium=$bin" >> "$GITHUB_OUTPUT"
       # REQUIRE_PLAYWRIGHT=1 turns "browser missing" from a silent skip into a
       # failure — without it these suites would pass vacuously in CI.
-      - name: cross-feature regression
+      - name: run ${{ matrix.name }}
         env:
           REQUIRE_PLAYWRIGHT: "1"
           PLAYWRIGHT_MODULE: ${{ github.workspace }}/node_modules/playwright/index.mjs
           PLAYWRIGHT_CHROMIUM: ${{ steps.pw.outputs.chromium }}
-        run: node scripts/test-cross.mjs
-      - name: 每日挑战 regression
-        env:
-          REQUIRE_PLAYWRIGHT: "1"
-          PLAYWRIGHT_MODULE: ${{ github.workspace }}/node_modules/playwright/index.mjs
-          PLAYWRIGHT_CHROMIUM: ${{ steps.pw.outputs.chromium }}
-        run: node scripts/test-daily.mjs
-      - name: 学习闭环 regression (v1.63)
-        env:
-          REQUIRE_PLAYWRIGHT: "1"
-          PLAYWRIGHT_MODULE: ${{ github.workspace }}/node_modules/playwright/index.mjs
-          PLAYWRIGHT_CHROMIUM: ${{ steps.pw.outputs.chromium }}
-        run: node scripts/test-loop.mjs
-      - name: 收口 regression (v1.64)
-        env:
-          REQUIRE_PLAYWRIGHT: "1"
-          PLAYWRIGHT_MODULE: ${{ github.workspace }}/node_modules/playwright/index.mjs
-          PLAYWRIGHT_CHROMIUM: ${{ steps.pw.outputs.chromium }}
-        run: node scripts/test-surface.mjs
+        run: ${{ matrix.cmd }}
 
   strength:
     # Self-play regression is slower and only meaningful for engine-touching

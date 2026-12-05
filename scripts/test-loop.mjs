@@ -76,13 +76,17 @@ async function newPage() {
     if (m.type() === "error" && !/Failed to load resource/.test(m.text())) page.__errors.push(m.text());
   });
   page.on("pageerror", (e) => page.__errors.push("PAGEERR " + e.message));
-  await page.goto(ORIGIN + "/index.html", { waitUntil: "networkidle" });
+  await page.goto(ORIGIN + "/index.html", { waitUntil: "domcontentloaded" });
   await page.evaluate(() => {
     if (window.GobanHost) window.GobanHost.storageSet = function () {};
     localStorage.clear();
   });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.waitForTimeout(250);
+  await page.reload({ waitUntil: "load" });
+  await page.waitForFunction(() =>
+    typeof window.__gobanWorker === "function" &&
+    !window.__gobanWorker().startsWith("init:") &&
+    document.getElementById("board") && document.getElementById("board").width > 0
+  );
   return page;
 }
 

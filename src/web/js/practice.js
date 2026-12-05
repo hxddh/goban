@@ -25,7 +25,8 @@
 (function (global) {
   const t = (k, p) => (global.GobanI18n ? global.GobanI18n.t(k, p) : k);
   const Core = global.GobanCore;
-  const Ai = global.GobanAi;
+  const AiUtil = global.GobanAiUtil || global.GobanAi;
+  const Ai3 = global.GobanAi3 || global.GobanAi;
   /** Stored puzzle provenance. ASCII so the source carries no display text;
    *  daily snapshots written before v1.29 still hold the old Chinese tag. */
   const SRC_GAME = "game";
@@ -531,7 +532,7 @@
    * 禁手,所以 wouldWinRule 已经把这层算进去)。白方与自由式原样返回。
    */
   function winCells(board, color, renju) {
-    const cells = Ai.listWinCells(board, color);
+    const cells = AiUtil.listWinCells(board, color);
     if (!renju || color !== "b") return cells;
     return cells.filter((m) => Core.wouldWinRule(board, m.r, m.c, "b", true));
   }
@@ -587,7 +588,7 @@
       if (!must.length) return [];                            // not forcing after all
       bd[must[0].r][must[0].c] = oppo;
       line.push({ r: must[0].r, c: must[0].c, color: oppo, n: line.length + 1 });
-      m = Ai.findVCF(bd, side, VCF_DEPTH);
+      m = Ai3.findVCF(bd, side, VCF_DEPTH, !!renju);
     }
     return [];
   }
@@ -628,7 +629,7 @@
           ok = !(renju && side === "b");   // 黑的双四在连珠下是禁手,不是胜
         } else if (!theirs.length && mine.length === 1) {
           board[mine[0].r][mine[0].c] = oppo; // the only defence
-          ok = !!Ai.findVCF(board, side, VCF_DEPTH);
+          ok = !!Ai3.findVCF(board, side, VCF_DEPTH, !!renju);
           board[mine[0].r][mine[0].c] = "";
         }
         board[r][c] = "";
@@ -1214,6 +1215,7 @@
    */
   /** v1.75:题盘叠在主棋盘的位置上,窗口 / 坞一变它就跟着变大小 —— 记住上一帧画了什么,好原样重画 */
   let lastMarks = null, lastDots = null;
+  let hoverCell = null, kbCursor = null;
   function redraw() { if (isOpen() && cur) drawBoard(lastMarks, lastDots); }
 
   function drawBoard(marks, dots) {
@@ -1237,10 +1239,15 @@
     // 现在两块棋盘是同一个画家、同一条格距规则、同一个 STONE_R。
     const { pad, step } = D.pitchFor(px);
     const themeId = document.documentElement.getAttribute("data-theme") || "wood";
+    const showCoords = !!(deps && typeof deps.getShowCoords === "function" && deps.getShowCoords());
     D.paintPosition(g, {
       board: cur.board, themeId: themeId, w: px,
-      pad: pad, step: step, dpr: dpr, coords: false,
+      pad: pad, step: step, dpr: dpr, coords: showCoords,
     });
+
+    if (!answered && hoverCell && !cur.board[hoverCell.r][hoverCell.c] && D.paintHover) {
+      D.paintHover(g, pad + hoverCell.c * step, pad + hoverCell.r * step, step, cur.side, themeId, dpr);
+    }
 
     const all = (marks || []).concat(dots || []);
     for (const m of all) {
@@ -1291,6 +1298,10 @@
         g.textBaseline = "middle";
         g.fillText(m.label, x, y + step * 0.01);
       }
+    }
+
+    if (!answered && kbCursor && D.paintCursor) {
+      D.paintCursor(g, pad + kbCursor.c * step, pad + kbCursor.r * step, step, themeId);
     }
   }
 
@@ -1417,7 +1428,8 @@
     answered = false;
     hintLevel = 0;
     attempts = 0;
-    const task = document.getElementById("practice-task");
+    hoverCell = null;
+    kbCursor = null;
     setTask(null);
     setFeedback("", "");
     const next = document.getElementById("practice-next");
@@ -1434,7 +1446,8 @@
 
   function finishRun() {
     cur = null;
-    const task = document.getElementById("practice-task");
+    hoverCell = null;
+    kbCursor = null;
     const next = document.getElementById("practice-next");
     if (runMode === "daily") {
       // advanceDaily is idempotent per day — a replayed round shows the
@@ -1576,6 +1589,10 @@
 
   function endPuzzle() {
     answered = true;
+    hoverCell = null;
+    kbCursor = null;
+    const cv = document.getElementById("practice-board");
+    if (cv) cv.style.cursor = "default";
     syncWrongButton();
     syncHintButtons();
     setProgress(); // reflect the score immediately, not only on the next puzzle
@@ -1603,21 +1620,10 @@
     endPuzzle();
   }
 
-  function onBoardClick(ev) {
+  function submitCell(r, c) {
     if (!cur || answered) return;
-    const cv = document.getElementById("practice-board");
-    // 命中判定必须走渲染用的同一套几何。v1.39.0 只把绘制改成共享的 pitchFor,
-    // 这里还留着老的小数公式,两者从此对不上 —— 而且它量的是 getBoundingClientRect
-    // (含 1px 边框的边框盒),渲染铺的是内容框,还差一个边框的偏移。改之前两边是同样
-    // 的错公式所以互相抵消,是我把它们拆开的。
-    const rect = cv.getBoundingClientRect();
-    const bs = (rect.width - cv.clientWidth) / 2;      // 边框宽度,每边
-    const scale = cv.clientWidth / cv.width;           // 位图像素 → CSS 像素
-    const g = global.GobanDraw.pitchFor(cv.width);
-    const pad = g.pad * scale, step = g.step * scale;
-    const c = Math.round((ev.clientX - rect.left - bs - pad) / step);
-    const r = Math.round((ev.clientY - rect.top - bs - pad) / step);
     if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || cur.board[r][c]) return;
+    hoverCell = null;
     const good = cur.solutions.some((s) => s.r === r && s.c === c);
     // 声音。练习(130 题)+ 每日是一整个模式,而它此前对 GobanAudio 的引用数是 0:
     // 主棋盘落一子排 4 个音频节点,这里排 0 个。和 v1.39 那次「练习自带一块棋盘」
@@ -1652,11 +1658,110 @@
     endPuzzle();
   }
 
+  function pointerCell(cv, ev) {
+    const rect = cv.getBoundingClientRect();
+    const bs = (rect.width - cv.clientWidth) / 2;      // 边框宽度,每边
+    const scale = cv.clientWidth / cv.width;           // 位图像素 → CSS 像素
+    const g = global.GobanDraw.pitchFor(cv.width);
+    const pad = g.pad * scale, step = g.step * scale;
+    const c = Math.round((ev.clientX - rect.left - bs - pad) / step);
+    const r = Math.round((ev.clientY - rect.top - bs - pad) / step);
+    if (r < 0 || r >= SIZE || c < 0 || c >= SIZE) return null;
+    return { r, c };
+  }
+
+  function onBoardClick(ev) {
+    if (!cur || answered) return;
+    const cv = document.getElementById("practice-board");
+    // 命中判定必须走渲染用的同一套几何(与 drawBoard 共用 pitchFor)。
+    const rect = cv.getBoundingClientRect();
+    const bs = (rect.width - cv.clientWidth) / 2;      // 边框宽度,每边
+    const scale = cv.clientWidth / cv.width;           // 位图像素 → CSS 像素
+    const g = global.GobanDraw.pitchFor(cv.width);
+    const pad = g.pad * scale, step = g.step * scale;
+    const c = Math.round((ev.clientX - rect.left - bs - pad) / step);
+    const r = Math.round((ev.clientY - rect.top - bs - pad) / step);
+    submitCell(r, c);
+  }
+
+  function onBoardMove(ev) {
+    const cv = document.getElementById("practice-board");
+    if (!cv) return;
+    if (!cur || answered) {
+      cv.style.cursor = "default";
+      if (hoverCell) { hoverCell = null; redraw(); }
+      return;
+    }
+    const cell = pointerCell(cv, ev);
+    const next = cell && !cur.board[cell.r][cell.c] ? cell : null;
+    cv.style.cursor = next ? "crosshair" : "default";
+    if ((next && (!hoverCell || hoverCell.r !== next.r || hoverCell.c !== next.c)) || (!next && hoverCell)) {
+      hoverCell = next;
+      redraw();
+    }
+  }
+
+  function onBoardLeave() {
+    if (hoverCell) { hoverCell = null; redraw(); }
+  }
+
+  function announceCell(r, c) {
+    if (!deps || typeof deps.announce !== "function" || !cur) return;
+    const v = cur.board[r][c];
+    const state = v === "b" ? t("kb.black") : v === "w" ? t("kb.white") : t("kb.empty");
+    deps.announce(t("kb.at", { cell: coordLabel(r, c), state: state }));
+  }
+
+  function onBoardFocus() {
+    if (deps && typeof deps.announce === "function") deps.announce(t("kb.focus"));
+  }
+
+  function onBoardKey(ev) {
+    if (!cur || answered) return;
+    const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+    if (arrows[ev.key]) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const [dr, dc] = arrows[ev.key];
+      if (!kbCursor) kbCursor = { r: 7, c: 7 };
+      else kbCursor = { r: Math.max(0, Math.min(SIZE - 1, kbCursor.r + dr)), c: Math.max(0, Math.min(SIZE - 1, kbCursor.c + dc)) };
+      hoverCell = null;
+      redraw();
+      announceCell(kbCursor.r, kbCursor.c);
+      return;
+    }
+    if ((ev.key === "Enter" || ev.key === " ") && kbCursor) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      submitCell(kbCursor.r, kbCursor.c);
+      return;
+    }
+    if (ev.key === "Escape" && kbCursor) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      kbCursor = null;
+      redraw();
+      const cv = document.getElementById("practice-board");
+      if (cv) cv.blur();
+    }
+  }
+
+  function onBoardBlur() {
+    if (kbCursor) { kbCursor = null; redraw(); }
+  }
+
   function onNext() {
-    if (!cur) { // "再来一轮" / "再练一遍" / 错题本重来
+    if (!cur) { // "再来一轮" / "再练一遍" / 错题本重来或回练习
       if (runMode === "daily") replayDaily();
-      else if (runMode === "wrong") startWrong();
-      else start();
+      else if (runMode === "wrong") {
+        if (unmastered(buildCandidates(), loadProgress()).length > 0) startWrong();
+        else {
+          setTitle("practice.title");
+          setModalLabel(t("practice.title"));
+          start();
+          syncWrongButton();
+        }
+      } else start();
       return;
     }
     idx++;
@@ -1672,7 +1777,6 @@
     syncSkillButtons();
     if (!pool.length) {
       cur = null;
-      const task = document.getElementById("practice-task");
       setTask("practice.empty");
       setFeedback(() => skill === "forbid" ? t("practice.empty.forbid") : "", "");
       clearMiniBoard();
@@ -1696,7 +1800,6 @@
     setModalLabel(t("practice.wrongBook"));
     if (!pool.length) {
       cur = null;
-      const task = document.getElementById("practice-task");
       setTask("practice.book.empty");
       setFeedback(() => t("practice.book.emptyHint"), "");
       clearMiniBoard();
@@ -1757,7 +1860,6 @@
     score = 0;
     syncSkillButtons();
     if (!pool.length) {
-      const task = document.getElementById("practice-task");
       setTask("practice.empty");
       return;
     }
@@ -1765,7 +1867,6 @@
       // already checked in today: summary first, replay on demand
       cur = null;
       score = r.state.lastScore != null ? r.state.lastScore : 0;
-      const task = document.getElementById("practice-task");
       setTask("daily.doneToday");
       setFeedback(() => 
         t("daily.summaryToday", {
@@ -1796,51 +1897,18 @@
     showCard();
     setTitle("practice.title");
     setModalLabel(t("practice.title"));
-    const wrongBtn = document.getElementById("practice-wrong");
-    if (wrongBtn) wrongBtn.hidden = false;
     if (opts && opts.skill) skill = opts.skill;
     start();
     syncWrongButton();
     focusPracticeClose();
   }
 
-  /** 这一局这一手能不能出成一道题(v1.71:「练这一手」据此显示,与 openFor 同一套判据)。 */
-  function hasPuzzleFor(gameId, ply) {
-    if (!gameId) return false;
-    return fromGames().some((p) => p.gameId === gameId && p.ply === ply);
-  }
-
-  /**
-   * 从某一局某一手直接进练习(终局卡 / 复盘侧栏的「练这一手」)。找不到对应题
-   * (那一手没有可证明的战术)时退回普通练习,并返回 false。
-   */
-  function openFor(gameId, ply) {
-    const cands = buildCandidates();
-    const hit = cands.filter((p) => p.gameId === gameId && p.ply === ply);
-    if (!hit.length) { open({ free: true }); return false; }
-    showCard();
-    setTitle("practice.title");
-    setModalLabel(t("practice.title"));
-    const wrongBtn = document.getElementById("practice-wrong");
-    if (wrongBtn) wrongBtn.hidden = false;
-    runMode = "free";
-    pool = hit.concat(orderPool(cands.filter((p) => hit.indexOf(p) < 0), progressFor(cands), null, todayStr()).slice(0, 4));
-    idx = 0;
-    score = 0;
-    syncSkillButtons();
-    showPuzzle();
-    syncWrongButton();
-    focusPracticeClose();
-    return true;
-  }
-
   function openDaily() {
     showCard();
     setTitle("daily.title");
     setModalLabel(t("daily.title"));
-    const wrongBtn = document.getElementById("practice-wrong");
-    if (wrongBtn) wrongBtn.hidden = true; // 每日 is its own fixed set
     startDaily();
+    syncWrongButton();
     focusPracticeClose();
   }
 
@@ -1850,6 +1918,8 @@
     const cv = document.getElementById("practice-board");
     if (cv) cv.hidden = true;
     cur = null;
+    hoverCell = null;
+    kbCursor = null;
     notify();
   }
 
@@ -1866,7 +1936,14 @@
 
   function wire() {
     const cv = document.getElementById("practice-board");
-    if (cv) cv.addEventListener("click", onBoardClick);
+    if (cv) {
+      cv.addEventListener("click", onBoardClick);
+      cv.addEventListener("mousemove", onBoardMove);
+      cv.addEventListener("mouseleave", onBoardLeave);
+      cv.addEventListener("keydown", onBoardKey);
+      cv.addEventListener("focus", onBoardFocus);
+      cv.addEventListener("blur", onBoardBlur);
+    }
     const next = document.getElementById("practice-next");
     if (next) next.addEventListener("click", onNext);
     const closeBtn = document.getElementById("practice-close");
@@ -1903,7 +1980,7 @@
   }
 
   global.GobanPractice = {
-    init, wire, open, openFor, hasPuzzleFor, openDaily, close, isOpen, redraw, relabel, dailySummary, practiceSummary, dueCount,
+    init, wire, open, openDaily, close, isOpen, redraw, relabel, dailySummary, practiceSummary, dueCount,
     // pure daily helpers, exposed for unit tests
     daily: { pickForDate, pickDaily, advanceDaily, prevDayStr, seededRng },
     // pure puzzle predicates + the curated bank, exposed for unit tests

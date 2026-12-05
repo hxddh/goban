@@ -13,6 +13,7 @@
 (function (global) {
   /** Every key the app owns. Anything absent from storage is simply skipped. */
   const KEYS = [
+    "goban.v11.settings",
     "goban.v12.save",
     "goban.v12.slots",
     "goban.v12.stats",

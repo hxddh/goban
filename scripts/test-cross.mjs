@@ -92,10 +92,24 @@ const browser = await chromium.launch({ executablePath: PW_CHROMIUM });
 const ctx = await browser.newContext();
 await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: ORIGIN });
 
+const shardArg = process.argv.find((a) => a.startsWith("--shard=")) || "";
+const shardMatch = /^--shard=(\d+)\/(\d+)$/.exec(shardArg);
+const SHARD_IDX = shardMatch ? Number(shardMatch[1]) : 1;
+const SHARD_TOTAL = shardMatch ? Number(shardMatch[2]) : 1;
+const runShard = (n) => SHARD_TOTAL === 1 || ((n - 1) % SHARD_TOTAL) + 1 === SHARD_IDX;
+
 const results = [];
 function report(name, ok, detail) {
   results.push({ name, ok });
   console.log((ok ? "PASS" : "FAIL") + " " + name + (detail ? "  " + detail : ""));
+}
+
+async function waitBoot(page) {
+  await page.waitForFunction(() =>
+    typeof window.__gobanWorker === "function" &&
+    !window.__gobanWorker().startsWith("init:") &&
+    document.getElementById("board") && document.getElementById("board").width > 0
+  );
 }
 
 async function newPage() {
@@ -105,7 +119,7 @@ async function newPage() {
     if (m.type() === "error" && !/Failed to load resource/.test(m.text())) page.__errors.push(m.text());
   });
   page.on("pageerror", (e) => page.__errors.push("PAGEERR " + e.message));
-  await page.goto(ORIGIN + "/index.html", { waitUntil: "networkidle" });
+  await page.goto(ORIGIN + "/index.html", { waitUntil: "domcontentloaded" });
   // Tests share one context (clipboard permission needs it) — isolate state:
   // neutralize the dying page's unload auto-save (beforeunload/pagehide/
   // visibilitychange all write) BEFORE clearing, or the clear gets undone.
@@ -113,8 +127,8 @@ async function newPage() {
     if (window.GobanHost) window.GobanHost.storageSet = function () {};
     localStorage.clear();
   });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.waitForTimeout(250);
+  await page.reload({ waitUntil: "load" });
+  await waitBoot(page);
   return page;
 }
 
@@ -281,13 +295,13 @@ async function newAudioPage() {
   });
   page.on("pageerror", (e) => page.__errors.push("PAGEERR " + e.message));
   await page.addInitScript(AUDIO_RECORDER);
-  await page.goto(ORIGIN + "/index.html", { waitUntil: "networkidle" });
+  await page.goto(ORIGIN + "/index.html", { waitUntil: "domcontentloaded" });
   await page.evaluate(() => {
     if (window.GobanHost) window.GobanHost.storageSet = function () {};
     localStorage.clear();
   });
-  await page.reload({ waitUntil: "networkidle" });
-  await page.waitForTimeout(250);
+  await page.reload({ waitUntil: "load" });
+  await waitBoot(page);
   return page;
 }
 
@@ -321,6 +335,7 @@ async function enableSwap2Pvp(page) {
   await dismissConfirm(page);
 }
 
+if (runShard(1)) {
 // ---- Test 0: [hidden] elements must be VISUALLY hidden in every theme ----
 // The v1.23 swap2-bar leak passed attribute-level checks (el.hidden was true)
 // while author CSS display rules kept it rendered — assert computed display.
@@ -1421,7 +1436,9 @@ async function enableSwap2Pvp(page) {
   report("AA 一局结束的声音跟着结果走（赢/输/和 三条互不相同）",
     bad.length === 0, JSON.stringify({ bad, heard }));
 }
+}
 
+if (runShard(2)) {
 // ---- Test AB: 练习 / 每日答题不再静音，且答对答错听得出区别 ----
 // v1.41 之前 practice.js 对 GobanAudio 的引用数是 0：主棋盘落一子排 4 个音频
 // 节点，练习棋盘排 0 个，而那次点击确实落地（错题本 +1、画布 160 个像素变化）。
@@ -3315,6 +3332,7 @@ async function enableSwap2Pvp(page) {
   }
   report("AX 棋盘自带圆角，最外圈格线在两档窗口下都没被裁",
     bad.length === 0, JSON.stringify({ bad, seen }));
+}
 }
 
 console.log("---");

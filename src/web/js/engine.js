@@ -15,7 +15,7 @@
 (function (global) {
   // named `tr`: initWorker() has a local `const t = setTimeout(...)` that would shadow it
   const tr = (k, p) => (global.GobanI18n ? global.GobanI18n.t(k, p) : k);
-  const C1 = global.GobanAi;
+  const C3 = global.GobanAi3;
 
   /**
    * deps: {
@@ -50,7 +50,7 @@
   let syncFallbacks = 0;
   let pongResolve = null;
 
-  const WORKER_SRC = ["js/core.js", "js/ai.js", "js/ai3.js", "js/ai-worker.js"];
+  const WORKER_SRC = ["js/core.js", "js/ai-util.js", "js/ai3.js", "js/ai-worker.js"];
 
   function withDefaults(opts) {
     const d = deps.defaults();
@@ -90,12 +90,12 @@
     } catch (e) {
       const d = deps.defaults();
       try {
-        return C1.aiMove({
+        return (C3 || global.GobanAi3).aiMove({
           board: (opts && opts.board) || d.board,
           humanColor: (opts && opts.humanColor) || d.humanColor,
           side: opts && opts.side,
-          difficulty: "normal",
-          timeMs: 200,
+          difficulty: "easy",
+          timeMs: 120,
           renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
         });
       } catch (_) {

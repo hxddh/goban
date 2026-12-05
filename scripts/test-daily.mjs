@@ -82,7 +82,7 @@ const solutionFor = (i) =>
   page.evaluate(({ k, i }) => {
     const st = JSON.parse(localStorage.getItem(k));
     const def = st.puzzles[i];
-    const Core = window.GobanCore, Ai = window.GobanAi;
+    const Core = window.GobanCore, AiUtil = window.GobanAiUtil, Ai3 = window.GobanAi3;
     const bd = Core.emptyBoard();
     for (const [r, c] of def.b) bd[r][c] = "b";
     for (const [r, c] of def.w) bd[r][c] = "w";
@@ -91,7 +91,7 @@ const solutionFor = (i) =>
     // oracle independent of practice.js, which derives its answer set from
     // the same public helper rather than from this code.
     if (def.type === "vcf") {
-      const m = Ai.findVCF(bd, side, 6);
+      const m = Ai3.findVCF(bd, side, 6, !!def.renju);
       return m ? { r: m.r, c: m.c } : null;
     }
     for (let r = 0; r < Core.SIZE; r++) for (let c = 0; c < Core.SIZE; c++) {
@@ -99,7 +99,7 @@ const solutionFor = (i) =>
       if (Core.wouldWin(bd, r, c, side)) return { r, c };
       if (def.type === "defend") {
         bd[r][c] = side;
-        const ok = !Ai.listWinCells(bd, oppo).length;
+        const ok = !AiUtil.listWinCells(bd, oppo).length;
         bd[r][c] = "";
         if (ok) return { r, c };
       }

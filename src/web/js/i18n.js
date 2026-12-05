@@ -151,7 +151,7 @@
       "practice.board.title": "点击落子作答",
       "practice.next": "下一题",
       "practice.wrongBook": "错题本",
-      "review.curve.title": "点击跳到对应手",
+      "review.curve.title": "点击或拖动跳到对应手",
       "review.pv.title": "从当前这一手起，让电脑把后面的着法摆出来（虚影）",
       "review.exportSgf": "导出带评注 SGF",
 
@@ -183,10 +183,11 @@
       "review.blunderRow": "第 {n} 手 {color}",
 
       // —— runtime: stats ——
-      "diff.easy.full": "简单",
+      "practice.board.aria": "练习棋盘",
+      "diff.easy.full": "入门",
       "diff.normal.full": "普通",
       "diff.hard.full": "困难",
-      "diff.extreme.full": "极难",
+      "diff.extreme.full": "极限",
 
       // —— runtime: practice / daily ——
       "practice.src.game": "对局",
@@ -392,6 +393,7 @@
       "swap2.placeAdd": "三手交换 · 加两手：请落第 {n} 子（共 {total}），落完由电脑挑边",
       "swap2.p2chooseAi": "电脑布好了 3 子 · 你来选：",
       "swap2.aiChoosing": "你加了两手 · 电脑在挑边",
+      "swap2.aiChoosingP2": "已布 3 子 · 电脑在挑边",
       "swap2.p2choose": "开局已布 3 子 · 由你选择：",
       "swap2.p1choose": "对手已加两手 · 请选择执子：",
       "swap2.takeBlack": "执黑",
@@ -399,6 +401,7 @@
       "swap2.add2": "加两手",
       "export.title": "导出 SGF",
       "export.done": "已导出 {name}",
+      "export.reveal": "显示",
       "export.toClipboard": "导出受限，SGF 已复制到剪贴板",
       "export.fail": "导出失败{why}",
     },
@@ -524,7 +527,7 @@
       "practice.board.title": "Click to answer",
       "practice.next": "Next",
       "practice.wrongBook": "Mistakes",
-      "review.curve.title": "Click to jump to that move",
+      "review.curve.title": "Click or drag to jump to any move",
       "review.pv.title": "From this move on, let the computer lay out how it could go (ghosts)",
       "review.exportSgf": "Export SGF with comments",
 
@@ -552,10 +555,11 @@
       "review.none": "No clear blunders found 👍",
       "review.blunderRow": "Move {n} {color}",
 
+      "practice.board.aria": "Practice board",
       "diff.easy.full": "Easy",
-      "diff.normal.full": "Standard",
+      "diff.normal.full": "Normal",
       "diff.hard.full": "Hard",
-      "diff.extreme.full": "Max",
+      "diff.extreme.full": "Extreme",
 
       "practice.src.game": "your games",
       "practice.src.builtin": "built-in",
@@ -753,6 +757,7 @@
       "swap2.placeAdd": "Swap2 · add two: place stone {n} of {total}, then the computer picks a side",
       "swap2.p2chooseAi": "The computer laid three stones · your choice:",
       "swap2.aiChoosing": "You added two · the computer is picking a side",
+      "swap2.aiChoosingP2": "Three stones down · the computer is picking a side",
       "swap2.p2choose": "Three stones are down · your choice:",
       "swap2.p1choose": "Opponent added two · pick your colour:",
       "swap2.takeBlack": "Take black",
@@ -760,6 +765,7 @@
       "swap2.add2": "Add two",
       "export.title": "Export SGF",
       "export.done": "Exported {name}",
+      "export.reveal": "Reveal",
       "export.toClipboard": "Export blocked — SGF copied to the clipboard instead",
       "export.fail": "Export failed{why}",
     },

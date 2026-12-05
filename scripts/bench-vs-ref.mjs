@@ -24,7 +24,7 @@ import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, "..");
 const num = (k, d) => (process.env[k] ? Number(process.env[k]) : d);
-const FILES = ["core.js", "ai.js", "ai2.js", "ai3.js"];
+const FILES = ["core.js", "ai-util.js", "ai.js", "ai2.js", "ai3.js"];
 
 function loadEngines(ref) {
   const ctx = { console, Date, performance };
@@ -34,16 +34,21 @@ function loadEngines(ref) {
     let src;
     if (ref) {
       try { src = execFileSync("git", ["show", `${ref}:src/web/js/${f}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }); }
-      catch (_) { continue; }
+      catch (_) {
+        if (f === "ai.js" || f === "ai2.js") {
+          try { src = execFileSync("git", ["show", `${ref}:scripts/reference/${f}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }); }
+          catch (_2) { continue; }
+        } else continue;
+      }
     } else {
-      // C2 v1.68 起挪到 scripts/reference(只当参照,不随应用发布)
-      const p = path.join(root, f === "ai2.js" ? "scripts/reference" : "src/web/js", f);
+      // C1/C2 挪到 scripts/reference(只当参照,不随应用发布)
+      const p = path.join(root, f === "ai.js" || f === "ai2.js" ? "scripts/reference" : "src/web/js", f);
       if (!fs.existsSync(p)) continue;
       src = fs.readFileSync(p, "utf8");
     }
     vm.runInContext(src, ctx, { filename: (ref || "work") + ":" + f });
   }
-  if (!ctx.GobanAi) {
+  if (!ctx.GobanAi3 && !ctx.GobanAi) {
     console.error(`取不到 ${ref || "工作区"} 的引擎(浅克隆先 git fetch origin tag ${ref})`);
     process.exit(1);
   }

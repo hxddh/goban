@@ -13,16 +13,34 @@
  */
 (function (global) {
   const t = (k, p) => (global.GobanI18n ? global.GobanI18n.t(k, p) : k);
-  const SIZE = (global.GobanCore && global.GobanCore.SIZE) || 15;
 
   let toastTimer = 0;
-  function toast(msg) {
+  function toast(msg, action) {
     const el = document.getElementById("toast");
     if (!el) return;
-    el.textContent = msg;
+    const act = action && action.label && typeof action.onClick === "function" ? action : null;
+    el.textContent = "";
+    el.classList.toggle("has-action", !!act);
+    if (!act) {
+      el.textContent = msg;
+    } else {
+      const span = document.createElement("span");
+      span.textContent = msg;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "toast-act";
+      btn.textContent = act.label;
+      btn.onclick = () => {
+        clearTimeout(toastTimer);
+        el.classList.remove("show", "has-action");
+        try { act.onClick(); } catch (_) {}
+      };
+      el.appendChild(span);
+      el.appendChild(btn);
+    }
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => el.classList.remove("show", "has-action"), act ? 4200 : 2200);
   }
 
   function formatDuration(ms) {
@@ -34,12 +52,6 @@
       return h + ":" + String(m % 60).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
     }
     return String(m).padStart(2, "0") + ":" + String(ss).padStart(2, "0");
-  }
-
-  function formatTime(ts) {
-    const d = new Date(ts);
-    const p = (n) => String(n).padStart(2, "0");
-    return p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
   }
 
   function modalFocusables(modal) {
@@ -69,48 +81,8 @@
     return true;
   }
 
-  /** Rebuild only when the move sequence changed; `cur` highlight every call. */
-  let mlSig = "";
-  function renderMoveList(history, viewIndex, gameGen) {
-    const el = document.getElementById("move-list");
-    if (!el) return;
-    const last = history.length ? history[history.length - 1] : null;
-    const sig = history.length + ":" + (last ? last.r + "," + last.c : "") + ":" + gameGen;
-    if (sig !== mlSig) {
-      mlSig = sig;
-      let html = "";
-      for (let i = 0; i < history.length; i++) {
-        const p = history[i];
-        const lab = String.fromCharCode(65 + p.c) + (SIZE - p.r);
-        // tabindex=-1: list is navigated by click / replay keys, not Tab-steal from board
-        html +=
-          '<button type="button" tabindex="-1" data-i="' + (i + 1) + '">' +
-          (i + 1) + ". " + lab + "</button>";
-      }
-      el.innerHTML = html;
-      const empty = document.getElementById("move-empty");
-      // 列表空时 .move-list 自己 display:none(:empty),这句提示顶上它的位置
-      if (empty) empty.hidden = history.length > 0;
-    }
-    const btns = el.children;
-    for (let i = 0; i < btns.length; i++) {
-      btns[i].classList.toggle("cur", i + 1 === viewIndex);
-    }
-  }
-
-  /** Scroll #move-list only — never element.scrollIntoView (pulls a closed panel into view in WKWebView). */
-  function scrollMoveListToCurrent() {
-    const el = document.getElementById("move-list");
-    if (!el) return;
-    const cur = el.querySelector("button.cur");
-    if (!cur) return;
-    const listH = el.clientHeight;
-    if (listH <= 0) return;
-    const top = cur.offsetTop - listH / 2 + cur.offsetHeight / 2;
-    el.scrollTop = Math.max(0, Math.min(top, el.scrollHeight - listH));
-  }
-
   function hideSwap2Bar(appEl) {
+    if (typeof document === "undefined") return;
     const bar = document.getElementById("swap2-bar");
     if (bar) bar.hidden = true;
     if (appEl) appEl.classList.remove("swap2-on");
@@ -118,6 +90,7 @@
 
   /** `swap2` is the live phase object (or null); `placed` = stones laid so far. */
   function renderSwap2Bar(appEl, swap2, placed, vsAi) {
+    if (typeof document === "undefined") return;
     const bar = document.getElementById("swap2-bar");
     const msg = document.getElementById("swap2-msg");
     const btns = document.getElementById("swap2-btns");
@@ -129,7 +102,7 @@
     }
     if (appEl) appEl.classList.add("swap2-on");
     // v3.3:人机下可能是电脑布子(swap2.lead === "ai"):它布 3 子时只说「在布」,玩家加两手后
-    // 由它挑边,那一刻没有按钮
+    // 由它挑边,那一刻没有按钮;反过来玩家布 3 子后轮到电脑在 p2choose 挑边,同样没有按钮
     const aiLead = vsAi && swap2.lead === "ai";
     if (swap2.phase === "place" || swap2.phase === "place2") {
       const target = swap2.phase === "place" ? 3 : 5;
@@ -144,8 +117,13 @@
     }
     let items;
     if (swap2.phase === "p2choose") {
-      msg.textContent = t(aiLead ? "swap2.p2chooseAi" : "swap2.p2choose");
-      items = [["black", t("swap2.takeBlack")], ["white", t("swap2.takeWhite")], ["add2", t("swap2.add2")]];
+      if (vsAi && !aiLead) {
+        msg.textContent = t("swap2.aiChoosingP2");
+        items = [];
+      } else {
+        msg.textContent = t(aiLead ? "swap2.p2chooseAi" : "swap2.p2choose");
+        items = [["black", t("swap2.takeBlack")], ["white", t("swap2.takeWhite")], ["add2", t("swap2.add2")]];
+      }
     } else if (aiLead) { // p1choose,电脑挑
       msg.textContent = t("swap2.aiChoosing");
       items = [];
@@ -168,11 +146,8 @@
   global.GobanUi = {
     toast,
     formatDuration,
-    formatTime,
     modalFocusables,
     trapModalTab,
-    renderMoveList,
-    scrollMoveListToCurrent,
     hideSwap2Bar,
     renderSwap2Bar,
   };
