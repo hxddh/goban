@@ -24,18 +24,21 @@ test -f frontend/dist/js/state.js
 test -f frontend/dist/js/session.js
 test -f frontend/dist/js/draw.js
 test -f frontend/dist/js/ui.js
+test -f frontend/dist/js/sgf.js
 test -f frontend/dist/js/sgfio.js
 test -f frontend/dist/js/engine.js
+test -f frontend/dist/js/swap2.js
 test -f frontend/dist/js/i18n.js
 test -f frontend/dist/js/version.js
 test -f frontend/dist/js/audio.js
-test -f frontend/dist/js/slots.js
 test -f frontend/dist/js/archive.js
+test -f frontend/dist/js/backup.js
 test -f frontend/dist/js/review.js
 test -f frontend/dist/js/stats.js
 test -f frontend/dist/js/practice.js
-test -f frontend/dist/js/ai.js
+test ! -f frontend/dist/js/ai.js
 test ! -f frontend/dist/js/ai2.js
+test -f frontend/dist/js/ai-util.js
 test -f frontend/dist/js/ai3.js
 test -f frontend/dist/js/ai-worker.js
 test -f frontend/dist/js/worker-src.js

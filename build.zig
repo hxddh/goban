@@ -44,7 +44,7 @@ pub fn build(b: *std.Build) void {
     // apply. An explicit -Doptimize (or --release) pins both roles.
     const optimize_request = b.option(std.builtin.OptimizeMode, "optimize", "Prioritize performance, safety, or binary size");
     const optimize = optimizeMode(b, optimize_request, .Debug);
-    const package_optimize = optimizeMode(b, optimize_request, .ReleaseFast);
+    const package_optimize = optimizeMode(b, optimize_request, .ReleaseSafe);
     const platform_option = b.option(PlatformOption, "platform", "Desktop backend: auto, null, macos, linux, windows") orelse .auto;
     const trace_option = b.option(TraceOption, "trace", "Trace output: off, events, runtime, all") orelse .events;
     const debug_overlay = b.option(bool, "debug-overlay", "Enable debug overlay output") orelse false;

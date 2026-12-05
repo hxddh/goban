@@ -76,6 +76,13 @@
     } catch (_) {}
   }
 
+  async function addRecentDocument(path) {
+    if (!hasZero() || !global.zero.os || !global.zero.os.addRecentDocument) return;
+    try {
+      await global.zero.os.addRecentDocument(path);
+    } catch (_) {}
+  }
+
   async function writeClipboard(text) {
     if (hasZero() && global.zero.clipboard && global.zero.clipboard.writeText) {
       await global.zero.clipboard.writeText(text);
@@ -228,6 +235,7 @@
     openFileDialog,
     setWindowColorScheme,
     revealPath,
+    addRecentDocument,
     writeClipboard,
     readClipboard,
     storageGet,

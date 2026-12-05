@@ -61,7 +61,7 @@
    * 宿主里失败**不**降级成 Blob 下载:那条路在应用里走不通,降级只是把失败藏起来。
    * @param {string} text
    * @param {string} name
-   * @param {{title?:string, mime?:string, clipboard?:boolean}} [o]
+   * @param {{title?:string, mime?:string, clipboard?:boolean, recent?:boolean}} [o]
    */
   async function saveText(text, name, o) {
     const opt = o || {};
@@ -78,7 +78,7 @@
       } catch (e) {
         return { status: "failed", error: e, tooLarge: Host.isTooLarge(e) };
       }
-      await Host.revealPath(path);
+      if (opt.recent) await Host.addRecentDocument(path);
       return { status: "saved", path: path };
     }
     try {
@@ -99,8 +99,11 @@
   /** SGF: native save dialog when hosted; Blob download in a plain browser; clipboard as the last resort. */
   async function exportString(sgf, name) {
     const toast = deps.toast;
-    const r = await saveText(sgf, name, { title: t("export.title"), mime: "application/x-go-sgf" });
-    if (r.status === "saved" || r.status === "downloaded") toast(t("export.done", { name: name }));
+    const r = await saveText(sgf, name, { title: t("export.title"), mime: "application/x-go-sgf", recent: true });
+    if (r.status === "saved") {
+      const act = r.path ? { label: t("export.reveal"), onClick: () => Host.revealPath(r.path) } : null;
+      toast(t("export.done", { name: name }), act);
+    } else if (r.status === "downloaded") toast(t("export.done", { name: name }));
     else if (r.status === "clipboard") toast(t("export.toClipboard"));
     else if (r.status === "failed") {
       const why = failWhy(r);

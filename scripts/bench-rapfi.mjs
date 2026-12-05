@@ -38,14 +38,19 @@ function loadEngines(ref) {
   const ctx = { console, Date, performance };
   ctx.globalThis = ctx; ctx.window = ctx;
   vm.createContext(ctx);
-  const files = ["core.js", "ai.js", "ai2.js"];
+  const files = ["core.js", "ai-util.js", "ai.js", "ai2.js"];
   if (fs.existsSync(path.join(root, "src/web/js/ai3.js"))) files.push("ai3.js");
   for (const f of files) {
     let src;
     if (ref) {
       try { src = execFileSync("git", ["show", `${ref}:src/web/js/${f}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }); }
-      catch (_) { continue; } // 旧版本没有这个文件
-    } else src = fs.readFileSync(path.join(root, f === "ai2.js" ? "scripts/reference" : "src/web/js", f), "utf8");
+      catch (_) {
+        if (f === "ai.js" || f === "ai2.js") {
+          try { src = execFileSync("git", ["show", `${ref}:scripts/reference/${f}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }); }
+          catch (_2) { continue; }
+        } else continue;
+      }
+    } else src = fs.readFileSync(path.join(root, f === "ai.js" || f === "ai2.js" ? "scripts/reference" : "src/web/js", f), "utf8");
     vm.runInContext(src, ctx, { filename: f });
   }
   return ctx;

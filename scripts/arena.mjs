@@ -44,11 +44,11 @@ function checkoutEngine(ref) {
   for (const f of ENGINE_FILES) {
     let src;
     try {
-      // C2 在 v1.68 挪到了 scripts/reference;更早的版本里它还在 src/web/js
+      // C1/C2 挪到了 scripts/reference;更早的版本里它们还在 src/web/js
       const at = (p) => execFileSync("git", ["show", `${ref}:${p}/${f}`], {
         cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "pipe"],
       });
-      try { src = at("src/web/js"); } catch (e1) { if (f !== "ai2.js") throw e1; src = at("scripts/reference"); }
+      try { src = at("src/web/js"); } catch (e1) { if (f !== "ai.js" && f !== "ai2.js") throw e1; src = at("scripts/reference"); }
     } catch (e) {
       // CI and fresh session clones are shallow — old refs need fetching first.
       console.error(

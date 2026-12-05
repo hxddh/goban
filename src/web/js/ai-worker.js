@@ -1,17 +1,17 @@
 /**
- * Web Worker tail: C1/C2 engine dispatch.
+ * Web Worker tail: C3 engine dispatch.
  *
- * Normally this file is CONCATENATED after core.js + ai.js + ai3.js into a
- * Blob worker (see app.js initAiWorker) — WKWebView cannot load worker
+ * Normally this file is CONCATENATED after core.js + ai-util.js + ai3.js into a
+ * Blob worker (see engine.js initWorker) — WKWebView cannot load worker
  * scripts through the zero:// custom-scheme handler, so classic
  * `new Worker(url)` + importScripts never worked in the packaged app.
  * The importScripts below only runs when this file is loaded standalone
  * (e.g. plain HTTP during development).
  */
-/* global GobanAi, GobanAi3, GobanTier */
-if (!self.GobanAi && typeof importScripts === "function") {
+/* global GobanAiUtil, GobanAi3, GobanTier */
+if (!self.GobanAi3 && typeof importScripts === "function") {
   try {
-    importScripts("core.js", "ai.js", "ai3.js");
+    importScripts("core.js", "ai-util.js", "ai3.js");
   } catch (e) {
     self.postMessage({ type: "error", error: String(e && e.message ? e.message : e) });
   }
@@ -22,11 +22,11 @@ self.onmessage = function (ev) {
   const id = data.id;
   // health check: lets the app verify the worker actually booted
   if (data.ping) {
-    self.postMessage({ pong: true, engines: !!(self.GobanAi && self.GobanAi3 && self.GobanTier) });
+    self.postMessage({ pong: true, engines: !!(self.GobanAiUtil && self.GobanAi3 && self.GobanTier) });
     return;
   }
   try {
-    if (!self.GobanAi || typeof self.GobanAi.aiMove !== "function") {
+    if (!self.GobanAi3 || typeof self.GobanAi3.aiMove !== "function") {
       self.postMessage({ id: id, error: "ai unavailable" });
       return;
     }
@@ -41,7 +41,7 @@ self.onmessage = function (ev) {
       } else if (difficulty === "normal") timeMs = 550;
       else timeMs = 240;
     }
-    const engine = self.GobanTier ? self.GobanTier.engineFor(difficulty) : self.GobanAi;
+    const engine = self.GobanTier ? self.GobanTier.engineFor(difficulty) : self.GobanAi3;
     const move = engine.aiMove({
       board: data.board,
       humanColor: data.humanColor,

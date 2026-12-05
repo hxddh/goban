@@ -22,8 +22,9 @@ const ctx = { console, Date, performance };
 ctx.globalThis = ctx;
 ctx.window = ctx;
 vm.createContext(ctx);
-for (const f of ["core.js", "ai.js", "ai2.js", "practice.js"]) {
-  vm.runInContext(fs.readFileSync(path.join(root, f === "ai2.js" ? "scripts/reference" : "src/web/js", f), "utf8"), ctx, { filename: f });
+for (const f of ["core.js", "ai-util.js", "ai.js", "ai2.js", "ai3.js", "practice.js"]) {
+  const dir = f === "ai.js" || f === "ai2.js" ? "scripts/reference" : "src/web/js";
+  vm.runInContext(fs.readFileSync(path.join(root, dir, f), "utf8"), ctx, { filename: f });
 }
 const Core = ctx.GobanCore;
 const Ai = ctx.GobanAi;

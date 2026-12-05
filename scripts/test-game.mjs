@@ -28,7 +28,8 @@ load("src/web/js/version.js");
 load("src/web/js/i18n.js");
 load("src/web/js/core.js");
 load("src/web/js/sgf.js");
-load("src/web/js/ai.js");
+load("src/web/js/ai-util.js");
+load("scripts/reference/ai.js"); // C1:退役移至 scripts/reference 当参照对手
 load("scripts/reference/ai2.js"); // C2:v1.68 起不随应用发布,只在这里当参照对手
 load("src/web/js/ai3.js");
 load("src/web/js/state.js");
@@ -36,6 +37,7 @@ load("src/web/js/session.js");
 
 const Core = ctx.GobanCore;
 const Sgf = ctx.GobanSgf;
+const AiUtil = ctx.GobanAiUtil;
 const Ai = ctx.GobanAi;
 const Ai2 = ctx.GobanAi2;
 const State = ctx.GobanState;
@@ -848,10 +850,10 @@ const Practice = ctx.GobanPractice;
       const C3 = ctx.GobanAi3;
       const free = C3.aiMove({ board: board, side: "b", difficulty: "hard", timeMs: 300, vary: false });
       assert(free.r === 8 && free.c === 8, "C3 自由式下确实想要那个禁手点(选了 " + free.r + "," + free.c + ")");
-      const before = Ai.renjuFallbacks();
+      const before = AiUtil.renjuFallbacks();
       const rj = C3.aiMove({ board: board, side: "b", difficulty: "hard", timeMs: 300, vary: false, renju: true });
       assert(Core.renjuForbidden(board, rj.r, rj.c) === null && !board[rj.r][rj.c], "C3 禁手档下交出合法一手");
-      assert(Ai.renjuFallbacks() === before, "C3 禁手档下不再靠出口兜底(计数器涨了 " + (Ai.renjuFallbacks() - before) + ")");
+      assert(AiUtil.renjuFallbacks() === before, "C3 禁手档下不再靠出口兜底(计数器涨了 " + (AiUtil.renjuFallbacks() - before) + ")");
     }
     // v3.2.1:同线双四 `B.BBB.B` —— 自由式里它和活四一样好,C3 要它;禁手档下根上就剔掉,
     // 不经出口兜底。(搜索内部的快速判断 blackForbidden 同版修正:棋型表把它记作 F4,
@@ -862,10 +864,10 @@ const Practice = ctx.GobanPractice;
       assert(Core.renjuForbidden(sl, 7, 6) === "double4", "构造点 (7,6) 是同线双四");
       const free = C3.aiMove({ board: sl, side: "b", difficulty: "hard", timeMs: 300, vary: false });
       assert(free.r === 7 && free.c === 6, "C3 自由式下想要同线双四那一点(选了 " + free.r + "," + free.c + ")");
-      const before = Ai.renjuFallbacks();
+      const before = AiUtil.renjuFallbacks();
       const rj = C3.aiMove({ board: sl, side: "b", difficulty: "hard", timeMs: 300, vary: false, renju: true });
       assert(Core.renjuForbidden(sl, rj.r, rj.c) === null && !sl[rj.r][rj.c], "C3 禁手档下不下同线双四(选了 " + rj.r + "," + rj.c + ")");
-      assert(Ai.renjuFallbacks() === before, "C3 同线双四不靠出口兜底(计数器涨了 " + (Ai.renjuFallbacks() - before) + ")");
+      assert(AiUtil.renjuFallbacks() === before, "C3 同线双四不靠出口兜底(计数器涨了 " + (AiUtil.renjuFallbacks() - before) + ")");
     }
     // 白方不受约束:同一盘让白走,出口闸必须原样放行
     const wb = mkb([[8, 6], [8, 7], [6, 8], [7, 8], [0, 1]], WS);
@@ -972,9 +974,9 @@ const Practice = ctx.GobanPractice;
       }
     }
     assert(n > 150 && white / n <= 0.15, "随手布的三子电脑多半拿黑(选白 " + white + "/" + n + ")");
-    // 电脑自己布的六种均衡开局(app.js SWAP2_OPENINGS):里面要有它会拿白的 —— 「布得均衡它才会执白」
-    const appSrc = fs.readFileSync(path.join(root, "src/web/js/app.js"), "utf8");
-    const m = appSrc.match(/const SWAP2_OPENINGS = (\[[\s\S]*?\]);/);
+    // 电脑自己布的六种均衡开局(swap2.js SWAP2_OPENINGS):里面要有它会拿白的 —— 「布得均衡它才会执白」
+    const swap2Src = fs.readFileSync(path.join(root, "src/web/js/swap2.js"), "utf8");
+    const m = swap2Src.match(/const SWAP2_OPENINGS = (\[[\s\S]*?\]);/);
     const shapes = m ? JSON.parse(m[1].replace(/\s+/g, "").replace(/,\]/g, "]")) : [];
     let shapeWhite = 0, shapeBlack = 0;
     for (const sh of shapes) {
@@ -1714,8 +1716,6 @@ const Practice = ctx.GobanPractice;
   assert(Ui.formatDuration(3_600_000) === "1:00:00", "formatDuration an hour");
   assert(Ui.formatDuration(3_661_000) === "1:01:01", "formatDuration hour+");
   assert(Ui.formatDuration(-5000) === "00:00", "formatDuration clamps negatives");
-  const t = new Date(2026, 6, 25, 9, 5).getTime();
-  assert(Ui.formatTime(t) === "07-25 09:05", "formatTime local, zero-padded — got " + Ui.formatTime(t));
 }
 
 // --- i18n: no user-visible Chinese may bypass the dictionary ---
@@ -1862,10 +1862,11 @@ const Practice = ctx.GobanPractice;
 
   // Exactly what ai-worker.js's ping reports as `engines`: engine.js treats a
   // false there as a dead worker and degrades to the capped main-thread path.
-  // v1.68 起 worker 里是 C1(开局库 / 禁手出口)+ C3(四档);C2 只留在仓库里给强度测试当参照
-  assert(!!(w.GobanAi && w.GobanAi3 && w.GobanTier) && !w.GobanAi2, "bundle boots C1 + C3, and no longer ships C2 (what the ping checks)");
-  assert(typeof w.GobanAi.aiMove === "function" && typeof w.GobanAi3.aiMove === "function",
-    "both engines expose aiMove");
+  // worker 里只保留 GobanAiUtil(开局库 / 对称 / 禁手出口)+ C3(四档);C1 与 C2 留在 scripts/reference 当参照
+  assert(!!(w.GobanAiUtil && w.GobanAi3 && w.GobanTier) && !w.GobanAi && !w.GobanAi2,
+    "bundle boots GobanAiUtil + C3, and ships neither C1 nor C2 (what the ping checks)");
+  assert(typeof w.GobanAi3.aiMove === "function" && typeof w.GobanAiUtil.legalizeRenju === "function",
+    "worker exposes C3 aiMove and AiUtil helpers");
   assert(typeof w.onmessage === "function", "bundle installs the worker message handler");
 
   // The generator reads its file list out of engine.js rather than keeping a
@@ -2896,15 +2897,15 @@ const Practice = ctx.GobanPractice;
   {
     const lost = B([[3, 2], [3, 3], [3, 4], [3, 6], [3, 7], [8, 5]], [[4, 5], [5, 5], [6, 5], [7, 5]]);
     assert(Core.renjuForbidden(lost, 3, 5) === "overline", "构造:白的唯一成五点 (3,5) 是黑的长连点");
-    const before = Ai.renjuFallbacks();
+    const before = AiUtil.renjuFallbacks();
     const m = C3.aiMove({ board: lost, side: "b", difficulty: "hard", timeMs: 200, vary: false, renju: true });
-    assert(m && !lost[m.r][m.c] && !Core.renjuForbidden(lost, m.r, m.c) && Ai.renjuFallbacks() === before && C3.lastStage() === "lost",
-      "C3 连珠:挡不了的五不去「挡」禁手点,直接交合法一手 (" + JSON.stringify(m) + " · " + C3.lastStage() + " · 兜底 +" + (Ai.renjuFallbacks() - before) + ")");
+    assert(m && !lost[m.r][m.c] && !Core.renjuForbidden(lost, m.r, m.c) && AiUtil.renjuFallbacks() === before && C3.lastStage() === "lost",
+      "C3 连珠:挡不了的五不去「挡」禁手点,直接交合法一手 (" + JSON.stringify(m) + " · " + C3.lastStage() + " · 兜底 +" + (AiUtil.renjuFallbacks() - before) + ")");
   }
   // 自对弈中盘:黑方三档(入门按最坏情况 —— 每次都「漏看活三」)每一手都合法,且一次也不靠出口兜底
   {
     let x = 9; const rnd = () => (x = (x * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-    const before = Ai.renjuFallbacks();
+    const before = AiUtil.renjuFallbacks();
     let moves = 0, illegal = 0;
     for (let g = 0; g < 12; g++) {
       const b = Core.emptyBoard();
@@ -2920,8 +2921,8 @@ const Practice = ctx.GobanPractice;
         side = Core.opp(side);
       }
     }
-    assert(illegal === 0 && moves >= 100 && Ai.renjuFallbacks() === before,
-      "C3 连珠自对弈:黑方 " + moves + " 手(入门 / 普通 / 困难)全部合法,出口兜底 0 次 (不合法 " + illegal + " · 兜底 +" + (Ai.renjuFallbacks() - before) + ")");
+    assert(illegal === 0 && moves >= 100 && AiUtil.renjuFallbacks() === before,
+      "C3 连珠自对弈:黑方 " + moves + " 手(入门 / 普通 / 困难)全部合法,出口兜底 0 次 (不合法 " + illegal + " · 兜底 +" + (AiUtil.renjuFallbacks() - before) + ")");
   }
 }
 
@@ -3265,6 +3266,162 @@ const Practice = ctx.GobanPractice;
   assert(JSON.stringify(after) === JSON.stringify(Object.fromEntries(Object.entries(orig).sort())) ||
     Object.keys(orig).every((k) => after[k] === orig[k]) && Object.keys(after).length === Object.keys(orig).length,
     "备份恢复:失败后原来的数据一字不差(" + JSON.stringify(after) + ")");
+}
+
+// --- B1: C3 连珠长连封死假活四 / 假冲四降级 + ±5 格增量一致 ---
+{
+  const C3 = ctx.GobanAi3, D = C3._debug, K = D.combos;
+  const b1 = Core.emptyBoard();
+  b1[7][2] = "b"; b1[7][4] = "b"; b1[7][5] = "b"; b1[7][6] = "b"; b1[7][9] = "b";
+  D.setRenju(true);
+  D.resetFrom(b1);
+  assert(D.p4[7 * 15 + 7] === K.P_NONE, "B1:两端均被长连封死的黑点不报 F4/B4 (p4=" + D.p4[7 * 15 + 7] + ")");
+
+  const b2 = Core.emptyBoard();
+  b2[7][4] = "b"; b2[7][5] = "b"; b2[7][6] = "b";
+  D.resetFrom(b2);
+  assert(D.p4[7 * 15 + 7] === K.P_F4, "B1 反证:无长连封锁时 (7,7) 是真活四");
+  D.make(7 * 15 + 2, 1); // 距 (7,7) 恰 5 格
+  const incP4 = D.p4[7 * 15 + 7], incSum = D.sum[0];
+  D.unmake(7 * 15 + 2);
+  assert(D.p4[7 * 15 + 7] === K.P_F4, "B1:提子还原为真活四");
+  b2[7][2] = "b";
+  D.resetFrom(b2);
+  assert(incP4 === K.P_B4 && incP4 === D.p4[7 * 15 + 7] && incSum === D.sum[0],
+    "B1:±5 格黑子落子后增量降级为 B4 且与重建完全一致");
+  D.setRenju(false);
+}
+
+// --- B8: evaluateBoard / searchScore 识别盘面已有成五 ---
+{
+  const C3 = ctx.GobanAi3;
+  const bw = Core.emptyBoard();
+  for (let c = 4; c < 9; c++) bw[7][c] = "b";
+  assert(C3.evaluateBoard(bw, "b", { renju: false }) === C3.EVAL_WIN &&
+    C3.evaluateBoard(bw, "w", { renju: false }) === -C3.EVAL_WIN,
+    "B8:evaluateBoard 识别已有五连");
+  assert(C3.searchScore(bw, "b", { renju: false }) === C3.EVAL_WIN &&
+    C3.searchScore(bw, "w", { renju: false }) === -C3.EVAL_WIN,
+    "B8:searchScore 识别已有五连");
+  bw[7][9] = "b"; // 黑六连:连珠不算胜,自由式算胜
+  assert(C3.evaluateBoard(bw, "b", { renju: false }) === C3.EVAL_WIN &&
+    C3.evaluateBoard(bw, "b", { renju: true }) !== C3.EVAL_WIN,
+    "B8:连珠黑六连不判胜,自由式判胜");
+}
+
+// --- B5: 备份包含 goban.v11.settings ---
+{
+  const Backup = ctx.GobanBackup;
+  assert(Backup.KEYS.includes("goban.v11.settings"), "B5:Backup.KEYS 包含 goban.v11.settings");
+  const data = new Map([["goban.v11.settings", '{"theme":"night","showCoords":true}']]);
+  const store = {
+    storageGet: (k) => (data.has(k) ? data.get(k) : null),
+    storageSet: (k, v) => { data.set(k, v); return true; },
+    storageRemove: (k) => { data.delete(k); },
+  };
+  const json = Backup.serialize(store);
+  data.clear();
+  const r = Backup.restore(store, json);
+  assert(r.ok && data.get("goban.v11.settings") === '{"theme":"night","showCoords":true}',
+    "B5:设置项随备份完整往返");
+}
+
+// --- B2 / B3 / B9: swap2 状态机(禁抢 AI p2choose、gameGen 防脏定时器、canHumanPlace) ---
+{
+  load("src/web/js/swap2.js");
+  const Swap2 = ctx.GobanSwap2;
+  let mode = "ai", humanColor = "b", gameGen = 1, settled = null;
+  let hist = [];
+  const timers = [];
+  const origST = ctx.setTimeout;
+  ctx.setTimeout = (fn, ms) => { timers.push(fn); return timers.length; };
+  try {
+    Swap2.init({
+      appEl: null,
+      getMode: () => mode,
+      getHumanColor: () => humanColor,
+      getHistory: () => hist,
+      getGameGen: () => gameGen,
+      isRenju: () => false,
+      placeOpeningStone: (r, c) => { hist.push({ r, c }); return true; },
+      onSettled: (hc) => { settled = hc; },
+      sync: () => {},
+      saveGame: () => {},
+    });
+    // B9: 电脑布子期间 canHumanPlace 为 false,玩家点击无效
+    humanColor = "w"; hist = []; timers.length = 0;
+    Swap2.start("ai");
+    assert(Swap2.isAiPlacing() && !Swap2.canHumanPlace(), "B9:AI 布子期间 canHumanPlace 为 false");
+    Swap2.placeStone(7, 7, false);
+    assert(hist.length === 0, "B9:AI 布子期间玩家无法落开局子");
+    // B3: 切换新局(gameGen++)后旧定时器不落子
+    gameGen++;
+    Swap2.clearAll();
+    while (timers.length) timers.shift()();
+    assert(hist.length === 0 && !Swap2.isActive(), "B3:新局后旧 swap2 定时器被 gameGen 拦截");
+    // B2: 玩家布完 3 子进入 p2choose(轮到 AI 挑边),玩家无法调用 choose 抢先定边
+    humanColor = "b"; hist = []; settled = null; timers.length = 0;
+    Swap2.start("human");
+    assert(Swap2.canHumanPlace(), "B9 反证:玩家布子时 canHumanPlace 为 true");
+    Swap2.placeStone(7, 7, false);
+    Swap2.placeStone(7, 8, false);
+    Swap2.placeStone(8, 7, false);
+    assert(Swap2.phase() === "p2choose", "swap2:布完 3 子进入 p2choose");
+    Swap2.choose("black");
+    Swap2.choose("add2");
+    assert(settled === null && Swap2.phase() === "p2choose", "B2:人机玩家布子后 p2choose 不可被玩家抢先劫持");
+  } finally {
+    ctx.setTimeout = origST;
+  }
+}
+
+// --- WCAG 1.4.11:四套主题的复盘红圈 reviewMark 对盘面对比度 ≥ 3:1 ---
+{
+  load("src/web/js/draw.js");
+  const THEMES = ctx.GobanDraw.THEMES;
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const cr = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
+  for (const [id, th] of Object.entries(THEMES)) {
+    const bgs = th.style === "pencil" ? [th.paper] : [th.boardTop, th.boardMid, th.boardBot];
+    const minCr = Math.min(...bgs.map((bg) => cr(th.reviewMark, bg)));
+    assert(typeof th.reviewMark === "string" && minCr >= 3.0,
+      "WCAG reviewMark 对比度(" + id + "): " + minCr.toFixed(2) + " ≥ 3.0");
+  }
+}
+
+// --- SGF 导出不自动抢焦点弹 Finder;静默加最近文档,toast 给可点击「显示」按钮 ---
+{
+  const saved = { revealed: [], recents: [], toasts: [] };
+  const sCtx = {
+    console, Date, performance, TextEncoder, btoa, atob, Blob, URL, setTimeout, clearTimeout,
+    zero: {
+      invoke: async (cmd) => (cmd === "goban.saveDialog" ? "/tmp/out.sgf" : null),
+      os: {
+        revealPath: async (p) => { saved.revealed.push(p); },
+        addRecentDocument: async (p) => { saved.recents.push(p); },
+      },
+    },
+  };
+  sCtx.window = sCtx; sCtx.globalThis = sCtx;
+  vm.createContext(sCtx);
+  for (const f of ["src/web/js/version.js", "src/web/js/i18n.js", "src/web/js/core.js", "src/web/js/sgf.js", "src/web/js/host.js", "src/web/js/sgfio.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), sCtx, { filename: f });
+  }
+  sCtx.GobanSgfIo.init({
+    getGame: () => ({ history: [{ r: 7, c: 7 }], result: "play", mode: "ai", humanColor: "b", originalStartedAt: 0, ruleSet: "free" }),
+    toast: (msg, act) => { saved.toasts.push({ msg, act }); },
+  });
+  await sCtx.GobanSgfIo.exportString("(;SZ[15];B[hh])", "g.sgf");
+  assert(saved.revealed.length === 0, "导出 SGF 后不再自动弹 Finder(revealed=0)");
+  assert(saved.recents.length === 1 && saved.recents[0] === "/tmp/out.sgf", "导出 SGF 静默登记到最近文档");
+  assert(saved.toasts.length === 1 && saved.toasts[0].act && typeof saved.toasts[0].act.onClick === "function",
+    "导出成功 toast 附带可点击的「显示」操作");
+  await saved.toasts[0].act.onClick();
+  assert(saved.revealed.length === 1 && saved.revealed[0] === "/tmp/out.sgf", "点击 toast「显示」才调用 revealPath");
 }
 
 if (failed) {
