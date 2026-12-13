@@ -814,7 +814,7 @@
     .practice-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
     .practice-card-head h3 { margin: 0; font-size: var(--fs-body); font-weight: 600; white-space: nowrap; }
     .practice-task { font-size: var(--fs-body); font-weight: 400; color: var(--fg); }
-    .practice-progress { white-space: nowrap; font-weight: 600; font-size: var(--fs-title); color: var(--text); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+    .practice-progress { white-space: nowrap; font-weight: 600; font-size: var(--fs-body); color: var(--text); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     .practice-source { display: block; }
     .practice-actions { display: flex; flex-wrap: wrap; gap: 6px; }
     .practice-actions:not(:has(> :not([hidden]))) { display: none; }

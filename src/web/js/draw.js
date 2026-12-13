@@ -874,6 +874,32 @@
       ctx.restore();
     }
 
+    // v5.0:悬停连珠禁手点时柔光高亮构禁的两条三 / 两条四 / 长连线,直观解释禁手成因
+    const hf = m.hoverForbid;
+    if (hf && hf.lines && hf.lines.length) {
+      ctx.save();
+      ctx.strokeStyle = th.forbid || "rgba(150,58,44,0.65)";
+      ctx.lineCap = "round";
+      ctx.lineWidth = Math.max(2, step * 0.11);
+      ctx.globalAlpha = 0.5;
+      for (const ln of hf.lines) {
+        if (!ln || ln.length < 2) continue;
+        const a = ln[0], b = ln[ln.length - 1];
+        ctx.beginPath();
+        ctx.moveTo(pad + a.c * step, pad + a.r * step);
+        ctx.lineTo(pad + b.c * step, pad + b.r * step);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      const lw2 = Math.max(1.5, step * 0.075);
+      ctx.lineWidth = lw2;
+      const s2 = Math.max(3, step * 0.18);
+      const hx = crisp(pad + hf.c * step, lw2);
+      const hy = crisp(pad + hf.r * step, lw2);
+      ctx.strokeRect(hx - s2, hy - s2, s2 * 2, s2 * 2);
+      ctx.restore();
+    }
+
     const sb = m.sandbox && m.sandbox.moves && m.sandbox.moves.length ? m.sandbox : null;
     const activeLimit = sb ? sb.fromPly : viewIndex;
 

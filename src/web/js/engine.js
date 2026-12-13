@@ -445,6 +445,77 @@
     return null;
   }
 
+  /**
+   * v5.0:盘上试下后台快速局面判读(worker 优先,失败时回退主线程同步计算)。
+   * @returns {Promise<{scoreBlack:number, toMove:string, diag:object}|null>}
+   */
+  async function evalPositionAsync(opts) {
+    const board = opts && opts.board;
+    if (!board) return null;
+    const toMove = (opts && opts.toMove) || "b";
+    const renju = !!(opts && opts.renju);
+    const nodeBudget = (opts && opts.nodeBudget) || 5000;
+    const isStale = opts && typeof opts.isStale === "function" ? opts.isStale : null;
+    if (workerState === "init" && workerInitPromise) {
+      try {
+        await Promise.race([
+          workerInitPromise,
+          new Promise((r) => setTimeout(r, 2000)),
+        ]);
+      } catch (_) {}
+    }
+    if (workerState === "ready" && workerJobs > 0 && !hasLivePending()) restartWorker();
+    const w = workerState === "ready" ? aiWorker : null;
+    if (w) {
+      return new Promise((resolve) => {
+        const id = ++aiReqId;
+        let settled = false;
+        const finish = (res) => {
+          if (settled) return;
+          settled = true;
+          aiPending.delete(id);
+          resolve(res);
+        };
+        const aheadMs = queuedMs();
+        aiPending.set(id, {
+          timeMs: 400,
+          isStale: isStale,
+          resolve: (res) => finish(res && typeof res === "object" ? res : null),
+          reject: () => finish(null),
+        });
+        try {
+          w.postMessage({
+            id: id,
+            cmd: "evalPosition",
+            board: board,
+            toMove: toMove,
+            renju: renju,
+            nodeBudget: nodeBudget,
+          });
+          workerJobs++;
+        } catch (_) {
+          finish(null);
+          return;
+        }
+        setTimeout(() => {
+          if (settled) return;
+          aiPending.delete(id);
+          finish(null);
+        }, aheadMs + 3000);
+      });
+    }
+    if (C3 && typeof C3.evalPosition === "function") {
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          if (isStale && isStale()) { resolve(null); return; }
+          try { resolve(C3.evalPosition(board, toMove, { renju: renju, nodeBudget: Math.min(nodeBudget, 3000) })); }
+          catch (_) { resolve(null); }
+        }, 15);
+      });
+    }
+    return null;
+  }
+
   /** Diagnostic hook for bug reports: state:jobs:fallbacks:restarts. */
   function diagnostics() {
     return workerState + ":jobs=" + workerJobs + ":fallbacks=" + syncFallbacks +
@@ -452,7 +523,7 @@
   }
 
   global.GobanEngine = {
-    init, warmup, moveAsync, reviewSweepAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
+    init, warmup, moveAsync, reviewSweepAsync, evalPositionAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
     state: () => workerState,
   };
   global.__gobanWorker = diagnostics;

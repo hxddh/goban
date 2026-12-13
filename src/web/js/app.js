@@ -272,6 +272,8 @@
   let winFlashUntil = 0;
   /** @type {{r:number,c:number,color:string}|null} */
   let hoverCell = null;
+  /** @type {{r:number,c:number,why:string,lines:{r:number,c:number}[][]}|null} */
+  let hoverForbid = null;
   /** @type {{r:number,c:number}|null} */
   let hintCell = null;
   let hintBusy = false;
@@ -289,10 +291,17 @@
   }
 
   /** Reset transient session overlays, thinking flags, and swap2 state across game transitions. */
+  function syncBoardCursor() {
+    if (!canvas) return;
+    canvas.style.cursor = hoverForbid ? "not-allowed" : canHoverPlace() ? "crosshair" : "default";
+  }
+
   function resetSessionContext() {
     aiThinking = false;
     hintBusy = false;
     hoverCell = null;
+    hoverForbid = null;
+    syncBoardCursor();
     clearHint();
     clearAnalysis();
     clearVariation();
@@ -331,7 +340,7 @@
     if (oppPreWins.length === 1) {
       const blk = oppPreWins[0];
       const blocked = played.r === blk.r && played.c === blk.c;
-      const legalBlk = !(renju && sColor === "b" && Core.forbiddenReason(preBoard, blk.r, blk.c, "b"));
+      const legalBlk = !(renju && sColor === "b" && Core.renjuForbidden(preBoard, blk.r, blk.c));
       if (!blocked && legalBlk) {
         return { grade: "blunder", kind: "missedBlock", key: "coach.missedBlock", best: blk };
       }
@@ -481,10 +490,8 @@
     const gen = gameGen;
     const histLen = history.length;
     const liveBoard = boardAfter(reqView);
-    // pvp has no difficulty knob visible — always hint at full strength there
-    const hintDiff = mode === "pvp" ? "hard" : difficulty === "easy" ? "normal" : difficulty;
-    // extreme hints would take 5s+; hard-level hints are plenty
-    const hintDiff2 = hintDiff === "extreme" ? "hard" : hintDiff;
+    // v5.0: 提示统一使用困难档棋力(入门/普通不再给低棋力提示,极限仍用困难档保持秒回)
+    const hintDiff2 = "hard";
     try {
       const stillWanted = () =>
         gen === gameGen &&
@@ -626,11 +633,42 @@
     return Core.renjuForbidden(bd, r, c);
   }
 
-  /** 当前活盘上黑不能落的点,按局面缓存 —— draw 每帧都会问一次。 */
+  /** 当前活盘 / 复盘试下上黑不能落的点,按局面缓存 —— draw 每帧都会问一次。 */
   let forbidSig = "";
   let forbidPts = [];
   function forbiddenPoints() {
-    if (!isRenju() || result !== "play" || !isLive() || turn !== "b") {
+    if (!isRenju()) {
+      forbidSig = "";
+      forbidPts = [];
+      return forbidPts;
+    }
+    if (Review.isSideOpen()) {
+      if (inSandbox()) {
+        if (sandbox.winLine || sandbox.busy || sandboxNextColor() !== "b") {
+          forbidSig = "";
+          forbidPts = [];
+          return forbidPts;
+        }
+        const sig = "sb|" + sandbox.fromPly + "|" + sandbox.moves.length + "|" + gameGen + "|" + sandboxGen;
+        if (sig !== forbidSig) {
+          forbidSig = sig;
+          forbidPts = Core.renjuForbiddenPoints(sandboxBoard());
+        }
+        return forbidPts;
+      }
+      if (viewIndex % 2 !== 0 || (viewIndex > 0 && winLineAt(viewIndex))) {
+        forbidSig = "";
+        forbidPts = [];
+        return forbidPts;
+      }
+      const sig = "rv|" + viewIndex + "|" + gameGen;
+      if (sig !== forbidSig) {
+        forbidSig = sig;
+        forbidPts = Core.renjuForbiddenPoints(boardAfter(viewIndex));
+      }
+      return forbidPts;
+    }
+    if (result !== "play" || !isLive() || turn !== "b") {
       forbidSig = "";
       forbidPts = [];
       return forbidPts;
@@ -670,8 +708,10 @@
 
   function setHoverFromEvent(ev) {
     if (!canHoverPlace()) {
-      if (hoverCell) {
+      if (hoverCell || hoverForbid) {
         hoverCell = null;
+        hoverForbid = null;
+        syncBoardCursor();
         draw();
       }
       return;
@@ -680,13 +720,29 @@
     const cell = cellAt(x, y);
     const occBoard = inSandbox() ? sandboxBoard() : board;
     if (!cell || occBoard[cell.r][cell.c]) {
-      if (hoverCell) {
+      if (hoverCell || hoverForbid) {
         hoverCell = null;
+        hoverForbid = null;
+        syncBoardCursor();
         draw();
       }
       return;
     }
     const color = nextPlaceColor(cell);
+    const why = forbiddenReason(occBoard, cell.r, cell.c, color);
+    if (why) {
+      if (hoverForbid && hoverForbid.r === cell.r && hoverForbid.c === cell.c) return;
+      hoverCell = null;
+      const info = Core.renjuForbiddenLines ? Core.renjuForbiddenLines(occBoard, cell.r, cell.c) : null;
+      hoverForbid = info ? { r: cell.r, c: cell.c, why: info.why, lines: info.lines } : { r: cell.r, c: cell.c, why: why, lines: [] };
+      syncBoardCursor();
+      draw();
+      return;
+    }
+    if (hoverForbid) {
+      hoverForbid = null;
+      syncBoardCursor();
+    }
     if (
       hoverCell &&
       hoverCell.r === cell.r &&
@@ -700,8 +756,10 @@
   }
 
   function clearHover() {
-    if (!hoverCell) return;
+    if (!hoverCell && !hoverForbid) return;
     hoverCell = null;
+    hoverForbid = null;
+    syncBoardCursor();
     draw();
   }
 
@@ -905,7 +963,7 @@
     evaluateBoard: (b, me) => window.GobanAi3.evaluateBoard(b, me, { renju: isRenju() }),
     searchScore: (b, me, toMove) => window.GobanAi3.searchScore(b, me, { renju: isRenju(), toMove: toMove, nodeBudget: 4000 }),
     reviewSweepAsync: (o) => Engine.reviewSweepAsync(o),
-    diagnosePosition: (b, side, renju) => window.GobanAi3.diagnosePosition(b, side, { renju: renju }),
+    diagnosePosition: (b, side, renju) => window.GobanAi3.diagnosePosition(b, side, { renju: renju, vctBudget: 4000 }),
     identifyOpening: (h) => (window.GobanAiUtil && window.GobanAiUtil.identifyOpening ? window.GobanAiUtil.identifyOpening(h) : null),
     getSandbox: () => sandbox,
     getMoveNums: () => showMoveNums,
@@ -975,6 +1033,12 @@
       line.comment = t("review.cmt.retry");
       variations[l.ply - 1] = (variations[l.ply - 1] || []).concat([line]);
     }
+    if (inSandbox()) {
+      const sbLine = sandbox.moves.map((m) => ({ r: m.r, c: m.c }));
+      sbLine.comment = t("review.cmt.sandbox");
+      const sbIdx = Math.max(0, sandbox.fromPly);
+      variations[sbIdx] = (variations[sbIdx] || []).concat([sbLine]);
+    }
     const s = rd.summary;
     const rootComment =
       t("review.cmt.root", {
@@ -997,9 +1061,10 @@
   const PV_NODE_BUDGET = 6000; // deterministic per-ply cap → snappy, repeatable
   let variationCells = null; // [{r,c,color,n}] | null
   let variationBase = null;  // ply index for PV base when showing blunder's better line
-  /** @type {{ fromPly: number, moves: {r:number,c:number,color:string}[], winLine: {r:number,c:number}[]|null, busy: boolean }|null} */
+  /** @type {{ fromPly: number, moves: {r:number,c:number,color:string}[], winLine: {r:number,c:number}[]|null, busy: boolean, eval: {scoreBlack:number,toMove:string,diag:object}|null }|null} */
   let sandbox = null;
   let sandboxGen = 0;
+  let sandboxEvalGen = 0;
   let showMoveNums = false;
 
   function inSandbox() { return !!(sandbox && sandbox.moves && sandbox.moves.length > 0); }
@@ -1008,7 +1073,29 @@
     if (sandbox) {
       sandbox = null;
       sandboxGen += 1;
+      sandboxEvalGen += 1;
     }
+  }
+
+  function refreshSandboxEval() {
+    if (!inSandbox() || sandbox.winLine || sandbox.busy) return;
+    if (!Engine || typeof Engine.evalPositionAsync !== "function") return;
+    const eg = ++sandboxEvalGen;
+    const sg = sandboxGen;
+    const gen = gameGen;
+    const sbBd = sandboxBoard();
+    const toMove = sandboxNextColor();
+    Engine.evalPositionAsync({
+      board: sbBd,
+      toMove: toMove,
+      renju: isRenju(),
+      nodeBudget: 5000,
+      isStale: () => eg !== sandboxEvalGen || sg !== sandboxGen || gen !== gameGen || !inSandbox(),
+    }).then((res) => {
+      if (!res || eg !== sandboxEvalGen || sg !== sandboxGen || gen !== gameGen || !sandbox) return;
+      sandbox.eval = res;
+      Review.renderSide();
+    }).catch(() => {});
   }
 
   function sandboxBoard() {
@@ -1030,7 +1117,7 @@
       const info = Review.explain(viewIndex);
       const hitBest = info && info.best && info.best.r === r && info.best.c === c;
       if (!hitBest && viewIndex > 0 && winLineAt(viewIndex)) return;
-      sandbox = { fromPly: hitBest ? Math.max(0, viewIndex - 1) : viewIndex, moves: [], winLine: null, busy: false };
+      sandbox = { fromPly: hitBest ? Math.max(0, viewIndex - 1) : viewIndex, moves: [], winLine: null, busy: false, eval: null };
     }
     const sbBd = sandboxBoard();
     if (sbBd[r][c]) return;
@@ -1044,19 +1131,27 @@
     sbBd[r][c] = color;
     sandbox.moves.push({ r, c, color });
     sandbox.winLine = Core.findWinRule(sbBd, r, c, color, isRenju());
+    sandbox.eval = null;
     clearVariation();
     hoverCell = null;
+    hoverForbid = null;
+    syncBoardCursor();
     playMoveSound(color, sandbox.winLine ? "win" : winCellsRule(sbBd, color).length ? "threat" : undefined);
     sync();
+    refreshSandboxEval();
   }
 
   function sandboxUndo() {
     if (!inSandbox() || sandbox.busy) return;
     sandbox.moves.pop();
     sandbox.winLine = null;
+    sandbox.eval = null;
     if (!sandbox.moves.length) clearSandbox();
     hoverCell = null;
+    hoverForbid = null;
+    syncBoardCursor();
     sync();
+    refreshSandboxEval();
   }
 
   async function sandboxAiReply() {
@@ -1065,8 +1160,10 @@
     if (Core.boardFull(sbBd)) return;
     const color = sandboxNextColor();
     const sg = ++sandboxGen;
+    sandboxEvalGen += 1;
     const gen = gameGen;
     sandbox.busy = true;
+    sandbox.eval = null;
     sync();
     let mv = null;
     try {
@@ -1088,6 +1185,7 @@
       playMoveSound(color, sandbox.winLine ? "win" : winCellsRule(sbBd, color).length ? "threat" : undefined);
     }
     sync();
+    refreshSandboxEval();
   }
 
   function toggleMoveNums() {
@@ -1489,7 +1587,7 @@
     const now = new Date();
     const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
     const yest = new Date(now.getTime() - 86400000);
-    for (const g of arr.slice(0, 20)) {
+    for (const g of arr) {
       const row = document.createElement("div");
       row.className = "slot-row game-row";
       row.dataset.id = g.id;
@@ -1514,9 +1612,12 @@
       w.textContent = when;
       const meta = document.createElement("span");
       meta.className = "game-meta muted";
+      const opInfo = window.GobanAiUtil && window.GobanAiUtil.identifyOpening ? window.GobanAiUtil.identifyOpening(g.history) : null;
+      const opText = opInfo ? " · " + t("opening." + opInfo.id) : "";
       meta.textContent = t("games.meta", {
         mode: g.mode === "ai" ? t("diff." + (g.difficulty || "normal") + ".full") : t("mode.pvp"),
         moves: g.history.length,
+        opening: opText,
         rule: g.ruleSet === "renju" ? t("games.renjuTag") : "",
       });
       open.append(r, w, meta);
@@ -1612,6 +1713,7 @@
     winFlashUntil: inSandbox() ? 0 : winFlashUntil,
     winTone: mode === "ai" && result !== "play" && result !== "draw" && result !== humanColor ? "loss" : "win",
     hover: hoverCell,
+    hoverForbid: hoverForbid,
     hint: hintCell,
     // v3.3:复盘面板开着、看的是一处失着时,把「更好的一手 / 对手的落点 / 威胁线」画在盘上
     reviewMarks: Review.isSideOpen() && !inSandbox() && !hintCell && !(variationCells && variationCells.length) ? Review.marks(viewIndex) : null,
@@ -2295,7 +2397,7 @@
     }
 
     // Crosshair only when the human can place right now; otherwise default (AI/replay/end)
-    canvas.style.cursor = canHoverPlace() ? "crosshair" : "default";
+    syncBoardCursor();
 
     status.classList.toggle("win", live && (result === "b" || result === "w"));
     status.classList.toggle("thinking", live && result === "play" && aiThinking);

@@ -1,6 +1,19 @@
-# Goban 路线图 — v4.0.0(本版) · 历史版本
+# Goban 路线图 — v5.0.0(本版) · 历史版本
 
-## v4.0.0 · 本版内容 —— 看懂棋，摆得开
+## v5.0.0 · 本版内容 —— 算得深，练得透
+
+详见 `.github/release-notes/v5.0.0.md`。聚焦五子棋算力深度、复盘诊断、连珠直觉与实战练习闭环，保持单盘面零额外 chrome，并升级 Node 26 LTS / Playwright 1.66 / `actions/cache@v6`（Native SDK 保持跟踪 `latest` 不固化）。
+
+| 项 | 本版 | 实测 / 闸门 |
+|---|---|---|
+| 引擎深度与 VCT | `negamax` LMR 晚步缩减 + 保守有界 `vct()`（32k TT / 3% 预算上限）+ 极限档更宽更深窗口 + `findVCT`/`listForkMoves`/`evalPosition` | `v5` 胜 `v4`：困难 `13:11 (54.2%)`、极限 `15:9 (62.5%)`、连珠 `8:8`，9 次 VCT 命中 0 误报、0 违规 |
+| 复盘与试下 | 修复 `Core.forbiddenReason` 崩溃并加 `check-js` 导出闸门；盘上试下异步实时局势与战术读数 + SGF 试下分支导出；全量 7 类战术诊断；困难档提示 + 100 局滚动对局库含开局名 | `check-js` 323 处跨模块引用 0 误报；`test-game` 全绿 |
+| 连珠禁手可视化 | `Core.renjuForbiddenLines` 悬停禁手点柔光高亮构禁双三/双四/长连线（禁用光标、不显黑虚影）；连珠复盘与试下同样显示禁手标点 | `test-game` 连珠构禁线闸门 + 2× DPR 浏览器视觉核验 |
+| 练习闭环 | VCF 多步交互式演练（对手 220ms 自动被迫挡）；新增「做杀」26 题、禁手 4→20 题（内置 176 题）；`puzzlesOfGame` 从实战派生中盘 `fork`/`vcf` 题 | `test-game` + `test-daily` + `test-surface`（S16 `skills === 8`）全绿 |
+
+---
+
+## v4.0.0 · 历史内容 —— 看懂棋，摆得开
 
 详见 `.github/release-notes/v4.0.0.md`。聚焦五子棋对弈本身，一版合并落地四项核心能力，保持单盘面克制体验、零新增页面与弹窗。
 

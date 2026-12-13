@@ -16,6 +16,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -101,6 +102,100 @@ if (!ts) {
     }
   }
   console.log((diags.length ? "✗" : "✓") + " identifiers (typescript " + ts.version + "): " + webFiles.length + " files");
+}
+
+// ③ 跨模块导出属性校对 (v5.0):
+// TypeScript 语义检查跳过 TS2339(属性不存在),v4.0 里 `Core.forbiddenReason` 就从那条缝漏了过去。
+// 这里把每个 Goban* 模块放进隔离 vm 拿到真实导出键表,再扫描全部前端源码里的 `GobanX.prop` 与
+// `const Alias = window.GobanX` → `Alias.prop` 引用,杜绝调到不存在的跨模块方法。
+{
+  function stripCommentsAndStrings(src) {
+    let out = "", i = 0, n = src.length;
+    while (i < n) {
+      const c = src[i], nx = src[i + 1];
+      if (c === "/" && nx === "/") {
+        while (i < n && src[i] !== "\n") { out += " "; i++; }
+        continue;
+      }
+      if (c === "/" && nx === "*") {
+        out += "  "; i += 2;
+        while (i < n && !(src[i] === "*" && src[i + 1] === "/")) {
+          out += src[i] === "\n" ? "\n" : " "; i++;
+        }
+        if (i < n) { out += "  "; i += 2; }
+        continue;
+      }
+      if (c === "'" || c === '"' || c === "`") {
+        const q = c; out += " "; i++;
+        while (i < n && src[i] !== q) {
+          if (src[i] === "\\" && i + 1 < n) { out += "  "; i += 2; continue; }
+          out += src[i] === "\n" ? "\n" : " "; i++;
+        }
+        if (i < n) { out += " "; i++; }
+        continue;
+      }
+      out += c; i++;
+    }
+    return out;
+  }
+
+  const modCtx = { console, Date, performance, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, JSON, Promise, setTimeout, clearTimeout, Int8Array, Int16Array, Int32Array, Uint8Array, Float32Array, Float64Array };
+  modCtx.globalThis = modCtx;
+  modCtx.window = modCtx;
+  vm.createContext(modCtx);
+  const SKIP_VM = new Set(["app.js", "ai-worker.js"]);
+  const loadOrder = ["version.js", "i18n.js", "core.js", "sgf.js", "ai-util.js", "ai3.js", "host.js", "state.js", "session.js", "draw.js", "ui.js", "sgfio.js", "engine.js", "swap2.js", "audio.js", "archive.js", "backup.js", "review.js", "stats.js", "practice.js"];
+  for (const name of loadOrder) {
+    if (SKIP_VM.has(name)) continue;
+    const fp = path.join(webDir, name);
+    if (!fs.existsSync(fp)) continue;
+    vm.runInContext(fs.readFileSync(fp, "utf8"), modCtx, { filename: name });
+  }
+  const exportKeys = new Map();
+  for (const k of Object.keys(modCtx)) {
+    if (/^Goban[A-Z]/.test(k) && modCtx[k] && typeof modCtx[k] === "object") {
+      exportKeys.set(k, new Set(Object.keys(modCtx[k])));
+    }
+  }
+  const PROTO_PROPS = new Set(["toString", "valueOf", "hasOwnProperty", "constructor"]);
+  let propErrors = 0;
+  let checkedRefs = 0;
+  for (const fp of webFiles) {
+    const raw = fs.readFileSync(fp, "utf8");
+    const clean = stripCommentsAndStrings(raw);
+    const aliases = new Map();
+    for (const m of clean.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$]\w*)\s*=\s*(?:window|global|globalThis|self)\.(Goban[A-Z]\w*)(?:\s*\|\|\s*(?:window|global|globalThis|self)\.Goban[A-Z]\w*)*\s*;/g)) {
+      if (exportKeys.has(m[2])) aliases.set(m[1], m[2]);
+    }
+    const lineOf = (idx) => clean.slice(0, idx).split("\n").length;
+    // Check direct GobanX.prop
+    for (const m of clean.matchAll(/\b(Goban[A-Z]\w*)\.([A-Za-z_$]\w*)/g)) {
+      const mod = m[1], prop = m[2];
+      const keys = exportKeys.get(mod);
+      if (!keys || PROTO_PROPS.has(prop)) continue;
+      checkedRefs++;
+      if (!keys.has(prop)) {
+        propErrors++; failed++;
+        console.error("✗ " + rel(fp) + ":" + lineOf(m.index) + " unknown export " + mod + "." + prop);
+      }
+    }
+    // Check Alias.prop (only when Alias is not redeclared locally as a parameter/var shadowing the module)
+    for (const [alias, mod] of aliases.entries()) {
+      const keys = exportKeys.get(mod);
+      if (!keys) continue;
+      const re = new RegExp("(?<![.$\\w])" + alias + "\\.([A-Za-z_$]\\w*)", "g");
+      for (const m of clean.matchAll(re)) {
+        const prop = m[1];
+        if (PROTO_PROPS.has(prop)) continue;
+        checkedRefs++;
+        if (!keys.has(prop)) {
+          propErrors++; failed++;
+          console.error("✗ " + rel(fp) + ":" + lineOf(m.index) + " unknown export " + alias + "." + prop + " (" + mod + ")");
+        }
+      }
+    }
+  }
+  console.log((propErrors ? "✗" : "✓") + " module exports (" + exportKeys.size + " modules, " + checkedRefs + " refs): " + (propErrors ? propErrors + " unknown" : "ok"));
 }
 
 if (failed) {

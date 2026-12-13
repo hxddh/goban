@@ -240,14 +240,27 @@
                 if (gen !== deepenGen) return d;
                 b.punish = reply || null;
               } catch (_) { b.punish = null; }
-              // v4.0:用引擎确定性诊断提取五子棋战术语言(有证据才说,没证据保持通用引擎解释)
+              // v4.0 + v5.0:用引擎确定性诊断提取五子棋全量战术语言(有证据才说,没证据保持通用引擎解释)
               if (deps.diagnosePosition) {
                 try {
                   const preDiag = deps.diagnosePosition(pre, b.color, renju);
                   const afterDiag = deps.diagnosePosition(after, oppC, renju);
-                  if (preDiag && preDiag.ownVcf && bestSc >= 0.95 && playedSc < 0.85) {
+                  if (preDiag && preDiag.ownOpenFour && bestSc >= 0.85 && playedSc < 0.70) {
+                    b.motif = "missedOpen4";
+                    b.reasonKey = "review.motif.missedOpen4";
+                  } else if (preDiag && preDiag.ownFork && bestSc >= 0.85 && playedSc < 0.70) {
+                    b.motif = "missedFork";
+                    b.reasonKey = "review.motif.missedFork";
+                  } else if (preDiag && preDiag.ownVcf && bestSc >= 0.95 && playedSc < 0.85) {
                     b.motif = "missedVcf";
                     b.reasonKey = "review.motif.missedVcf";
+                  } else if (preDiag && preDiag.ownVct && bestSc >= 0.85 && playedSc < 0.70) {
+                    b.motif = "missedVct";
+                    b.reasonKey = "review.motif.missedVct";
+                  } else if (renju && b.color === "b" && afterDiag && afterDiag.renjuTrap) {
+                    b.motif = "renjuTrap";
+                    b.reasonKey = "review.motif.renjuTrap";
+                    if (!b.punish) b.punish = afterDiag.renjuTrap;
                   } else if (afterDiag && afterDiag.ownOpenFour) {
                     b.motif = "allowedOpen4";
                     b.reasonKey = "review.motif.allowedOpen4";
@@ -312,8 +325,17 @@
     } else if (b.kind === "missedBlock") {
       lines.push(t("review.ex.missedBlock", { cell: cellNote(b.punish || b.best) }));
     } else if (b.tier === "engine") {
-      if (b.motif === "missedVcf") {
+      if (b.motif === "missedOpen4") {
+        lines.push(t("review.ex.missedOpen4", { cell: cellNote(b.best) }));
+      } else if (b.motif === "missedFork") {
+        lines.push(t("review.ex.missedFork", { cell: cellNote(b.best) }));
+      } else if (b.motif === "missedVcf") {
         lines.push(t("review.ex.missedVcf", { cell: cellNote(b.best) }));
+      } else if (b.motif === "missedVct") {
+        lines.push(t("review.ex.missedVct", { cell: cellNote(b.best) }));
+      } else if (b.motif === "renjuTrap") {
+        lines.push(t("review.ex.renjuTrap", { cell: cellNote(b.punish) }));
+        if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
       } else if (b.motif === "allowedOpen4") {
         lines.push(t("review.ex.allowedOpen4", { cell: cellNote(b.punish) }));
         if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
@@ -591,6 +613,33 @@
           });
         }
         ex.appendChild(detail);
+        // v5.0:盘上试下实时局势与确定性战术读数(复用于现有解释区,不增加任何按钮或卡片)
+        if (!sb.winLine && !sb.busy && sb.eval && typeof sb.eval.scoreBlack === "number") {
+          const sc = sb.eval.scoreBlack;
+          const abs = Math.abs(sc);
+          const lead = sc >= 0 ? t("side.black") : t("side.white");
+          const verdict = abs >= 900000
+            ? t("review.sb.eval.win", { who: lead })
+            : abs >= 1800
+              ? t("review.sb.eval.clear", { who: lead })
+              : abs >= 550
+                ? t("review.sb.eval.edge", { who: lead })
+                : t("review.sb.eval.even");
+          const dg = sb.eval.diag || null;
+          let tac = "";
+          if (dg) {
+            if (dg.ownFive) tac = t("review.sb.tactic.five");
+            else if (dg.oppFives && dg.oppFives.length === 1) tac = t("review.sb.tactic.mustBlock");
+            else if (dg.ownOpenFour) tac = t("review.sb.tactic.open4");
+            else if (dg.ownFork) tac = t("review.sb.tactic.fork");
+            else if (dg.ownVcf) tac = t("review.sb.tactic.vcf");
+            else if (dg.ownVct) tac = t("review.sb.tactic.vct");
+          }
+          const evalEl = document.createElement("div");
+          evalEl.className = "muted";
+          evalEl.textContent = tac ? verdict + " · " + tac : verdict;
+          ex.appendChild(evalEl);
+        }
       } else if (!info) {
         const p = document.createElement("div");
         p.className = "muted";
