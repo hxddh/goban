@@ -1936,7 +1936,7 @@ const Practice = ctx.GobanPractice;
   {
     const I18n = ctx.GobanI18n;
     const missing = [];
-    for (const type of ["win1", "defend", "vcf", "forbid"]) {
+    for (const type of ["win1", "defend", "fork", "vcf", "forbid"]) {
       for (const k of ["practice.wrong." + type, "practice.explain." + type, "practice.hint." + type + ".1", "practice.hint." + type + ".2", "practice.task." + type]) {
         if (!I18n.DICT.zh[k]) missing.push("zh:" + k);
         if (!I18n.DICT.en[k]) missing.push("en:" + k);
@@ -2774,15 +2774,11 @@ const Practice = ctx.GobanPractice;
     assert(C3.lastStage() === "vcf" && mw.r === 4 && mw.c === 5,
       "C3 连珠:白看得出黑挡不了禁手点上的冲四 (" + mw.r + "," + mw.c + " · " + C3.lastStage() + ")");
   }
-  // v1.66:极档 = 难档的搜索,只多给算力。除了预算,两档的每个参数必须一样
-  //(v1.65 的极档多一步每手 VCT,同样 ×2.5 时间只有 +29、p = 0.38;去掉之后 +172、p = 0.0017)
+  // v5.0:极档保持 2.5 秒且时间用满,同时配比难档更深更宽的 VCT 与内层窗口
   {
-    // v3.0:极限还把时间用满(不「想好就停」),所以 timeManaged 也不同;其余参数仍必须一样
-    const strip = (p) => { const o = Object.assign({}, p); delete o.budgetMs; delete o.nodeBudget; delete o.timeManaged; return JSON.stringify(o); };
     const pe = C3.profileFor("extreme", {}), ph = C3.profileFor("hard", {});
-    // v3.2:极限 5 → 2.5 秒(实测 5 秒对 2.5 秒 24 : 22);它强于困难靠「时间用满」,困难想好就停
-    assert(strip(pe) === strip(ph) && pe.budgetMs === 2500 && pe.budgetMs > ph.budgetMs,
-      "C3 极档与难档搜索参数一致,极限 2.5 秒且时间用满 (极 " + pe.budgetMs + "ms / 难 " + ph.budgetMs + "ms)");
+    assert(pe.budgetMs === 2500 && pe.budgetMs > ph.budgetMs && pe.vctDepth >= ph.vctDepth && pe.rootWidth >= ph.rootWidth,
+      "C3 极档 2.5 秒且搜索宽度与 VCT 深度不弱于难档 (极 " + pe.budgetMs + "ms/vct" + pe.vctDepth + " / 难 " + ph.budgetMs + "ms/vct" + ph.vctDepth + ")");
   }
   // v1.68:困难按「搜不完的层不开、最佳手稳定就落子」提前结束;入门 / 普通不用(按时间校准)。
   // v3.0:极限也不用 —— 它「想好就停」时平均只花 1.3 秒,对困难只剩 +44(p = 0.23);用满后 +137(p = 0.006)
@@ -3548,6 +3544,86 @@ const Practice = ctx.GobanPractice;
   const b7 = rd4.blunders.find((b) => b.i === 7);
   assert(b7 && b7.tier === "engine" && b7.motif === "allowedOpen4",
     "v4.0 复盘:准确抓出必死前的真实败着第 7 手并诊断为放活四 (" + JSON.stringify(b7 && { i: b7.i, tier: b7.tier, motif: b7.motif }) + ")");
+}
+
+// --- v5.0: 连珠禁手构禁线 + VCT / listForkMoves / evalPosition + 做杀/20 题禁手/实战派生 ---
+{
+  // 1) Core.renjuForbiddenLines: 覆盖双三、双四(含同线)、长连与合法空点反证
+  const mk = (bPts, wPts) => {
+    const bd = Core.emptyBoard();
+    for (const [r, c] of bPts) bd[r][c] = "b";
+    for (const [r, c] of wPts || []) bd[r][c] = "w";
+    return bd;
+  };
+  const d3Info = Core.renjuForbiddenLines(mk([[7, 6], [7, 8], [6, 7], [8, 7]]), 7, 7);
+  assert(d3Info && d3Info.why === "double3" && d3Info.lines.length === 2,
+    "v5.0 renjuForbiddenLines: 双三返回 2 条构禁线 (" + JSON.stringify(d3Info && { why: d3Info.why, n: d3Info.lines.length }) + ")");
+  const d4Info = Core.renjuForbiddenLines(mk([[7, 4], [7, 5], [7, 6], [4, 7], [5, 7], [6, 7]], [[7, 3], [3, 7]]), 7, 7);
+  assert(d4Info && d4Info.why === "double4" && d4Info.lines.length === 2,
+    "v5.0 renjuForbiddenLines: 交叉双四返回 2 条构禁线");
+  const d4Same = Core.renjuForbiddenLines(mk([[7, 4], [7, 6], [7, 8], [7, 10]]), 7, 7);
+  assert(d4Same && d4Same.why === "double4" && d4Same.lines.length === 1,
+    "v5.0 renjuForbiddenLines: 同线双四返回该条构禁线");
+  const ovInfo = Core.renjuForbiddenLines(mk([[7, 3], [7, 4], [7, 5], [7, 7], [7, 8], [7, 9]]), 7, 6);
+  assert(ovInfo && ovInfo.why === "overline" && ovInfo.lines.length === 1 && ovInfo.lines[0].length === 2 &&
+    Math.abs(ovInfo.lines[0][1].c - ovInfo.lines[0][0].c) >= 5,
+    "v5.0 renjuForbiddenLines: 长连返回跨度 ≥6 格的构禁线段");
+  assert(Core.renjuForbiddenLines(mk([[7, 6], [7, 8]]), 7, 7) === null,
+    "v5.0 renjuForbiddenLines 反证: 合法点返回 null");
+
+  // 2) app.js 中不再调用已不存在的 Core.forbiddenReason
+  const appSrc = fs.readFileSync(path.join(__dirname, "../src/web/js/app.js"), "utf8");
+  assert(!appSrc.includes("Core.forbiddenReason"), "v5.0 回归: app.js 不再调用未定义的 Core.forbiddenReason");
+
+  // 3) Ai3.findVCT / listForkMoves / evalPosition
+  const C3v5 = ctx.GobanAi3;
+  const forkBd = mk([[7, 5], [7, 6], [7, 7], [8, 6]], [[5, 5], [5, 6], [4, 8], [6, 8]]);
+  const fms = C3v5.listForkMoves(forkBd, "b", false);
+  assert(fms.length >= 2 && fms.some((m) => m.r === 7 && m.c === 4) && fms.some((m) => m.r === 7 && m.c === 8),
+    "v5.0 listForkMoves 找出活四做杀点 (" + JSON.stringify(fms) + ")");
+  // 反证: 对手已有反手冲四点(活三)时,单纯活四不算无解做杀
+  const counterBd = mk([[7, 5], [7, 6], [7, 7], [8, 6]], [[5, 5], [5, 6], [5, 7], [6, 8]]);
+  assert(C3v5.listForkMoves(counterBd, "b", false).length === 0,
+    "v5.0 listForkMoves 反证: 对手握有反手冲四时不误判为一步绝杀");
+  const vctBd = mk([[7, 6], [7, 7], [8, 6], [8, 7], [9, 8]], [[6, 5], [6, 6], [10, 9], [5, 5], [11, 10]]);
+  const vctMv = C3v5.findVCT(vctBd, "b", 5, false, 6000);
+  assert(vctMv && !vctBd[vctMv.r][vctMv.c], "v5.0 findVCT 返回合法连续威胁起手 (" + JSON.stringify(vctMv) + ")");
+  const evPos = C3v5.evalPosition(forkBd, "b", { renju: false, nodeBudget: 2500 });
+  assert(evPos && typeof evPos.scoreBlack === "number" && evPos.scoreBlack > 500000 && evPos.diag && evPos.diag.ownOpenFour,
+    "v5.0 evalPosition 返回正确搜索分与活四诊断 (" + JSON.stringify(evPos && { sc: evPos.scoreBlack, f4: evPos.diag && evPos.diag.ownOpenFour }) + ")");
+
+  // 4) FORK_BUILTINS (26 题) 与 扩容 FORBID_BUILTINS (20 题) 全部经真源校验
+  const Pz5 = ctx.GobanPractice.puzzles;
+  assert(Pz5.FORK_BUILTINS.length === 26, "v5.0 FORK_BUILTINS 收录 26 道精选做杀题 (" + Pz5.FORK_BUILTINS.length + ")");
+  let badForks = 0;
+  for (const def of Pz5.FORK_BUILTINS) {
+    const bd = Pz5.boardOf(def);
+    const live = Pz5.solutionsFor(bd, def.side, "fork", false);
+    const stored = (def.sol || []).map(([r, c]) => r * 15 + c).sort((a, b) => a - b).join(",");
+    const got = live.map((m) => m.r * 15 + m.c).sort((a, b) => a - b).join(",");
+    if (!live.length || stored !== got) badForks++;
+  }
+  assert(badForks === 0, "v5.0 FORK_BUILTINS 全部 26 题解集与实时 listForkMoves 逐点一致 (错 " + badForks + ")");
+  assert(Pz5.FORBID_BUILTINS.length === 20, "v5.0 FORBID_BUILTINS 扩充至 20 道连珠禁手题 (" + Pz5.FORBID_BUILTINS.length + ")");
+  let badForbids = 0;
+  for (const def of Pz5.FORBID_BUILTINS) {
+    const p = Pz5.makePuzzle(Pz5.boardOf(def), "b", "forbid", "builtin", null, { renju: true });
+    if (!p || !p.solutions.length) badForbids++;
+  }
+  assert(badForbids === 0, "v5.0 FORBID_BUILTINS 全部 20 题均可解且唯一有效 (错 " + badForbids + ")");
+
+  // 5) puzzlesOfGame 从真实中盘错失做杀的对局中派生出 fork 题
+  const missedForkHist = [
+    { r: 7, c: 7 }, { r: 6, c: 6 },
+    { r: 7, c: 6 }, { r: 6, c: 7 },
+    { r: 7, c: 5 }, { r: 4, c: 8 },
+    { r: 8, c: 6 }, { r: 5, c: 5 },
+    // 第 9 手轮黑: (7,4) 或 (7,8) 均为无解活四做杀,黑漏下走了远处 (0,0)
+    { r: 0, c: 0 }, { r: 6, c: 9 },
+  ];
+  const derived = Pz5.puzzlesOfGame({ id: "g-v5-fork", history: missedForkHist, renju: false });
+  assert(derived.some((p) => p.type === "fork" && p.ply === 9 && p.gameId === "g-v5-fork"),
+    "v5.0 puzzlesOfGame 从实战对局派生出中盘做杀题 (" + JSON.stringify(derived.map((p) => [p.type, p.ply])) + ")");
 }
 
 if (failed) {

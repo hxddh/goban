@@ -219,6 +219,59 @@
   }
 
   /**
+   * 过 (r,c) 在方向 (dr,dc) 上的黑子段两端(最多允许一个空隔,用于跳三/跳四)。
+   * 假设 board[r][c] 已暂置为 "b"。
+   */
+  function forbiddenAxisSpan(board, r, c, dr, dc) {
+    const ends = [];
+    for (const sgn of [-1, 1]) {
+      let rr = r, cc = c, gap = 0, last = { r, c };
+      for (let k = 1; k <= 5; k++) {
+        rr += dr * sgn; cc += dc * sgn;
+        if (!inBounds(rr, cc)) break;
+        const v = board[rr][cc];
+        if (v === "b") { last = { r: rr, c: cc }; continue; }
+        if (v === "" && gap === 0 && inBounds(rr + dr * sgn, cc + dc * sgn) && board[rr + dr * sgn][cc + dc * sgn] === "b") {
+          gap = 1;
+          continue;
+        }
+        break;
+      }
+      ends.push(last);
+    }
+    return ends;
+  }
+
+  /**
+   * v5.0:返回黑方禁手点 (r,c) 的原因以及构成该禁手的线段列表(供棋盘悬停直观看懂为什么禁)。
+   * 非禁手或已有子返回 null。
+   * @returns {null|{why:'overline'|'double4'|'double3', cell:{r:number,c:number}, lines:{r:number,c:number}[][]}}
+   */
+  function renjuForbiddenLines(board, r, c) {
+    if (!inBounds(r, c) || board[r][c]) return null;
+    const why = forbiddenAt(board, r, c, 0);
+    if (!why) return null;
+    board[r][c] = "b";
+    const lines = [];
+    try {
+      for (const [dr, dc] of DIRS) {
+        if (why === "overline") {
+          if (lineLen(board, r, c, dr, dc, "b") > WIN) lines.push(forbiddenAxisSpan(board, r, c, dr, dc));
+        } else if (why === "double4") {
+          if (axisFourCount(board, r, c, dr, dc) > 0) lines.push(forbiddenAxisSpan(board, r, c, dr, dc));
+        } else if (why === "double3") {
+          if (!axisFourCount(board, r, c, dr, dc) && axisIsOpenThree(board, r, c, dr, dc, 0)) {
+            lines.push(forbiddenAxisSpan(board, r, c, dr, dc));
+          }
+        }
+      }
+    } finally {
+      board[r][c] = "";
+    }
+    return { why, cell: { r, c }, lines };
+  }
+
+  /**
    * Win line under a rule set. Under Renju black needs **exactly** five:
    * a six is 长连禁手, not a win — so a black six on the board (import, or a
    * position built before the rule was switched) decides nothing.
@@ -306,6 +359,7 @@
     findWinRule,
     renjuForbidden,
     renjuForbiddenPoints,
+    renjuForbiddenLines,
     boardFull,
     wouldWin,
     wouldWinRule,

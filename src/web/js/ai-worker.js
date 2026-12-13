@@ -37,6 +37,13 @@ self.onmessage = function (ev) {
       self.postMessage({ id: id, result: scores });
       return;
     }
+    if (data.cmd === "evalPosition") {
+      const info = typeof self.GobanAi3.evalPosition === "function"
+        ? self.GobanAi3.evalPosition(data.board, data.toMove || "b", { renju: !!data.renju, nodeBudget: data.nodeBudget || 5000 })
+        : null;
+      self.postMessage({ id: id, result: info });
+      return;
+    }
     const difficulty = data.difficulty || "normal";
     const think = data.think || "normal";
     let timeMs = data.timeMs;

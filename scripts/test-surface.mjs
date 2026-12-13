@@ -864,7 +864,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const b14 = { before: n0, after: await page.evaluate(() => document.getElementById("replay-pos").textContent) };
   const ok = Object.values(sizes).every((v) => v.ok) &&
     pr.boards.length === 1 && pr.boards[0] === "practice-board" && pr.inWrap && JSON.stringify(pr.rect) === JSON.stringify(before.rect) &&
-    pr.game.length === 0 && pr.controls <= 11 && pr.skills === 7 && /每日|练习/.test(pr.status) && !pr.modalBg &&
+    pr.game.length === 0 && pr.controls <= 11 && pr.skills === 8 && /每日|练习/.test(pr.status) && !pr.modalBg &&
     free.length === 4 && after.pos === before.pos && !after.practicing && after.boardShown &&
     b13.open && b13.picked === "pvp" && b13.pos === before.pos.replace(/^\d+/, (m) => m) &&
     b14.before === b14.after;

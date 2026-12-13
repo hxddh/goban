@@ -97,8 +97,8 @@ src/web/
   index.html · styles.css
   js/core.js       # 规则（纯）
   js/sgf.js        # SGF
-  js/ai.js         # C1 引擎：开局库 · 禁手出口 · 复盘推演与兜底（v1.66 起不再担任任何难度档）
-  js/ai3.js        # C3 引擎：棋型表 + 增量 + PVS/TT + 威胁剪枝（四档，v1.65 起）
+  js/ai-util.js    # 开局库（26 种标准开局与识别）· 对称变化 · 禁手交货口兜底
+  js/ai3.js        # C3 引擎：棋型表 + 增量 + PVS/TT + VCF/VCT 算杀 + 威胁剪枝（四档）
   js/ai-worker.js  # 普通·困难后台计算
   js/host.js       # Native / localStorage 门面
   js/state.js      # 对局状态 / 导入快照

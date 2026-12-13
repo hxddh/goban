@@ -78,7 +78,7 @@ const modalText = (id) => page.evaluate((i) => (document.getElementById(i) || {}
 
 /** A correct cell for the puzzle currently at pool index `i` (independent
  *  oracle: recomputed from the stored snapshot, not practice.js internals). */
-const solutionFor = (i) =>
+const solutionLineFor = (i) =>
   page.evaluate(({ k, i }) => {
     const st = JSON.parse(localStorage.getItem(k));
     const def = st.puzzles[i];
@@ -87,24 +87,43 @@ const solutionFor = (i) =>
     for (const [r, c] of def.b) bd[r][c] = "b";
     for (const [r, c] of def.w) bd[r][c] = "w";
     const side = def.side, oppo = Core.opp(side);
-    // vcf: ask the engine's own VCF search for a forcing first move — an
-    // oracle independent of practice.js, which derives its answer set from
-    // the same public helper rather than from this code.
+    if (def.type === "fork") {
+      const fms = Ai3.listForkMoves(bd, side, !!def.renju);
+      return fms.length ? [{ r: fms[0].r, c: fms[0].c }] : [];
+    }
+    if (def.type === "forbid") {
+      const fps = Core.renjuForbiddenPoints(bd);
+      return fps.length ? [{ r: fps[0].r, c: fps[0].c }] : [];
+    }
+    // vcf: v5.0 interactive multi-step — return every player move in the forced line
     if (def.type === "vcf") {
       const m = Ai3.findVCF(bd, side, 6, !!def.renju);
-      return m ? { r: m.r, c: m.c } : null;
+      if (!m) return [];
+      const steps = [];
+      let cur = m;
+      for (let s = 0; s < 12 && cur; s++) {
+        steps.push({ r: cur.r, c: cur.c });
+        bd[cur.r][cur.c] = side;
+        if (Core.findWinRule(bd, cur.r, cur.c, side, !!def.renju)) break;
+        const must = AiUtil.listWinCells(bd, side);
+        if (must.length !== 1) break;
+        bd[must[0].r][must[0].c] = oppo;
+        const winNow = AiUtil.listWinCells(bd, side);
+        cur = winNow.length ? winNow[0] : Ai3.findVCF(bd, side, 6, !!def.renju);
+      }
+      return steps;
     }
     for (let r = 0; r < Core.SIZE; r++) for (let c = 0; c < Core.SIZE; c++) {
       if (bd[r][c]) continue;
-      if (Core.wouldWin(bd, r, c, side)) return { r, c };
+      if (Core.wouldWin(bd, r, c, side)) return [{ r, c }];
       if (def.type === "defend") {
         bd[r][c] = side;
         const ok = !AiUtil.listWinCells(bd, oppo).length;
         bd[r][c] = "";
-        if (ok) return { r, c };
+        if (ok) return [{ r, c }];
       }
     }
-    return null;
+    return [];
   }, { k: DAILY_KEY, i });
 
 /** Same geometry practice.js's own onBoardClick uses — border offset included.
@@ -129,10 +148,12 @@ const clickMini = (r, c) =>
 async function answerRound(expectAllCorrect) {
   let correct = 0;
   for (let i = 0; i < 5; i++) {
-    const sol = await solutionFor(i);
-    if (!sol) break;
-    await clickMini(sol.r, sol.c);
-    await page.waitForTimeout(80);
+    const line = await solutionLineFor(i);
+    if (!line.length) break;
+    for (let s = 0; s < line.length; s++) {
+      await clickMini(line[s].r, line[s].c);
+      await page.waitForTimeout(s + 1 < line.length ? 300 : 80);
+    }
     const fb = await modalText("practice-feedback");
     if (/✓/.test(fb)) correct++;
     await page.click("#practice-next");

@@ -492,6 +492,56 @@
     { type: "forbid", side: "b", b: [[7,3],[7,4],[7,5],[7,7],[7,8],[7,9]], w: [[6,4],[6,5],[6,6],[8,8],[8,9],[8,10]] },
     // 陷阱:斜线活三 + 横线活三交于 (8,8),诱人但是双三
     { type: "forbid", side: "b", b: [[6,6],[7,7],[8,6],[8,7]], w: [[10,3],[4,11],[3,3],[11,11]] },
+    // v5.0: 扩展至 20 道连珠禁手题(双三 / 含同线双四 / 长连 / 实战中盘陷阱)
+    { type: "forbid", side: "b", b: [[5,6],[6,8],[7,4],[7,5],[7,6],[7,7],[8,6],[9,4],[10,5]], w: [[6,6],[6,7],[7,3],[7,8],[8,4],[8,7],[9,5],[9,6],[9,7]] },
+    { type: "forbid", side: "b", b: [[6,6],[7,7],[7,8],[8,7],[9,7],[9,8]], w: [[6,7],[6,8],[6,9],[8,8],[8,9],[9,10]] },
+    { type: "forbid", side: "b", b: [[5,7],[5,8],[5,9],[6,6],[6,10],[7,7],[7,8],[8,11]], w: [[5,6],[6,7],[6,8],[7,9],[8,8],[8,9],[8,10],[10,9]] },
+    { type: "forbid", side: "b", b: [[5,6],[5,7],[5,8],[5,10],[6,6],[6,9],[6,10],[7,7],[7,8]], w: [[4,8],[5,5],[5,9],[6,7],[6,8],[7,6],[7,9],[8,5],[8,8]] },
+    { type: "forbid", side: "b", b: [[4,6],[5,6],[5,7],[6,10],[7,6],[7,7],[8,7]], w: [[6,6],[6,8],[7,9],[8,8],[8,9],[8,10],[8,11]] },
+    { type: "forbid", side: "b", b: [[6,6],[7,7],[7,8],[8,7],[9,5],[9,7],[9,8]], w: [[6,7],[6,8],[6,9],[8,8],[8,9],[9,6],[9,10]] },
+    { type: "forbid", side: "b", b: [[2,4],[3,6],[4,8],[5,3],[5,8],[5,9],[6,7],[6,9],[7,6],[7,7],[7,9],[8,8]], w: [[3,5],[4,6],[5,4],[5,5],[5,6],[5,7],[6,4],[6,6],[6,8],[7,8],[8,6],[8,9]] },
+    { type: "forbid", side: "b", b: [[3,5],[5,6],[6,4],[6,8],[7,4],[7,6],[7,7],[8,3],[8,5],[8,6],[9,4],[10,5]], w: [[4,5],[5,5],[5,10],[6,3],[6,5],[6,6],[6,7],[7,5],[7,8],[8,7],[9,5],[9,6]] },
+    { type: "forbid", side: "b", b: [[7,4],[7,6],[7,8],[7,10],[6,7],[8,6]], w: [[6,5],[6,6],[6,8],[8,7],[8,8],[9,7]] },
+    { type: "forbid", side: "b", b: [[7,3],[7,4],[7,7],[7,9],[7,10],[6,6],[8,8]], w: [[6,4],[6,5],[8,5],[8,6],[5,7],[9,7]] },
+    { type: "forbid", side: "b", b: [[7,4],[7,5],[7,8],[4,7],[5,7],[6,7]], w: [[7,3],[3,7],[9,7],[6,5],[8,5],[8,8]] },
+    { type: "forbid", side: "b", b: [[4,7],[5,7],[8,7],[5,5],[6,6],[9,9]], w: [[3,7],[9,7],[4,4],[10,10],[7,5],[7,9]] },
+    { type: "forbid", side: "b", b: [[4,4],[5,5],[6,6],[8,8],[9,9],[7,6]], w: [[5,6],[6,5],[8,7],[7,8],[4,5],[9,8]] },
+    { type: "forbid", side: "b", b: [[4,7],[5,7],[6,7],[8,7],[9,7],[7,6],[6,8]], w: [[5,6],[5,8],[8,6],[8,8],[4,6],[9,8]] },
+    { type: "forbid", side: "b", b: [[6,4],[6,5],[6,7],[6,8],[6,9],[7,6]], w: [[5,5],[5,6],[5,7],[7,5],[7,8],[8,6]] },
+    { type: "forbid", side: "b", b: [[4,10],[5,9],[6,8],[8,6],[9,5],[10,4]], w: [[5,8],[6,7],[8,7],[9,6],[7,5],[7,9]] },
+  ];
+
+  /**
+   * v5.0「做杀」精选内置题(26 道):一步走出无解活四 / 四三 / 双三绝杀(黑白均衡),
+   * 全部经 Ai3.listForkMoves 严格验算反手冲四与合法性。
+   */
+  const FORK_BUILTINS = [
+    { type: "fork", side: "b", b: [[6,5],[6,10],[7,5],[7,6],[7,7],[8,6]], w: [[5,4],[6,6],[6,7],[6,8],[6,9],[8,7]], sol: [[7,4],[7,8]] },
+    { type: "fork", side: "b", b: [[7,7],[8,5],[8,6],[8,7],[9,5],[9,6],[10,5]], w: [[6,7],[6,8],[7,5],[7,6],[7,8],[7,9],[9,9]], sol: [[8,4],[8,8]] },
+    { type: "fork", side: "w", b: [[4,8],[5,5],[7,7],[8,4],[9,7],[10,4]], w: [[6,9],[7,5],[8,6],[8,7],[9,6]], sol: [[7,8]] },
+    { type: "fork", side: "b", b: [[6,7],[6,8],[7,7],[8,4],[8,5],[8,6],[8,7],[9,4],[10,4]], w: [[5,9],[6,6],[6,9],[7,4],[7,5],[8,3],[8,8],[9,5],[9,7]], sol: [[7,6]] },
+    { type: "fork", side: "b", b: [[2,6],[4,9],[7,6],[7,7],[7,11],[8,8],[8,10],[9,9]], w: [[3,7],[4,8],[5,9],[6,8],[6,10],[7,9],[9,5],[10,8]], sol: [[6,6],[10,10]] },
+    { type: "fork", side: "w", b: [[6,6],[7,5],[7,7],[8,5],[9,9],[10,10]], w: [[4,5],[5,4],[5,5],[5,6],[8,8]], sol: [[5,3],[5,7]] },
+    { type: "fork", side: "b", b: [[6,8],[7,7],[7,9],[8,8],[9,7]], w: [[5,9],[6,6],[6,7],[7,5],[8,6]], sol: [[6,10],[10,6]] },
+    { type: "fork", side: "b", b: [[7,7],[8,6],[9,6],[9,7],[9,8]], w: [[4,7],[4,9],[5,8],[9,9],[10,9]], sol: [[9,5]] },
+    { type: "fork", side: "w", b: [[6,4],[7,6],[7,7],[8,4],[8,9],[10,7],[10,10]], w: [[6,6],[6,9],[7,8],[8,6],[8,7],[8,8]], sol: [[5,10],[9,6]] },
+    { type: "fork", side: "b", b: [[7,7],[8,8],[9,4],[9,5],[9,7],[10,5],[10,6],[10,7]], w: [[5,8],[6,7],[7,5],[7,9],[8,4],[8,6],[9,6],[10,4]], sol: [[11,5]] },
+    { type: "fork", side: "b", b: [[7,7],[8,8],[9,5],[9,6],[9,8],[10,6]], w: [[5,9],[7,8],[8,7],[9,9],[10,4],[10,7]], sol: [[9,7]] },
+    { type: "fork", side: "b", b: [[5,7],[6,4],[6,7],[6,8],[7,6],[7,7],[7,9],[8,6],[9,5],[9,6],[9,8]], w: [[5,9],[6,6],[6,9],[7,8],[8,9],[8,10],[9,7],[9,9],[10,4],[10,7],[11,6]], sol: [[4,7],[8,7]] },
+    { type: "fork", side: "b", b: [[5,10],[6,8],[6,9],[6,10],[7,7],[7,10],[8,6],[8,11]], w: [[5,8],[5,9],[6,7],[8,8],[8,9],[9,5],[10,8],[10,9]], sol: [[4,10],[8,10]] },
+    { type: "fork", side: "b", b: [[7,6],[7,7],[8,7],[9,6],[9,8]], w: [[5,4],[5,9],[7,8],[8,6],[10,9]], sol: [[9,7]] },
+    { type: "fork", side: "b", b: [[5,6],[6,5],[6,6],[6,7],[7,7],[8,6],[8,9],[9,9],[10,4]], w: [[4,5],[5,5],[5,7],[6,4],[6,9],[7,4],[7,6],[9,5],[9,6]], sol: [[8,8]] },
+    { type: "fork", side: "b", b: [[5,6],[5,9],[5,10],[6,8],[7,7],[7,8]], w: [[4,9],[5,5],[6,7],[6,9],[7,6],[7,9]], sol: [[5,8]] },
+    { type: "fork", side: "b", b: [[4,8],[6,5],[7,7],[7,8],[7,9],[8,6],[8,7],[8,8],[10,10]], w: [[5,6],[5,7],[6,4],[6,7],[6,8],[7,5],[8,5],[8,9],[9,9]], sol: [[7,6],[7,10]] },
+    { type: "fork", side: "w", b: [[4,7],[5,9],[6,7],[7,7],[7,9],[8,7],[9,7],[10,8]], w: [[5,7],[5,10],[6,6],[8,4],[8,5],[8,6],[10,7]], sol: [[7,5]] },
+    { type: "fork", side: "w", b: [[6,10],[7,7],[7,8],[8,5],[8,7],[8,9],[8,10],[9,9],[10,4],[10,6]], w: [[6,8],[7,9],[7,10],[7,11],[8,8],[8,11],[9,6],[9,7],[9,10]], sol: [[7,12]] },
+    { type: "fork", side: "w", b: [[4,6],[6,8],[6,9],[6,10],[7,5],[7,7],[8,8],[9,6]], w: [[6,6],[6,11],[7,6],[8,5],[8,6],[8,7],[8,9]], sol: [[9,8]] },
+    { type: "fork", side: "w", b: [[7,5],[7,7],[8,4],[8,7],[9,6],[9,8]], w: [[6,4],[7,3],[9,3],[9,4],[9,5]], sol: [[9,1]] },
+    { type: "fork", side: "w", b: [[4,4],[4,6],[4,7],[4,8],[6,8],[7,7],[8,6],[10,5],[10,6]], w: [[4,5],[4,9],[5,8],[5,9],[6,10],[7,9],[9,4],[10,4]], sol: [[6,9]] },
+    { type: "fork", side: "w", b: [[5,6],[6,5],[6,6],[7,4],[7,7],[8,3],[9,9],[10,9],[11,8]], w: [[4,7],[8,8],[9,2],[9,6],[9,7],[9,8],[10,6],[10,8]], sol: [[7,9],[11,5]] },
+    { type: "fork", side: "w", b: [[4,7],[6,4],[6,5],[7,7],[8,10],[9,9],[9,10],[9,11],[9,12]], w: [[7,5],[7,9],[8,5],[8,8],[9,5],[9,6],[9,8],[9,13]], sol: [[9,7]] },
+    { type: "fork", side: "w", b: [[2,9],[4,10],[5,10],[6,5],[6,7],[7,6],[7,7],[8,6],[10,5]], w: [[3,8],[4,7],[4,8],[4,9],[5,6],[5,8],[5,9],[10,7]], sol: [[2,8],[6,8]] },
+    { type: "fork", side: "w", b: [[5,7],[5,9],[7,6],[7,7],[8,5],[9,6],[10,8]], w: [[8,7],[8,9],[9,7],[10,6],[10,7],[10,9]], sol: [[7,9]] },
   ];
 
   /** deps: { getGames(): [{id, history, renju}], openSource(id, ply) } */
@@ -505,11 +555,34 @@
   let runMode = "free";
   /** The calendar day a daily run belongs to, frozen at startDaily(). */
   let dailyDate = "";
-  /** 题型筛选(练习模式):'all' | 'win1' | 'defend' | 'vcf' | 'forbid' */
+  /** 题型筛选(练习模式):'all' | 'win1' | 'defend' | 'fork' | 'vcf' | 'forbid' */
   let skill = "all";
   /** 当前题的作答过程:用了几级提示、错了几次、看没看答案。 */
   let hintLevel = 0;
+  let usedHint = false;
   let attempts = 0;
+  /** v5.0:多步交互式 VCF 状态(每步我方冲四后对手自动被迫挡,逐步走到成五) */
+  let vcfPlay = null;
+  let vcfGen = 0;
+  let vcfTimer = 0;
+  function clearVcfPlay() {
+    if (vcfTimer) { clearTimeout(vcfTimer); vcfTimer = 0; }
+    vcfPlay = null;
+    vcfGen++;
+  }
+  function activeBoard() {
+    return vcfPlay ? vcfPlay.board : (cur ? cur.board : null);
+  }
+  function activeSolutions() {
+    if (!cur) return [];
+    if (cur.type === "vcf" && vcfPlay) {
+      const bd = vcfPlay.board;
+      const w = winCells(bd, cur.side, cur.renju);
+      if (w.length) return w;
+      return solutionsFor(bd, cur.side, "vcf", cur.renju);
+    }
+    return cur.solutions;
+  }
 
   function init(d) {
     if (d && typeof d.getGames === "function") deps = Object.assign({ openSource: null }, d);
@@ -612,6 +685,9 @@
       }
       return out;
     }
+    if (type === "fork") {
+      return typeof Ai3.listForkMoves === "function" ? Ai3.listForkMoves(board, side, !!renju) : [];
+    }
     if (type === "vcf") {
       // Correct = starts a forced win by continuous fours: the move makes a
       // four the opponent must answer (and hands them no five of their own),
@@ -712,6 +788,8 @@
     const hit = perGameCache.get(sig);
     if (hit) return hit;
     const out = [];
+    let forkCount = 0;
+    let vcfCount = 0;
     for (let i = 1; i <= history.length; i++) {
       const side = (i - 1) % 2 === 0 ? "b" : "w";
       const pre = Core.boardAfter(history, i - 1);
@@ -726,6 +804,23 @@
         after[played.r][played.c] = side;
         if (winCells(after, Core.opp(side), renju).length) {
           p = makePuzzle(pre, side, "defend", SRC_GAME, null, meta); // null when hopeless
+        } else if (i >= 7 && i <= 40 && !winCells(pre, Core.opp(side), renju).length) {
+          // v5.0:从实战中盘提取错过的「做杀」(活四/四三/双三)与「VCF 连续冲四」题
+          const fms = forkCount < 2 && typeof Ai3.listForkMoves === "function"
+            ? Ai3.listForkMoves(pre, side, renju) : [];
+          if (fms.length >= 1 && fms.length <= 2 && !fms.some((m) => m.r === played.r && m.c === played.c)) {
+            p = makePuzzle(pre, side, "fork", SRC_GAME, fms.map((m) => [m.r, m.c]), meta);
+            if (p) forkCount++;
+          } else if (vcfCount < 2 && i >= 9 && typeof Ai3.findVCF === "function") {
+            const vf = Ai3.findVCF(pre, side, VCF_DEPTH, renju);
+            if (vf && !(vf.r === played.r && vf.c === played.c)) {
+              const sols = solutionsFor(pre, side, "vcf", renju);
+              if (sols.length >= 1 && sols.length <= 3 && !sols.some((m) => m.r === played.r && m.c === played.c)) {
+                p = makePuzzle(pre, side, "vcf", SRC_GAME, sols.map((m) => [m.r, m.c]), meta);
+                if (p) vcfCount++;
+              }
+            }
+          }
         }
       }
       if (p) out.push(p);
@@ -777,7 +872,7 @@
   function buildCandidates() {
     if (!bankCache) {
       bankCache = [];
-      for (const def of BUILTINS.concat(FORBID_BUILTINS)) {
+      for (const def of BUILTINS.concat(FORK_BUILTINS, FORBID_BUILTINS)) {
         const p = makePuzzle(boardOf(def), def.side, def.type, SRC_BANK, def.sol, { renju: def.type === "forbid" });
         if (p) bankCache.push(p);
       }
@@ -1245,7 +1340,7 @@
       pad: pad, step: step, dpr: dpr, coords: showCoords,
     });
 
-    if (!answered && hoverCell && !cur.board[hoverCell.r][hoverCell.c] && D.paintHover) {
+    if (!answered && hoverCell && !(vcfPlay && vcfPlay.busy) && !activeBoard()[hoverCell.r][hoverCell.c] && D.paintHover) {
       D.paintHover(g, pad + hoverCell.c * step, pad + hoverCell.r * step, step, cur.side, themeId, dpr);
     }
 
@@ -1278,10 +1373,10 @@
         // 色弱也分得出「这是提示」而不是「这是答案」。
         g.save();
         g.beginPath();
-        g.arc(x, y, step * (cur.board[m.r][m.c] ? D.STONE_R + 0.08 : 0.3), 0, Math.PI * 2);
+        g.arc(x, y, step * (activeBoard()[m.r][m.c] ? D.STONE_R + 0.08 : 0.3), 0, Math.PI * 2);
         g.strokeStyle = m.ring;
         g.lineWidth = Math.max(1.5, dpr * 1.6);
-        g.setLineDash(cur.board[m.r][m.c] ? [] : [Math.max(2, dpr * 2), Math.max(2, dpr * 2)]);
+        g.setLineDash(activeBoard()[m.r][m.c] ? [] : [Math.max(2, dpr * 2), Math.max(2, dpr * 2)]);
         g.stroke();
         g.restore();
         continue;
@@ -1312,6 +1407,7 @@
   function taskText() {
     const who = t(cur.side === "b" ? "side.black" : "side.white");
     if (cur.type === "win1") return t("practice.task.win1", { who: who });
+    if (cur.type === "fork") return t("practice.task.fork", { who: who });
     if (cur.type === "vcf") return t("practice.task.vcf", { who: who });
     if (cur.type === "forbid") return t("practice.task.forbid", { who: who });
     return t("practice.task.defend", { who: who });
@@ -1424,9 +1520,11 @@
   }
 
   function showPuzzle() {
+    clearVcfPlay();
     cur = pool[idx];
     answered = false;
     hintLevel = 0;
+    usedHint = false;
     attempts = 0;
     hoverCell = null;
     kbCursor = null;
@@ -1491,7 +1589,9 @@
   }
 
   /** The stones that make the threat / the line the answer completes. */
-  function threatMarks(p) {
+  function threatMarks(p, bdOverride, solsOverride) {
+    const bd = bdOverride || p.board;
+    const sols = solsOverride || p.solutions;
     const out = [];
     const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
     const lineStones = (r, c, color) => {
@@ -1501,7 +1601,7 @@
         const cells = [];
         for (const sgn of [1, -1]) {
           let rr = r + dr * sgn, cc = c + dc * sgn;
-          while (rr >= 0 && rr < SIZE && cc >= 0 && cc < SIZE && p.board[rr][cc] === color) {
+          while (rr >= 0 && rr < SIZE && cc >= 0 && cc < SIZE && bd[rr][cc] === color) {
             cells.push({ r: rr, c: cc });
             rr += dr * sgn; cc += dc * sgn;
           }
@@ -1510,18 +1610,19 @@
       }
       return best;
     };
-    const s0 = p.solutions[0];
-    if (p.type === "win1") {
+    const s0 = sols[0];
+    if (!s0) return out;
+    if (p.type === "win1" || p.type === "fork") {
       for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(47,158,94,0.9)" });
     } else if (p.type === "defend") {
       const oppo = Core.opp(p.side);
-      for (const w of winCells(p.board, oppo, p.renju)) {
+      for (const w of winCells(bd, oppo, p.renju)) {
         for (const q of lineStones(w.r, w.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
       }
     } else if (p.type === "vcf") {
       for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(47,158,94,0.9)" });
     } else if (p.type === "forbid") {
-      for (const s of p.solutions) {
+      for (const s of sols) {
         for (const q of lineStones(s.r, s.c, "b")) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
       }
     }
@@ -1529,14 +1630,17 @@
   }
 
   /** 候选点:全部正解 + 邻近的空点,凑到 3 个,顺序打乱后不泄露哪个是答案。 */
-  function candidateMarks(p) {
-    const cells = p.solutions.slice(0, 3).map((s) => ({ r: s.r, c: s.c }));
+  function candidateMarks(p, bdOverride, solsOverride) {
+    const bd = bdOverride || p.board;
+    const sols = solsOverride || p.solutions;
+    const cells = sols.slice(0, 3).map((s) => ({ r: s.r, c: s.c }));
     const has = (r, c) => cells.some((x) => x.r === r && x.c === c);
-    const s0 = p.solutions[0];
+    const s0 = sols[0];
+    if (!s0) return [];
     for (let d = 1; d <= 3 && cells.length < 3; d++) {
       for (const [dr, dc] of [[0, d], [d, 0], [0, -d], [-d, 0], [d, d], [-d, -d], [d, -d], [-d, d]]) {
         const r = s0.r + dr, c = s0.c + dc;
-        if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || p.board[r][c] || has(r, c)) continue;
+        if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || bd[r][c] || has(r, c)) continue;
         cells.push({ r, c });
         if (cells.length >= 3) break;
       }
@@ -1546,41 +1650,59 @@
     return cells.map((q) => ({ r: q.r, c: q.c, ring: "rgba(201,145,30,0.95)" }));
   }
 
+  function vcfMarks() {
+    if (!vcfPlay || !vcfPlay.moves.length) return [];
+    return vcfPlay.moves.map((m) => ({ r: m.r, c: m.c, n: m.n, stone: m.color, key: m.color === cur.side }));
+  }
+
   function hintText(level) {
     const key = "practice.hint." + cur.type + "." + level;
     return t(key);
   }
 
   function applyHint() {
-    if (!cur || answered || hintLevel >= 2) return;
+    if (!cur || answered || hintLevel >= 2 || (vcfPlay && vcfPlay.busy)) return;
     hintLevel++;
-    const marks = hintLevel === 1 ? threatMarks(cur) : threatMarks(cur).concat(candidateMarks(cur));
-    drawBoard(marks, null);
+    usedHint = true;
+    const bd = activeBoard();
+    const sols = activeSolutions();
+    const base = vcfMarks();
+    const marks = hintLevel === 1 ? threatMarks(cur, bd, sols) : threatMarks(cur, bd, sols).concat(candidateMarks(cur, bd, sols));
+    drawBoard(base.length ? base : marks, base.length ? marks : null);
     setFeedback(() => hintText(hintLevel), "hint");
     syncHintButtons();
   }
 
-  /** 摆出答案:正解点带坐标标号;VCF 摆整条序列。 */
+  /** 摆出答案:正解点带坐标标号;VCF 摆整条序列(含已走步数)。 */
   function showAnswer(clicked, good) {
+    const sols = activeSolutions();
     const marks = [];
     if (clicked) marks.push({ r: clicked.r, c: clicked.c, color: good ? "rgba(47,158,94,0.95)" : "rgba(192,57,43,0.95)", label: good ? "✓" : "✗" });
     if (!good) {
-      for (const s of cur.solutions) marks.push({ r: s.r, c: s.c, color: "rgba(47,158,94,0.8)", label: coordLabel(s.r, s.c).length > 3 ? "" : coordLabel(s.r, s.c) });
+      for (const s of sols) marks.push({ r: s.r, c: s.c, color: "rgba(47,158,94,0.8)", label: coordLabel(s.r, s.c).length > 3 ? "" : coordLabel(s.r, s.c) });
     }
-    // vcf: the answer is a whole forced sequence — a single dot teaches nothing,
-    // so play the line out (my four → their only reply → … → five).
     let line = [];
     if (cur.type === "vcf") {
-      const from = good ? clicked : cur.solutions[0];
-      line = forcedLine(cur.board, cur.side, from, cur.renju).map((m) => ({
-        r: m.r, c: m.c, n: m.n, stone: m.color, key: m.color === cur.side,
-      }));
+      if (good && vcfPlay && vcfPlay.moves.length) {
+        line = vcfMarks();
+      } else if (vcfPlay && vcfPlay.moves.length) {
+        const baseN = vcfPlay.moves.length;
+        const tail = sols.length ? forcedLine(vcfPlay.board, cur.side, sols[0], cur.renju) : [];
+        line = vcfMarks().concat(tail.map((m) => ({
+          r: m.r, c: m.c, n: baseN + m.n, stone: m.color, key: m.color === cur.side,
+        })));
+      } else {
+        const from = good ? clicked : cur.solutions[0];
+        line = forcedLine(cur.board, cur.side, from, cur.renju).map((m) => ({
+          r: m.r, c: m.c, n: m.n, stone: m.color, key: m.color === cur.side,
+        }));
+      }
     }
     drawBoard(line.length ? line : marks, line.length ? marks : null);
   }
 
   function answerCoords() {
-    return cur.solutions.slice(0, 3).map((s) => coordLabel(s.r, s.c)).join(" / ");
+    return activeSolutions().slice(0, 3).map((s) => coordLabel(s.r, s.c)).join(" / ");
   }
 
   function wrongText() {
@@ -1588,6 +1710,8 @@
   }
 
   function endPuzzle() {
+    if (vcfTimer) { clearTimeout(vcfTimer); vcfTimer = 0; }
+    if (vcfPlay) vcfPlay.busy = false;
     answered = true;
     hoverCell = null;
     kbCursor = null;
@@ -1601,7 +1725,7 @@
   }
 
   function reveal() {
-    if (!cur || answered) return;
+    if (!cur || answered || (vcfPlay && vcfPlay.busy)) return;
     const A = global.GobanAudio;
     if (A) A.playAnswer(false);
     // 看答案记为一次「看过」:不算错题本里的又一次错(attempts 为 0 时才计),
@@ -1621,17 +1745,19 @@
   }
 
   function submitCell(r, c) {
-    if (!cur || answered) return;
-    if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || cur.board[r][c]) return;
+    if (!cur || answered || (vcfPlay && vcfPlay.busy)) return;
+    const bd = activeBoard();
+    if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || bd[r][c]) return;
     hoverCell = null;
-    const good = cur.solutions.some((s) => s.r === r && s.c === c);
+    const sols = activeSolutions();
+    const good = sols.some((s) => s.r === r && s.c === c);
     // 声音。练习(130 题)+ 每日是一整个模式,而它此前对 GobanAudio 的引用数是 0:
     // 主棋盘落一子排 4 个音频节点,这里排 0 个。和 v1.39 那次「练习自带一块棋盘」
     // 同一个形状 —— 主对局有的东西,这个模式一件都没有。
     // 走同一个 GobanAudio,所以「声音」开关仍然是一处真源。
     const A = global.GobanAudio;
-    if (A) { A.playMove(cur.side); A.playAnswer(good); }
     if (!good) {
+      if (A) { A.playMove(cur.side); A.playAnswer(false); }
       attempts++;
       // 第一次错就进错题本(与 v1.27 同一条定义);再错一次才摆答案。
       if (attempts === 1) saveProgress(recordAnswer(loadProgress(), puzzleKey(cur), false, todayStr(), "solo"));
@@ -1641,16 +1767,62 @@
         endPuzzle();
         return;
       }
-      // 第一次错:标出错点,自动给一级提示,再试一次
+      // 第一次错:标出错点,自动给一级提示,再试一次(多步 VCF 保留前面已走对的步骤)
       if (hintLevel < 1) hintLevel = 1;
-      const marks = threatMarks(cur).concat([{ r, c, color: "rgba(192,57,43,0.95)", label: "✗" }]);
-      drawBoard(marks, null);
+      usedHint = true;
+      const base = vcfMarks();
+      const marks = threatMarks(cur, bd, sols).concat([{ r, c, color: "rgba(192,57,43,0.95)", label: "✗" }]);
+      drawBoard(base.length ? base : marks, base.length ? marks : null);
       setFeedback(() => t("practice.retry") + " " + hintText(1), "bad");
       syncWrongButton();
       syncHintButtons();
       return;
     }
-    const how = hintLevel > 0 || attempts > 0 ? "hinted" : "solo";
+
+    // v5.0:多步交互式 VCF —— 每落一步冲四,若未直接成五/双四,对手在 220ms 后自动落唯一被迫挡点
+    if (cur.type === "vcf") {
+      if (!vcfPlay) vcfPlay = { board: cloneBoard(cur.board), moves: [], busy: false, gen: ++vcfGen };
+      vcfPlay.board[r][c] = cur.side;
+      vcfPlay.moves.push({ r, c, color: cur.side, n: vcfPlay.moves.length + 1 });
+      const wonNow = !!Core.findWinRule(vcfPlay.board, r, c, cur.side, !!cur.renju);
+      const must = wonNow ? [] : winCells(vcfPlay.board, cur.side, cur.renju);
+      const doubleFourWin = !wonNow && must.length >= 2 && !(cur.renju && cur.side === "b");
+      if (!wonNow && !doubleFourWin && must.length === 1) {
+        if (A) A.playMove(cur.side, "threat");
+        const stepNo = Math.ceil(vcfPlay.moves.length / 2);
+        vcfPlay.busy = true;
+        const myGen = vcfPlay.gen;
+        const blk = must[0];
+        drawBoard(vcfMarks(), null);
+        setFeedback(() => t("practice.vcf.step", { n: stepNo }), "good");
+        syncHintButtons();
+        vcfTimer = setTimeout(() => {
+          vcfTimer = 0;
+          if (myGen !== vcfGen || answered || !cur || !vcfPlay) return;
+          const oppo = Core.opp(cur.side);
+          vcfPlay.board[blk.r][blk.c] = oppo;
+          vcfPlay.moves.push({ r: blk.r, c: blk.c, color: oppo, n: vcfPlay.moves.length + 1 });
+          vcfPlay.busy = false;
+          hintLevel = 0;
+          if (A) A.playMove(oppo);
+          drawBoard(vcfMarks(), null);
+          setFeedback(() => t("practice.vcf.continue"), "hint");
+          syncHintButtons();
+        }, 220);
+        return;
+      }
+      if (A) { A.playMove(cur.side, "win"); A.playAnswer(true); }
+      const how = usedHint || hintLevel > 0 || attempts > 0 ? "hinted" : "solo";
+      if (how === "solo") score++;
+      saveProgress(recordAnswer(loadProgress(), puzzleKey(cur), true, todayStr(), how));
+      showAnswer({ r, c }, true);
+      setFeedback(() => t(how === "solo" ? "practice.correct" : "practice.correct.hinted"), "good");
+      endPuzzle();
+      return;
+    }
+
+    if (A) { A.playMove(cur.side); A.playAnswer(true); }
+    const how = usedHint || hintLevel > 0 || attempts > 0 ? "hinted" : "solo";
     if (how === "solo") score++;
     saveProgress(recordAnswer(loadProgress(), puzzleKey(cur), true, todayStr(), how));
     showAnswer({ r, c }, true);
@@ -1687,13 +1859,13 @@
   function onBoardMove(ev) {
     const cv = document.getElementById("practice-board");
     if (!cv) return;
-    if (!cur || answered) {
+    if (!cur || answered || (vcfPlay && vcfPlay.busy)) {
       cv.style.cursor = "default";
       if (hoverCell) { hoverCell = null; redraw(); }
       return;
     }
     const cell = pointerCell(cv, ev);
-    const next = cell && !cur.board[cell.r][cell.c] ? cell : null;
+    const next = cell && !activeBoard()[cell.r][cell.c] ? cell : null;
     cv.style.cursor = next ? "crosshair" : "default";
     if ((next && (!hoverCell || hoverCell.r !== next.r || hoverCell.c !== next.c)) || (!next && hoverCell)) {
       hoverCell = next;
@@ -1913,6 +2085,7 @@
   }
 
   function close() {
+    clearVcfPlay();
     const m = document.getElementById("practice-modal");
     if (m) m.classList.remove("show");
     const cv = document.getElementById("practice-board");
@@ -1985,7 +2158,7 @@
     daily: { pickForDate, pickDaily, advanceDaily, prevDayStr, seededRng },
     // pure puzzle predicates + the curated bank, exposed for unit tests
     // and for scripts/gen-puzzles.mjs (which validates through this very code)
-    puzzles: { BUILTINS, FORBID_BUILTINS, boardOf, solutionsFor, makePuzzle, buildCandidates, forcedLine, lineDepth, winCells, canonicalBoardStr },
+    puzzles: { BUILTINS, FORK_BUILTINS, FORBID_BUILTINS, boardOf, solutionsFor, makePuzzle, buildCandidates, puzzlesOfGame, forcedLine, lineDepth, winCells, canonicalBoardStr },
     // pure progress helpers, exposed for unit tests
     progress: { puzzleKey, legacyKey, migrateProgress, foldLegacyMastery, recordAnswer, unmastered, dueItems, progressSummary, orderPool, capProgress, addDays, isMastered, PROGRESS_MAX, INTERVALS },
   };
