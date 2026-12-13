@@ -132,7 +132,7 @@ const save = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("goba
 const archive = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("goban.v12.games") || "[]"));
 
 // 黑 H8 I8 J8 K8 L8 横排五连;白 H7 I7 J7 K7 从不挡 —— 第 8 手白是可证明的漏防
-const GAME = [[7, 7], [8, 7], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], [7, 11]];
+const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], [7, 11]];
 
 const settings = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("goban.v11.settings") || "{}"));
 const active = (page, seg, attr) => page.evaluate(({ seg, attr }) => {
@@ -202,9 +202,8 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 {
   const page = await newPage();
   const P = (r, c) => String.fromCharCode(97 + c) + String.fromCharCode(97 + r);
-  // 白在第 8 列连成活四,第 9 手黑去下 (7,3) 不挡:可证明;第 3、5 手黑往角上丢子,只有曲线下滑(软)。
-  // v3.3:曲线换成 C3 的评估后,旧局面(黑放着五不下)里已经没有软失着可折叠 —— 换一局真有的
-  const moves = [[7, 7], [7, 8], [14, 0], [6, 8], [14, 2], [8, 8], [14, 4], [5, 8], [7, 3], [9, 8]];
+  // 黑第 1 手已占 (4,8) 挡住第 8 列上端,白在第 8 列连成冲四(唯一赢点 9,8),第 9 手黑去下 (7,3) 不挡:可证明;第 3、7 手黑往角上丢子,只有曲线下滑(软)。
+  const moves = [[4, 8], [7, 8], [14, 0], [6, 8], [14, 2], [8, 8], [14, 4], [5, 8], [7, 3], [9, 8]];
   const sgf = "(;GM[4]FF[4]SZ[15]" + moves.map(([r, c], i) => ";" + (i % 2 ? "W" : "B") + "[" + P(r, c) + "]").join("") + ")";
   await page.evaluate(async (x) => { await navigator.clipboard.writeText(x); }, sgf);
   await page.evaluate(() => document.getElementById("sgf-paste").click());

@@ -1142,6 +1142,11 @@
     .review-side-head .side-h { margin: 0; }
     .review-side-head .spacer { flex: 1; }
     .review-side-head .text-link { padding: 4px 6px; }
+    .review-side-head .text-link.active { color: var(--accent); font-weight: 600; }
+    .review-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-top: 2px; }
+    .review-sub .review-stat { margin-left: 0; }
+    .review-opening { font-size: var(--fs-micro); white-space: nowrap; }
+    .review-opening[hidden] { display: none; }
     .review-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 8px; }
     /* v2.1:失着手数是一枚小胶囊。证据强度仍画在形状上,只是不再「2px 红框 + 红字 + 底色」三层叠着:
        可证明 = 浅红实底;引擎比较 = 细红线;局势波动 = 虚线次要色;正在看的那一手 = 实心红 */

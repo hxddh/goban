@@ -984,7 +984,7 @@ const Practice = ctx.GobanPractice;
       sh.forEach(([dr, dc], i) => { bd[7 + dr][7 + dc] = i === 1 ? "w" : "b"; });
       if (takesBlack(bd)) shapeBlack++; else shapeWhite++;
     }
-    assert(shapes.length === 6 && shapeWhite >= 1 && shapeBlack >= 1,
+    assert(shapes.length === 10 && shapeWhite >= 1 && shapeBlack >= 1,
       "电脑布的均衡开局两边都有人要(拿白 " + shapeWhite + " · 拿黑 " + shapeBlack + ")");
     const i18nSrc = fs.readFileSync(path.join(root, "src/web/js/i18n.js"), "utf8");
     assert(/swap2\.placeAi[\s\S]{0,200}黑通常更好[\s\S]{0,40}执白/.test(i18nSrc), "中文提示说了「黑通常更好,布得均衡它才会执白」");
@@ -1926,7 +1926,7 @@ const Practice = ctx.GobanPractice;
   // practice.wrong.<type> / practice.hint.<type>.<level> are assembled from the
   // puzzle type (v1.63); the 题型 gate right below asserts every type has all
   // three strings in both dictionaries.
-  const DYNAMIC = /^(diff|coach|status|result|practice\.kind|practice\.wrong|practice\.explain|practice\.hint|renju\.blocked)\./;
+  const DYNAMIC = /^(diff|coach|status|result|opening|practice\.kind|practice\.wrong|practice\.explain|practice\.hint|renju\.blocked)\./;
   const deadKeys = dictKeys.filter((k) => !DYNAMIC.test(k) && !uses.includes('"' + k + '"'));
   const KNOWN_ORPHANS = ["slots.saved", "practice.src.game", "practice.src.builtin"];
   const fresh = deadKeys.filter((k) => !KNOWN_ORPHANS.includes(k));
@@ -2789,10 +2789,10 @@ const Practice = ctx.GobanPractice;
   assert(C3.profileFor("hard", {}).timeManaged && !C3.profileFor("extreme", {}).timeManaged
     && !C3.profileFor("normal", {}).timeManaged && !C3.profileFor("easy", {}).timeManaged,
     "C3 时间管理只用于困难(极限时间用满)");
-  // v3.1:普档 400 → 550ms。电脑本来就至少等 600ms 才落子(v3.0),多想的这 150ms 不多等
+  // v4.0:普档重新校准至 240ms(maxDepth 6 / vcfAttack 6),平滑 入门→普通→困难 阶梯,仍在 600ms 落子节奏以内
   {
     const pn = C3.profileFor("normal", {}).budgetMs;
-    assert(pn === 550 && pn < 600, "C3 普档预算 550ms,仍在 600ms 落子节奏以内 (" + pn + "ms)");
+    assert(pn === 240 && pn < 600, "C3 普档预算 240ms,仍在 600ms 落子节奏以内 (" + pn + "ms)");
   }
   // 预算管到 VCF:nodeBudget 2000 的普档在 200 个中盘局面上最多超几个节点(v1.65 评审前 VCF 不查预算,最坏 2622)
   {
@@ -3422,6 +3422,132 @@ const Practice = ctx.GobanPractice;
     "导出成功 toast 附带可点击的「显示」操作");
   await saved.toasts[0].act.onClick();
   assert(saved.revealed.length === 1 && saved.revealed[0] === "/tmp/out.sgf", "点击 toast「显示」才调用 revealPath");
+}
+
+// --- v4.0: 26 标准开局识别与多样性 / Swap2 加两手 / 搜索复盘与战术诊断 / 空盘基线修复 ---
+{
+  const AiUtil = ctx.GobanAiUtil;
+  const C3 = ctx.GobanAi3;
+  const I18n = ctx.GobanI18n;
+
+  // 1. 26 种标准 RIF 开局: 13 直指 + 13 斜指, 8 对称全识别, 中英字典完整
+  assert(Array.isArray(AiUtil.OPENINGS_26) && AiUtil.OPENINGS_26.length === 26,
+    "v4.0:26 种标准连珠开局齐全 (" + (AiUtil.OPENINGS_26 && AiUtil.OPENINGS_26.length) + ")");
+  const ids = new Set(AiUtil.OPENINGS_26.map((o) => o.id));
+  assert(ids.size === 26, "v4.0:26 种开局 ID 无重复");
+  const missingNames = [];
+  for (const op of AiUtil.OPENINGS_26) {
+    if (!I18n.DICT.zh["opening." + op.id]) missingNames.push("zh:" + op.id);
+    if (!I18n.DICT.en["opening." + op.id]) missingNames.push("en:" + op.id);
+  }
+  assert(missingNames.length === 0, "v4.0:26 种开局中英译名齐全 (" + missingNames.join(",") + ")");
+  const sym8 = [
+    (r, c) => [r, c], (r, c) => [c, -r], (r, c) => [-r, -c], (r, c) => [-c, r],
+    (r, c) => [r, -c], (r, c) => [-c, -r], (r, c) => [-r, c], (r, c) => [c, r],
+  ];
+  let symOk = 0, symTot = 0;
+  for (const op of AiUtil.OPENINGS_26) {
+    for (const f of sym8) {
+      symTot++;
+      const [wr, wc] = f(op.w[0], op.w[1]);
+      const [br, bc] = f(op.b[0], op.b[1]);
+      const rec = AiUtil.identifyOpening([
+        { r: 7, c: 7 }, { r: 7 + wr, c: 7 + wc }, { r: 7 + br, c: 7 + bc },
+      ]);
+      if (rec && rec.id === op.id) symOk++;
+    }
+  }
+  assert(symOk === symTot, "v4.0:26 开局 × 8 对称全部准确识别 (" + symOk + "/" + symTot + ")");
+  assert(AiUtil.identifyOpening([{ r: 7, c: 7 }, { r: 3, c: 3 }, { r: 10, c: 10 }]) === null,
+    "v4.0 反证:非标准三手不误报开局");
+
+  // 2. bookMove 多样性: 对天元既有直指又有斜指, vary:false 严格确定
+  const bCenter = Core.emptyBoard(); bCenter[7][7] = "b";
+  let directN = 0, diagN = 0;
+  let s = 42; const rng = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < 60; i++) {
+    const m = AiUtil.bookMove(bCenter, "w", { vary: true, rng });
+    if (Math.abs(m.r - 7) + Math.abs(m.c - 7) === 1) directN++;
+    else if (Math.abs(m.r - 7) === 1 && Math.abs(m.c - 7) === 1) diagN++;
+  }
+  assert(directN >= 10 && diagN >= 10, "v4.0:第 2 手直指与斜指均衡出现 (直 " + directN + " · 斜 " + diagN + ")");
+  const det1 = AiUtil.bookMove(bCenter, "w", { vary: false });
+  const det2 = AiUtil.bookMove(bCenter, "w", { vary: false });
+  assert(det1.r === det2.r && det1.c === det2.c, "v4.0:vary:false 时 bookMove 严格确定");
+
+  // 3. evaluateClean 修复空盘幽灵基线:黑落天元判黑优(>0),空盘为 0
+  assert(C3.evaluateBoard(Core.emptyBoard(), "b", {}) === 0, "v4.0:空盘评估为 0");
+  const evCenter = C3.evaluateBoard(bCenter, "b", {});
+  assert(evCenter > 0, "v4.0:黑落天元静态评估为黑优 (" + evCenter + " > 0, 不再是 v3.4 的 -122)");
+
+  // 4. Swap2 电脑三选一(含加两手)与 swap2Add2 均衡配子
+  load("src/web/js/swap2.js");
+  const Swap2 = ctx.GobanSwap2;
+  const bStrong = Core.emptyBoard(); bStrong[7][7] = "b"; bStrong[7][8] = "w"; bStrong[6][6] = "b"; // 蒲月偏黑强形
+  const bWeak = Core.emptyBoard(); bWeak[7][7] = "b"; bWeak[7][8] = "w"; bWeak[0][0] = "b";         // 黑弃子送白
+  const bBal = Core.emptyBoard(); bBal[7][7] = "b"; bBal[6][8] = "w"; bBal[10][4] = "b";           // 均衡三子
+  assert(Swap2.aiSwap2Decision(bStrong, false) === "black", "v4.0 Swap2:明显偏黑开局电脑拿黑");
+  assert(Swap2.aiSwap2Decision(bWeak, false) === "white", "v4.0 Swap2:明显偏白开局电脑拿白");
+  assert(Swap2.aiSwap2Decision(bBal, false) === "add2", "v4.0 Swap2:均势三子电脑选择加两手");
+  const pair = C3.swap2Add2(bBal, { renju: false, vary: false });
+  assert(Array.isArray(pair) && pair.length === 2 && !bBal[pair[0].r][pair[0].c] && !bBal[pair[1].r][pair[1].c]
+    && (pair[0].r !== pair[1].r || pair[0].c !== pair[1].c), "v4.0 swap2Add2 给出两颗合法空点");
+  const b5 = bBal.map((row) => row.slice());
+  b5[pair[0].r][pair[0].c] = "w"; b5[pair[1].r][pair[1].c] = "b";
+  const sc5 = C3.searchScore(b5, "b", { renju: false, toMove: "w", nodeBudget: 4000 });
+  assert(Math.abs(sc5) < 900, "v4.0 swap2Add2 落完 5 子后局面接近均势 (sc=" + sc5 + ")");
+
+  // 5. coachFacts 不再把必死活四最后一手误标为 missedBlock
+  const appSrc = fs.readFileSync(path.join(root, "src/web/js/app.js"), "utf8");
+  assert(/oppPreWins\.length === 1/.test(appSrc), "v4.0:coachFacts 仅在存在唯一合法挡点时判定漏防");
+
+  // 6. 搜索驱动复盘(reviewSweepAsync + diagnosePosition)识别漏防活三/放活四
+  load("src/web/js/review.js");
+  const Review = ctx.GobanReview;
+  // 构造明确局面:白在 row 6 已有活三 (6,6)-(6,7)-(6,8),黑第 7 手走远点 (2,2) 放白冲活四 (6,5)
+  const trapHist = [
+    { r: 7, c: 7 }, { r: 6, c: 6 },
+    { r: 8, c: 8 }, { r: 6, c: 7 },
+    { r: 9, c: 7 }, { r: 6, c: 8 },
+    { r: 2, c: 2 }, { r: 6, c: 5 },
+    { r: 6, c: 4 }, { r: 6, c: 9 },
+  ];
+  const gen4 = {};
+  Review.init({
+    getHistory: () => trapHist,
+    getGameGen: () => gen4,
+    getViewIndex: () => 0,
+    boardAfter: (n) => Core.boardAfter(trapHist, n),
+    winLineAt: (n) => Core.winLineAt(trapHist, n, false),
+    coachFacts: (pre, color, played) => {
+      const oppC = Core.opp(color);
+      if (Core.wouldWinRule(pre, played.r, played.c, color, false)) return { grade: "best" };
+      const myW = AiUtil.listWinCells(pre, color);
+      if (myW.length) return { grade: "blunder", kind: "missedWin", best: myW[0] };
+      const oppW = AiUtil.listWinCells(pre, oppC);
+      if (oppW.length === 1 && (played.r !== oppW[0].r || played.c !== oppW[0].c)) {
+        return { grade: "blunder", kind: "missedBlock", best: oppW[0] };
+      }
+      return null;
+    },
+    evaluateBoard: (b, me) => C3.evaluateBoard(b, me, {}),
+    searchScore: (b, me, tm) => C3.searchScore(b, me, { toMove: tm, nodeBudget: 4000 }),
+    reviewSweepAsync: async (o) => C3.reviewSweep(o.moves, { renju: o.renju, nodeBudget: 2500 }),
+    diagnosePosition: (b, side, renju) => C3.diagnosePosition(b, side, { renju }),
+    identifyOpening: (h) => AiUtil.identifyOpening(h),
+    winCells: (b, c) => AiUtil.listWinCells(b, c),
+    aiMoveAsync: async (o) => C3.aiMove({ board: o.board, side: o.side, difficulty: "hard", nodeBudget: 6000, vary: false }),
+  });
+  Review.invalidate();
+  Review.compute();
+  await Review.deepen({ difficulty: "hard" });
+  const rd4 = Review.getData();
+  assert(rd4.swept === true && rd4.deepened === true, "v4.0 复盘完成整局搜索扫描与引擎深化");
+  const b9 = rd4.blunders.find((b) => b.i === 9);
+  assert(!b9 || b9.kind !== "missedBlock", "v4.0 复盘:第 9 手面对活四必死局不再误判漏防");
+  const b7 = rd4.blunders.find((b) => b.i === 7);
+  assert(b7 && b7.tier === "engine" && b7.motif === "allowedOpen4",
+    "v4.0 复盘:准确抓出必死前的真实败着第 7 手并诊断为放活四 (" + JSON.stringify(b7 && { i: b7.i, tier: b7.tier, motif: b7.motif }) + ")");
 }
 
 if (failed) {

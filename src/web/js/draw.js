@@ -874,13 +874,17 @@
       ctx.restore();
     }
 
+    const sb = m.sandbox && m.sandbox.moves && m.sandbox.moves.length ? m.sandbox : null;
+    const activeLimit = sb ? sb.fromPly : viewIndex;
+
     // Hover ghost (next stone preview)
     const hover = m.hover;
-    if (hover && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c]) {
+    const sbHit = (r, c) => !!(sb && sb.moves.some((x) => x.r === r && x.c === c));
+    if (hover && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c] && !sbHit(hover.r, hover.c)) {
       paintHover(ctx, pad + hover.c * step, pad + hover.r * step, step, hover.color, themeId, _dpr);
     }
 
-    if (viewIndex > 0 && history[viewIndex - 1]) {
+    if (!m.moveNums && !sb && viewIndex > 0 && history[viewIndex - 1]) {
       const last = history[viewIndex - 1];
       const x = pad + last.c * step;
       const y = pad + last.r * step;
@@ -897,6 +901,46 @@
         ctx.fillStyle = board[last.r][last.c] === "b" ? th.lastB : th.lastW;
         ctx.fill();
       }
+    }
+
+    // v4.0:盘上试下分支 —— 实体棋子 + 细提示色外环 + 1,2,3… 编号,一眼区分原谱与试下
+    if (sb) {
+      ctx.save();
+      const ringColor = th.hint || "rgba(40,110,180,0.85)";
+      const rr = step * STONE_R;
+      const ringW = Math.max(1.4, step * 0.055);
+      for (let k = 0; k < sb.moves.length; k++) {
+        const mv = sb.moves[k];
+        if (board[mv.r] && board[mv.r][mv.c]) continue;
+        paintCellStone(ctx, mv.r, mv.c, mv.color, { themeId, pad, step, dpr: _dpr, scale: 1 });
+        const x = pad + mv.c * step;
+        const y = pad + mv.r * step;
+        const isLast = k === sb.moves.length - 1;
+        if (th.style !== "pencil") {
+          ctx.beginPath();
+          ctx.arc(x, y, rr + ringW * 0.45, 0, Math.PI * 2);
+          ctx.strokeStyle = ringColor;
+          ctx.globalAlpha = isLast ? 0.9 : 0.45;
+          ctx.lineWidth = ringW;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        const num = k + 1;
+        const fs = Math.max(9, Math.round(step * (num >= 10 ? 0.31 : 0.35)));
+        ctx.font = (isLast ? "700 " : "600 ") + fs + "px -apple-system, system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        if (th.style === "pencil") {
+          ctx.fillStyle = isLast ? ringColor : (mv.color === "b" ? (th.pencilB || th.pencil) : (th.pencilW || th.pencil));
+          ctx.fillText(String(num), x, y + (mv.color === "b" ? step * 0.08 : step * 0.02));
+        } else {
+          ctx.fillStyle = isLast
+            ? (mv.color === "b" ? "#93c5fd" : "#1d4ed8")
+            : (mv.color === "b" ? "#fff" : "#1a1a1a");
+          ctx.fillText(String(num), x, y + step * 0.02);
+        }
+      }
+      ctx.restore();
     }
 
     // 键盘游标(v1.63):棋盘有焦点时方向键移动的那个交叉点。方角框比禁手的小方框
@@ -967,6 +1011,35 @@
         ctx.arc(px(rm.best), py(rm.best), rr, 0, Math.PI * 2);
         if (rm.firm) { ctx.fillStyle = col; ctx.fill(); }
         else { ctx.strokeStyle = col; ctx.lineWidth = Math.max(1.6, step * 0.065); ctx.stroke(); }
+      }
+      ctx.restore();
+    }
+
+    // v4.0:复盘/回看手数标注画在复盘细线之上,避免细线横穿数字(默认关闭,M 键或复盘卡「手数」切换)
+    if (m.moveNums && activeLimit > 0) {
+      ctx.save();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const lastIdx = activeLimit - 1;
+      for (let i = 0; i < activeLimit && i < history.length; i++) {
+        const mv = history[i];
+        const s = board[mv.r] && board[mv.r][mv.c];
+        if (!s) continue;
+        const x = pad + mv.c * step;
+        const y = pad + mv.r * step;
+        const num = i + 1;
+        const fs = Math.max(9, Math.round(step * (num >= 100 ? 0.27 : num >= 10 ? 0.31 : 0.35)));
+        const isLast = !sb && i === lastIdx;
+        ctx.font = (isLast ? "700 " : "600 ") + fs + "px -apple-system, system-ui, sans-serif";
+        if (th.style === "pencil") {
+          ctx.fillStyle = isLast ? (th.reviewMark || "#8b2514") : (s === "b" ? (th.pencilB || th.pencil) : (th.pencilW || th.pencil));
+          ctx.fillText(String(num), x, y + (s === "b" ? step * 0.08 : step * 0.02));
+        } else {
+          ctx.fillStyle = isLast
+            ? (s === "b" ? "#ff927c" : "#b8321e")
+            : (s === "b" ? "rgba(255,255,255,0.92)" : "rgba(24,24,24,0.9)");
+          ctx.fillText(String(num), x, y + step * 0.02);
+        }
       }
       ctx.restore();
     }

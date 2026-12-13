@@ -110,7 +110,9 @@
       // v2.0:swap2 的说明只在这里说一次(此前顶栏、对阵行、toast 各说一遍,toast 还压着这条)
       const key = aiLead
         ? (swap2.phase === "place" ? "swap2.aiPlacing" : "swap2.placeAdd")
-        : vsAi && swap2.phase === "place" ? "swap2.placeAi" : "swap2.place";
+        : vsAi && swap2.phase === "place2"
+          ? "swap2.aiPlacingAdd"
+          : vsAi && swap2.phase === "place" ? "swap2.placeAi" : "swap2.place";
       msg.textContent = t(key, { n: placed + 1, total: target });
       bar.hidden = false;
       return;

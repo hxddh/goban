@@ -104,10 +104,14 @@
       <section class="review-side" id="review-side" hidden aria-label="复盘面板" data-i18n-aria="review.side.aria">
         <div class="review-side-head">
           <span class="side-h" data-i18n="review.side.title">复盘</span>
-          <span class="review-stat muted" id="review-stat"></span>
           <span class="spacer"></span>
+          <button type="button" class="text-link" id="review-nums" aria-pressed="false" title="显示或隐藏手数 (M)" data-i18n="review.side.nums" data-i18n-title="review.nums.title">手数</button>
           <button type="button" class="text-link" id="review-export" title="导出带评注 SGF" data-i18n="review.side.export" data-i18n-title="review.exportSgf">导出</button>
           <button type="button" class="text-link" id="review-side-close" data-i18n="dlg.close">关闭</button>
+        </div>
+        <div class="review-sub">
+          <span class="review-stat muted" id="review-stat"></span>
+          <span class="review-opening muted" id="review-opening" hidden></span>
         </div>
         <p class="review-hint" id="review-progress" hidden data-i18n="review.deepening">引擎正在逐条比较失着…</p>
         <p class="review-hint" id="review-renju-note" hidden data-i18n="review.renjuNote">禁手档：胜负、更好的一手和优劣曲线都按禁手规则算</p>
@@ -117,6 +121,9 @@
           <!-- v2.0:「重下」只有一个名字 —— 终局卡、复盘卡、重下线下完,一律「从第 N 手重下」;「练这一手」退役 -->
           <button type="button" class="tool-btn primary" id="review-side-retry"></button>
           <button type="button" class="tool-btn" id="review-side-pv" title="从这一手起，引擎推演后续着法（虚影）" data-i18n="review.side.pv" data-i18n-title="review.pv.title">推演</button>
+          <button type="button" class="tool-btn primary" id="review-sb-ai" hidden data-i18n="review.sb.ai">电脑应手</button>
+          <button type="button" class="tool-btn" id="review-sb-undo" hidden data-i18n="review.sb.undo">退一步</button>
+          <button type="button" class="tool-btn" id="review-sb-exit" hidden data-i18n="review.sb.exit">回到原谱</button>
         </div>
       </section>
       <button type="button" class="continue-btn" id="sgf-continue" hidden title="从导入局面继续对局" data-i18n="sgf.continue" data-i18n-title="sgf.continue.title">续下</button>
@@ -283,7 +290,7 @@
         <h3 data-i18n="help.title">快捷键</h3>
         <table class="keys-table">
           <tr><td data-i18n="help.hint">H · 提示</td><td data-i18n="help.hint.d">提示一手（虚线十字，不自动落子）</td></tr>
-          <tr><td data-i18n="help.arrows">← → · Home / End</td><td data-i18n="help.arrows.d">复盘：上一手 / 下一手 · 开局 / 终局</td></tr>
+          <tr><td data-i18n="help.arrows">← → · Home / End · M</td><td data-i18n="help.arrows.d">复盘与回看：上一手 / 下一手 · 开局 / 终局 · M 切换手数</td></tr>
           <tr><td data-i18n="help.kb">棋盘聚焦 · 方向键</td><td data-i18n="help.kb.d">方向键移动交叉点，Enter 落子，Esc 离开；播报坐标与禁手</td></tr>
           <tr><td data-i18n="help.undo">Z / ⌘Z</td><td data-i18n="help.undo.d">悔棋（以本应用为准）</td></tr>
           <tr><td data-i18n="help.new">N / ⌘N</td><td data-i18n="help.new.d">新局</td></tr>

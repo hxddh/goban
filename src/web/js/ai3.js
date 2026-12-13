@@ -565,9 +565,14 @@
     return false;
   }
 
-  // --- VCF:只走冲四的连杀 ----------------------------------------------------
+  // --- VCF:只走冲四的连杀(v4.0:加轻量置换表 + 优先活四/四三) ------------------
   let vcfNodes = 0;
   const VCF_NODE_CAP = 60000;
+  const VT_BITS = 15, VT_N = 1 << VT_BITS, VT_MASK = VT_N - 1;
+  const vtK = new Int32Array(VT_N);
+  const vtV = new Int32Array(VT_N); // gen(8) << 16 | depth(6) << 10 | (move+1)(9) (0 = no win)
+  let vtGen = 1;
+  function resetVcfTT() { if (++vtGen > 250) { vtV.fill(0); vtGen = 1; } }
   /**
    * side(0 黑 / 1 白)先走,只用冲四,能否连杀。返回第一手或 −1。
    * 对手每一手都被迫挡在唯一的成五点上;对手若借挡子也成了四,下一手必须是那个挡点。
@@ -575,96 +580,55 @@
   function vcf(side, depth) {
     const me = side, op = 1 - side, color = side + 1, opColor = 2 - side;
     if (has(me, P_FIVE)) return findCell(me, P_FIVE);
-    // 预算也管 VCF:它最多 6 万次递归,每次都经 make(),普档 400ms 与 nodeBudget 调用方都会被它拖过线
+    // 预算也管 VCF:它最多 6 万次递归,每次都经 make(),普档与 nodeBudget 调用方都会被它拖过线
     if (depth <= 0 || ++vcfNodes > VCF_NODE_CAP || outOfBudget()) return -1;
     if (count(op, P_FIVE) >= 2) return -1;
     let only = -1;
     if (has(op, P_FIVE)) only = findCell(op, P_FIVE);
     const off = me * N;
-    for (let cell = 0; cell < N; cell++) {
-      if (bd[cell]) continue;
-      if (only >= 0 && cell !== only) continue;
-      const q = p4[off + cell];
-      if (q < P_B4) continue;
-      make(cell, color); hashXor(cell, color);
-      let win = -1;
-      if (count(me, P_FIVE) >= 2 && !has(op, P_FIVE)) win = cell;          // 活四 / 双四
-      else if (count(me, P_FIVE) === 1) {
-        const block = findCell(me, P_FIVE);
-        if (renjuB && op === 0 && forb[block] && !has(op, P_FIVE)) win = cell; // 黑挡不了(挡点是禁手)
-        else if (!has(op, P_FIVE) || block === findCell(op, P_FIVE)) {
-          make(block, opColor); hashXor(block, opColor);
-          if (vcf(side, depth - 1) >= 0) win = cell;
-          unmake(block); hashXor(block, opColor);
-        }
+    // 优先检查一步活四 / 双四(对方无冲五点时直接必胜,无需再展开普通冲四分支)
+    if (only < 0 && has(me, P_F4)) {
+      const f4 = findCell(me, P_F4);
+      if (f4 >= 0) return f4;
+    }
+    const ti = (h1 ^ side) & VT_MASK;
+    const key2 = h2 ^ (side ? 0x55aa55aa : 0);
+    if (vtK[ti] === key2) {
+      const v = vtV[ti];
+      if (((v >>> 16) & 0xff) === vtGen) {
+        const mv = (v & 0x1ff) - 1;
+        if (mv >= 0) return mv;
+        if (((v >>> 10) & 0x3f) >= depth) return -1;
       }
-      unmake(cell); hashXor(cell, color);
-      if (win >= 0) return win;
     }
-    return -1;
-  }
-
-  // --- VCT:活三 / 冲四交替的连杀(极档)----------------------------------------
-  let vctNodes = 0, vctCap = 0;
-  /**
-   * side 先走,只走「逼着对方应」的手(冲四,或走出活四点 = 活三),能否连杀。
-   * 防守集是**全的**:对冲四只有那一个挡点;对活三,是攻方所有能走出至少冲四的点
-   * (活三的每一个防点都在其中,跳三的中点也在)再加守方自己的冲四(抢先手)。
-   * 所以找到的杀是严格的 —— 这正是 C1 的 VCT 做不到、只好把深度压浅的地方。
-   */
-  function vct(side, depth) {
-    const me = side, op = 1 - side, color = side + 1, opColor = 2 - side;
-    if (has(me, P_FIVE)) return findCell(me, P_FIVE);
-    if (count(op, P_FIVE) >= 2) return -1;
-    if (depth <= 0 || ++vctNodes > vctCap || outOfBudget()) return -1;
-    vcfNodes = 0;
-    const f = vcf(side, Math.min(20, depth * 2));
-    if (f >= 0) return f;
-    const only = has(op, P_FIVE) ? findCell(op, P_FIVE) : -1;
-    // 攻方候选:走出冲四,或走出活四点(活三)的手
-    const offM = me * N;
-    const cand = [];
-    for (let cell = 0; cell < N; cell++) {
-      if (bd[cell] || (only >= 0 && cell !== only)) continue;
-      const q = p4[offM + cell];
-      if (q >= P_F3) cand.push(cell); // 活三及以上(含冲四、四三、活四)
-    }
-    cand.sort((a, b) => score[offM + b] - score[offM + a]);
-    const lim = Math.min(cand.length, 10);
-    const replies = new Int16Array(N);
-    for (let i = 0; i < lim; i++) {
-      const a = cand[i];
-      make(a, color); hashXor(a, color);
-      let ok = false;
-      if (!has(op, P_FIVE) || (only >= 0)) {
-        if (count(me, P_FIVE) >= 2 && !has(op, P_FIVE)) ok = true;
-        else {
-          let nr = 0;
-          if (count(me, P_FIVE) === 1) replies[nr++] = findCell(me, P_FIVE);
-          else if (has(me, P_F4) && !has(op, P_FIVE)) {
-            const offO = op * N;
-            for (let cell = 0; cell < N; cell++) {
-              if (bd[cell]) continue;
-              if (maxDir(me, cell) >= B4 || p4[offO + cell] >= P_B4) replies[nr++] = cell;
-            }
-          }
-          if (nr > 0) {
-            ok = true;
-            for (let j = 0; j < nr && ok; j++) {
-              const r = replies[j];
-              make(r, opColor); hashXor(r, opColor);
-              if (has(op, P_FIVE) && count(op, P_FIVE) >= 2 && !has(me, P_FIVE)) ok = false;
-              else if (vct(side, depth - 1) < 0) ok = false;
-              unmake(r); hashXor(r, opColor);
-              if (aborted) ok = false;
-            }
+    // 两轮扫描:先试 P_F4 / P_43 / P_B4P(组合冲四),再试纯 P_B4
+    for (let pass = 0; pass < 2; pass++) {
+      for (let cell = 0; cell < N; cell++) {
+        if (bd[cell]) continue;
+        if (only >= 0 && cell !== only) continue;
+        const q = p4[off + cell];
+        if (pass === 0 ? q < P_B4P : q !== P_B4) continue;
+        make(cell, color); hashXor(cell, color);
+        let win = -1;
+        if (count(me, P_FIVE) >= 2 && !has(op, P_FIVE)) win = cell;          // 活四 / 双四
+        else if (count(me, P_FIVE) === 1) {
+          const block = findCell(me, P_FIVE);
+          if (renjuB && op === 0 && forb[block] && !has(op, P_FIVE)) win = cell; // 黑挡不了(挡点是禁手)
+          else if (!has(op, P_FIVE) || block === findCell(op, P_FIVE)) {
+            make(block, opColor); hashXor(block, opColor);
+            if (vcf(side, depth - 1) >= 0) win = cell;
+            unmake(block); hashXor(block, opColor);
           }
         }
+        unmake(cell); hashXor(cell, color);
+        if (win >= 0) {
+          if (!aborted) { vtK[ti] = key2; vtV[ti] = (vtGen << 16) | ((depth & 0x3f) << 10) | (win + 1); }
+          return win;
+        }
+        if (aborted || vcfNodes > VCF_NODE_CAP) return -1;
       }
-      unmake(a); hashXor(a, color);
-      if (ok) return a;
-      if (aborted) break;
     }
+    if (!aborted && vcfNodes <= VCF_NODE_CAP) { vtK[ti] = key2; vtV[ti] = (vtGen << 16) | ((depth & 0x3f) << 10); }
     return -1;
   }
 
@@ -674,10 +638,29 @@
   const killers = new Int16Array(MAX_PLY * 2).fill(-1);
   const history = new Int32Array(2 * N);
 
+  /** 空盘时全盘 225 个空点自带的 F1/B1 分值之和(仅用于静态 evaluateBoard 扣除基线)。 */
+  const EMPTY_SUM = (function () {
+    let total = 0;
+    for (let cell = 0; cell < N; cell++) {
+      const a0 = PAT[lineCode(cell, 0, 0)], a1 = PAT[lineCode(cell, 1, 0)];
+      const a2 = PAT[lineCode(cell, 2, 0)], a3 = PAT[lineCode(cell, 3, 0)];
+      const q = P4OF[a0 * 1000 + a1 * 100 + a2 * 10 + a3];
+      total += VAL[a0] + VAL[a1] + VAL[a2] + VAL[a3] + COMBO[q];
+    }
+    return total;
+  })();
+
   function evaluate(side) {
     const me = side, op = 1 - side;
     // 轮到的一方的威胁比对方的值钱:它下一手就能兑现
     return Math.round(sum[me] * 1.15 - sum[op]);
+  }
+  /** 扣除空盘基线的静态评估(供复盘瞬间预览曲线用,避免黑落天元判白优)。 */
+  function evaluateClean(side) {
+    const me = side, op = 1 - side;
+    const sm = sum[me] > EMPTY_SUM ? sum[me] - EMPTY_SUM : 0;
+    const so = sum[op] > EMPTY_SUM ? sum[op] - EMPTY_SUM : 0;
+    return Math.round(sm * 1.15 - so);
   }
 
   const moveBuf = [];
@@ -849,30 +832,19 @@
     if (typeof opts.nodeBudget === "number" && opts.nodeBudget > 0) budget = 0;
     else if (typeof opts.timeMs === "number") budget = opts.timeMs;
     else if (extreme) budget = opts.think === "fast" ? 1250 : opts.think === "deep" ? 4000 : 2500; // v3.2:5 → 2.5 秒
-    else if (normal) budget = 550; // v3.1:400 → 550ms,仍在 600ms 落子节奏以内,不多等
+    else if (normal) budget = 240; // v4.0:平滑「入门 → 普通 → 困难」阶梯(240ms 仍在 600ms 落子节奏内)
     else if (easy) budget = 240;
     else budget = opts.think === "fast" ? 800 : opts.think === "deep" ? 3500 : 2000;
     return {
       budgetMs: budget,
       nodeBudget: typeof opts.nodeBudget === "number" && opts.nodeBudget > 0 ? opts.nodeBudget : 0,
-      // v1.66:极档 = 难档的搜索,只多给算力(时间 + 多线程)。REVIEW-v1.65 §2.1 实测:同一难档
-      // ×2.5 时间 +137(p = 0.011),而 v1.65 的极档同样 ×2.5 时间、每手先花至多三成预算找 VCT,
-      // 只有 +29(p = 0.38)。所以极档不再每手跑 VCT,参数与难档一致。
-      // v1.66 入门:同一引擎的浅搜索,不算连续冲四;失误只发生在活三层面(见 aiMoveCore 1b)
-      vcfDepth: easy ? 8 : normal ? 14 : 20,
-      // 入门自己不算连续冲四(承诺:「不算杀」),但对手的连续冲四照样挡 —— 挡冲四是它的承诺
-      vcfAttack: easy ? 0 : normal ? 14 : 20,
-      vctDepth: 0,
-      vctCap: 0,
-      maxDepth: easy ? 6 : normal ? 12 : 18,
-      rootWidth: easy ? 16 : normal ? 20 : 26,
-      inner: easy ? [8, 6, 5] : normal ? [12, 9, 7] : [14, 10, 8],
-      // 见 aiMoveCore 3b:开着(根宽 36)时极对难 3/13/8,关掉并收回难档宽度 6/14/4
-      denyVct: false,
-      // 见 searchRoot:困难按「搜不完的层不开、最佳手稳定就落子」提前结束。
-      // 入门 / 普通不用 —— 它们的强弱是按时间校准的(普对简约七成)。
-      // v3.0:极限也不用。v1.68 起极限同样「想好就停」,平均每手只花 1.3 秒,按发布时限实测
-      // 对困难只剩 +44(p = 0.23);时间用满后 +137(p = 0.006),平均每手 2.2 秒(REVIEW-v2.1 §7)。
+      // v4.0:普通档收窄至浅中层(6 层、短连冲 6 步),消除「入门 → 普通」+417 Elo 断崖;
+      // 困难 / 极限保持完整 18 层与 20 步连冲。
+      vcfDepth: easy ? 8 : normal ? 10 : 20,
+      vcfAttack: easy ? 0 : normal ? 6 : 20,
+      maxDepth: easy ? 6 : normal ? 6 : 18,
+      rootWidth: easy ? 16 : normal ? 16 : 26,
+      inner: easy ? [8, 6, 5] : normal ? [10, 7, 6] : [14, 10, 8],
       timeManaged: !easy && !normal && !extreme,
     };
   }
@@ -912,7 +884,7 @@
     nodes = 0; // 每一手从零数(resetFrom 摆子也经 make,早退的阶段不能带着上一手的数)
 
     if (stones <= 2) {
-      const bk = Util && Util.bookMove ? Util.bookMove(board2d, me2) : null;
+      const bk = Util && Util.bookMove ? Util.bookMove(board2d, me2, opts) : null;
       if (bk) { lastStage = "book"; return bk; }
     }
     // 1) 成五 / 挡五
@@ -954,29 +926,18 @@
     }
 
     // 2) 自己的冲四连杀
-    vcfNodes = 0;
+    vcfNodes = 0; resetVcfTT();
     let own = vcf(side, prof.vcfAttack);
-    // 连珠档黑方:连杀的第一手若是禁手,这条杀不存在(后面几手仍按自由式算,见文件头)
+    // 连珠档黑方:连杀的第一手若是禁手,这条杀不存在
     if (own >= 0 && opts.renju && side === 0 && Core.renjuForbidden(board2d, (own / SZ) | 0, own % SZ)) own = -1;
     if (own >= 0) { lastStage = "vcf"; return toRC(own); }
-
-    // 2b) 极档:自己的活三连杀(占用至多 30% 的预算)
-    if (prof.vctDepth > 0) {
-      const saveDeadline = deadline;
-      if (deadline > 0) deadline = nowMs() + (deadline - nowMs()) * 0.3;
-      vctNodes = 0; vctCap = prof.vctCap;
-      const v = vct(side, prof.vctDepth);
-      aborted = false;
-      deadline = saveDeadline;
-      if (v >= 0) { lastStage = "vct"; return toRC(v); }
-    }
 
     // 3) 根候选;对手若有连四杀,只留下挡得住的
     rootWidth = prof.rootWidth;
     inner = prof.inner;
     let n = genMoves(side, 0, prof.rootWidth, -1);
     let cands = Array.from(moveBuf[0].subarray(0, n));
-    vcfNodes = 0;
+    vcfNodes = 0; resetVcfTT();
     if (vcf(op, prof.vcfDepth) >= 0) {
       const safe = [];
       // 挡连四杀要看全部空点里的防点,不只看宽度内的前几名
@@ -986,7 +947,7 @@
       for (let cell = 0; cell < N; cell++) if (!bd[cell] && !(noForb && forb[cell]) && (score[side * N + cell] + score[op * N + cell]) > 0) all.push(cell);
       for (const cell of all) {
         make(cell, side + 1); hashXor(cell, side + 1);
-        vcfNodes = 0;
+        vcfNodes = 0; resetVcfTT();
         const still = has(side, P_FIVE) ? -1 : vcf(op, prof.vcfDepth);
         unmake(cell); hashXor(cell, side + 1);
         if (aborted) break; // 算到一半被预算截断的「挡得住」不作数
@@ -999,39 +960,6 @@
         cands = safe;
         lastStage = "deny";
       }
-    }
-    // 3b) 对手有活三连杀(VCT)时,只留下拆得掉它的手。v1.65 默认关:逐点验证每手吃掉约三成
-    //     时间,实测极对难 −73(关掉后 +29)。留着,等多线程把时间补回来再开。
-    if (prof.denyVct && cands.length > 1 && lastStage !== "deny") {
-      const saveDeadline = deadline;
-      if (deadline > 0) deadline = nowMs() + (deadline - nowMs()) * 0.35;
-      vctNodes = 0; vctCap = prof.vctCap >> 1;
-      const threat = vct(op, prof.vctDepth - 2);
-      if (threat >= 0 && !aborted) {
-        // 防点:对手的活三 / 冲四点,加上我的冲四(抢先手);逐一验证拆没拆掉
-        const pool = [];
-        for (let cell = 0; cell < N; cell++) {
-          if (bd[cell]) continue;
-          if (p4[op * N + cell] >= P_F3 || p4[side * N + cell] >= P_B4 || cell === threat) pool.push(cell);
-        }
-        const safe = [];
-        for (const cell of pool) {
-          make(cell, side + 1); hashXor(cell, side + 1);
-          vctNodes = 0; vctCap = prof.vctCap >> 2;
-          const still = has(side, P_FIVE) ? -1 : vct(op, prof.vctDepth - 2);
-          unmake(cell); hashXor(cell, side + 1);
-          if (aborted) break;
-          if (still < 0) safe.push(cell);
-        }
-        if (!aborted && safe.length) {
-          const rank = new Map(cands.map((c, i) => [c, i]));
-          safe.sort((a, b) => (rank.has(a) ? rank.get(a) : 999) - (rank.has(b) ? rank.get(b) : 999));
-          cands = safe;
-          lastStage = "deny-vct";
-        }
-      }
-      aborted = false;
-      deadline = saveDeadline;
     }
     // 连珠档黑方:根上先剔除禁手点。此前搜索常把禁手点选成最好的一手,交货时才被出口兜底
     // 换掉,换上的那手与搜索的计划无关(v1.68 连珠自对弈 24 局 40 次)。只在根上判:每点约
@@ -1131,6 +1059,7 @@
     if (has(side, P_F4) && fourPoints(op) === 0) return 1;
     if (vcfCap > 0) {
       vcfNodes = VCF_NODE_CAP - vcfCap;
+      resetVcfTT();
       const f = vcf(side, 16);
       aborted = false;
       if (f >= 0 && !(renjuB && side === 0 && forb[f])) return 1;
@@ -1145,10 +1074,8 @@
       const ew = existingWinner();
       if (ew) return (ew === 1 ? "b" : "w") === me ? EVAL_WIN : -EVAL_WIN;
       const v = tacticalVerdict(side, 3000);
-      // 先手系数与搜索同一个 1.15 —— 一手棋带来的棋型增量与盘上的棋型总量成正比,只有乘法的
-      // 先手才把「黑下完 / 白下完」之间的锯齿抵掉(自对弈 16 局实测:不带先手锯齿 0.76,1.15 时
-      // 0.01;减掉空盘那份 0.15 又回到 0.56)。空盘本身记 0:还没下,谁也不优
-      const raw = v ? v * EVAL_WIN : stones === 0 ? 0 : evaluate(side);
+      // v4.0:扣除空盘基线 EMPTY_SUM,消除空盘 +1313 幽灵先手与黑落天元判白优 −122 的反常
+      const raw = v ? v * EVAL_WIN : stones === 0 ? 0 : evaluateClean(side);
       return (me === "b" ? 0 : 1) === side ? raw : -raw;
     } finally { renjuB = saveRenju; }
   }
@@ -1191,7 +1118,7 @@
       for (let cell = 0; cell < N; cell++) if (bd[cell]) hashXor(cell, bd[cell]);
       deadline = 0; nodeCap = 0; aborted = false; timeManaged = false;
       const s = side === "b" ? 0 : 1;
-      vcfNodes = 0;
+      vcfNodes = 0; resetVcfTT();
       const mv = vcf(s, (typeof maxD === "number" ? maxD : 6) + 1);
       if (mv < 0) return null;
       if (renjuB && s === 0 && forb[mv]) return null;
@@ -1201,16 +1128,181 @@
     }
   }
 
+  /**
+   * v4.0:整局小预算搜索扫描(默认 2500 节点/手,36 手约 150ms),返回每手从黑方视角的分值数组。
+   * 放在 worker 里运行,彻底消除静态评估的冲四 ±0.95 锯齿,精准定位必死前的真实败着。
+   */
+  function reviewSweep(moves, opts) {
+    const renju = !!(opts && opts.renju);
+    const budget = (opts && opts.nodeBudget) || 2500;
+    const scores = [0];
+    const b = Core.emptyBoard();
+    let winner = null;
+    for (let i = 0; i < moves.length; i++) {
+      const m = moves[i];
+      const color = i % 2 === 0 ? "b" : "w";
+      b[m.r][m.c] = color;
+      if (!winner && Core.findWinRule(b, m.r, m.c, color, renju)) winner = color;
+      if (winner) {
+        scores.push(winner === "b" ? EVAL_WIN : -EVAL_WIN);
+      } else {
+        const toMove = i % 2 === 0 ? "w" : "b";
+        scores.push(searchScore(b, "b", { renju: renju, toMove: toMove, nodeBudget: budget }));
+      }
+    }
+    return scores;
+  }
+
+  /**
+   * v4.0:对当前局面提取确定性的五子棋战术事实(供复盘用五子棋语言解释失着,不编造):
+   *   ownFive      己方一步成五点
+   *   oppFives     对手一步成五点列表
+   *   ownOpenFour  己方一步活四/双四点
+   *   oppOpenFour  对手一步活四/双四点(即对手已有活三!)
+   *   oppFork      对手一步四三/双三绝杀点
+   *   ownVcf       己方连续冲四杀起点(≤12 步)
+   *   renjuTrap    连珠黑方时,对手有成五威胁且唯一挡点是黑禁手
+   */
+  function diagnosePosition(board2d, sideStr, opts) {
+    const saveRenju = renjuB;
+    try {
+      const renju = !!(opts && opts.renju);
+      renjuB = renju;
+      resetFrom(board2d);
+      h1 = 0; h2 = 0;
+      for (let cell = 0; cell < N; cell++) if (bd[cell]) hashXor(cell, bd[cell]);
+      deadline = 0; nodeCap = 0; aborted = false; timeManaged = false;
+      const me = sideStr === "b" ? 0 : 1;
+      const op = 1 - me;
+      const ownFiveC = has(me, P_FIVE) ? findCell(me, P_FIVE) : -1;
+      const oppFives = [];
+      for (let cell = 0; cell < N; cell++) {
+        if (!bd[cell] && p4[op * N + cell] === P_FIVE) oppFives.push(toRC(cell));
+      }
+      const ownOpenFourC = has(me, P_F4) ? findCell(me, P_F4) : -1;
+      const own43 = has(me, P_43) ? findCell(me, P_43) : -1;
+      const own33 = has(me, P_33) ? findCell(me, P_33) : -1;
+      const ownForkC = own43 >= 0 ? own43 : own33;
+      const oppOpenFourC = has(op, P_F4) ? findCell(op, P_F4) : -1;
+      const opp43 = has(op, P_43) ? findCell(op, P_43) : -1;
+      const opp33 = has(op, P_33) ? findCell(op, P_33) : -1;
+      const oppForkC = opp43 >= 0 ? opp43 : opp33;
+      let renjuTrap = null;
+      if (renjuB && me === 0 && oppFives.length === 1) {
+        const blk = oppFives[0].r * SZ + oppFives[0].c;
+        if (forb[blk]) renjuTrap = oppFives[0];
+      }
+      let ownVcf = null;
+      if (ownFiveC < 0 && oppFives.length <= 1) {
+        vcfNodes = VCF_NODE_CAP - ((opts && opts.vcfBudget) || 8000);
+        resetVcfTT();
+        const f = vcf(me, 12);
+        aborted = false;
+        if (f >= 0 && !(renjuB && me === 0 && forb[f])) ownVcf = toRC(f);
+      }
+      return {
+        ownFive: ownFiveC >= 0 ? toRC(ownFiveC) : null,
+        oppFives: oppFives,
+        ownOpenFour: ownOpenFourC >= 0 ? toRC(ownOpenFourC) : null,
+        ownFork: ownForkC >= 0 ? toRC(ownForkC) : null,
+        ownForkKind: own43 >= 0 ? "43" : own33 >= 0 ? "33" : null,
+        oppOpenFour: oppOpenFourC >= 0 ? toRC(oppOpenFourC) : null,
+        oppFork: oppForkC >= 0 ? toRC(oppForkC) : null,
+        oppForkKind: opp43 >= 0 ? "43" : opp33 >= 0 ? "33" : null,
+        ownVcf: ownVcf,
+        renjuTrap: renjuTrap,
+      };
+    } finally { renjuB = saveRenju; }
+  }
+
+  /**
+   * v4.0:三手交换(Swap2)电脑选「加两手」时,在已有 3 子的盘面上挑一对 (白4, 黑5),
+   * 使落完第 5 手(轮白走)后局面最接近均势(|searchScore| 最小)。
+   */
+  function swap2Add2(board2d, opts) {
+    const saveRenju = renjuB;
+    try {
+    const renju = !!(opts && opts.renju);
+    const vary = !(opts && opts.vary === false);
+    const rnd = opts && typeof opts.rng === "function" ? opts.rng : Math.random;
+    // 取已有子附近 2 格内的空点,按 C3 棋型分收窄候选
+    const b = board2d.map((row) => row.slice());
+    renjuB = renju;
+    resetFrom(b);
+    const nearW = [];
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell]) continue;
+      const r = (cell / SZ) | 0, c = cell % SZ;
+      let close = false;
+      for (let dr = -2; dr <= 2 && !close; dr++) {
+        for (let dc = -2; dc <= 2 && !close; dc++) {
+          const rr = r + dr, cc = c + dc;
+          if (rr >= 0 && rr < SZ && cc >= 0 && cc < SZ && bd[rr * SZ + cc]) close = true;
+        }
+      }
+      if (!close) continue;
+      nearW.push({ r: r, c: c, sc: score[N + cell] * 2 + score[cell] });
+    }
+    nearW.sort((a, x) => x.sc - a.sc);
+    const wCands = nearW.slice(0, 6);
+    const pairs = [];
+    for (const w4 of wCands) {
+      b[w4.r][w4.c] = "w";
+      // 第 5 手(黑):看 3 格内有张力但不过分偏黑的若干候选(包括远离纠缠的均衡点)
+      renjuB = renju;
+      resetFrom(b);
+      const bList = [];
+      for (let cell = 0; cell < N; cell++) {
+        if (bd[cell] || (renju && forb[cell])) continue;
+        const r = (cell / SZ) | 0, c = cell % SZ;
+        if (Math.abs(r - 7) > 4 || Math.abs(c - 7) > 4) continue;
+        const sc = score[cell] + score[N + cell];
+        if (sc > 0) bList.push({ r: r, c: c, sc: sc });
+      }
+      bList.sort((a, x) => x.sc - a.sc);
+      // 兼顾局部好手与略松的均衡点
+      const pickB = bList.slice(0, 6).concat(bList.slice(Math.max(6, bList.length - 2)));
+      for (const b5 of pickB) {
+        b[b5.r][b5.c] = "b";
+        const sc = searchScore(b, "b", { renju: renju, toMove: "w", nodeBudget: 1500 });
+        b[b5.r][b5.c] = "";
+        pairs.push({ w4: { r: w4.r, c: w4.c }, b5: { r: b5.r, c: b5.c }, abs: Math.abs(sc), score: sc });
+      }
+      b[w4.r][w4.c] = "";
+    }
+    if (!pairs.length) return null;
+    pairs.sort((a, x) => a.abs - x.abs);
+    // 二次精算前 5 组候选(6000 节点/组 ≈ 20ms),消除浅搜噪声,确保落完 5 子后真正接近均势
+    const refined = [];
+    for (const p of pairs.slice(0, 5)) {
+      b[p.w4.r][p.w4.c] = "w";
+      b[p.b5.r][p.b5.c] = "b";
+      const sc = searchScore(b, "b", { renju: renju, toMove: "w", nodeBudget: 6000 });
+      b[p.w4.r][p.w4.c] = "";
+      b[p.b5.r][p.b5.c] = "";
+      refined.push({ w4: p.w4, b5: p.b5, abs: Math.abs(sc), score: sc });
+    }
+    refined.sort((a, x) => a.abs - x.abs);
+    if (!vary) return [refined[0].w4, refined[0].b5];
+    const top = refined.filter((p) => p.abs <= refined[0].abs + 180).slice(0, 3);
+    const chosen = top[Math.min(top.length - 1, (rnd() * top.length) | 0)];
+    return [chosen.w4, chosen.b5];
+    } finally { renjuB = saveRenju; }
+  }
+
   global.GobanAi3 = {
     aiMove,
     evaluateBoard,
     searchScore,
+    reviewSweep,
+    diagnosePosition,
+    swap2Add2,
     findVCF,
     EVAL_WIN,
     lastStage: () => lastStage,
     lastInfo: () => lastInfo,
     profileFor,
-    _debug: { sane, fbAt, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, evaluate, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },
+    _debug: { sane, fbAt, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, resetVcfTT, evaluate, evaluateClean, EMPTY_SUM, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },
   };
 })(typeof window !== "undefined" ? window : globalThis);
 

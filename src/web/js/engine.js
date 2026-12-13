@@ -161,7 +161,7 @@
       if (!pending) return;
       aiPending.delete(data.id);
       if (data.error) pending.reject(new Error(data.error));
-      else pending.resolve(data.move || null);
+      else pending.resolve(data.result !== undefined ? data.result : (data.move || null));
     };
     w.onerror = () => {
       dropWorker(false);
@@ -376,6 +376,75 @@
     });
   }
 
+  /**
+   * v4.0:整局复盘搜索扫描(worker 优先,失败时回退主线程同步计算)。
+   * @returns {Promise<number[]|null>}
+   */
+  async function reviewSweepAsync(opts) {
+    const moves = (opts && opts.moves) || [];
+    const renju = !!(opts && opts.renju);
+    const nodeBudget = (opts && opts.nodeBudget) || 2500;
+    const isStale = opts && typeof opts.isStale === "function" ? opts.isStale : null;
+    if (workerState === "init" && workerInitPromise) {
+      try {
+        await Promise.race([
+          workerInitPromise,
+          new Promise((r) => setTimeout(r, 3000)),
+        ]);
+      } catch (_) {}
+    }
+    if (workerState === "ready" && workerJobs > 0 && !hasLivePending()) restartWorker();
+    const w = workerState === "ready" ? aiWorker : null;
+    const estMs = Math.max(1500, moves.length * 40);
+    if (w) {
+      return new Promise((resolve) => {
+        const id = ++aiReqId;
+        let settled = false;
+        const finish = (res) => {
+          if (settled) return;
+          settled = true;
+          aiPending.delete(id);
+          resolve(res);
+        };
+        const aheadMs = queuedMs();
+        aiPending.set(id, {
+          timeMs: estMs,
+          isStale: isStale,
+          resolve: (res) => finish(Array.isArray(res) ? res : null),
+          reject: () => finish(null),
+        });
+        try {
+          w.postMessage({
+            id: id,
+            cmd: "reviewSweep",
+            moves: moves,
+            renju: renju,
+            nodeBudget: nodeBudget,
+          });
+          workerJobs++;
+        } catch (_) {
+          finish(null);
+          return;
+        }
+        setTimeout(() => {
+          if (settled) return;
+          aiPending.delete(id);
+          finish(null);
+        }, aheadMs + estMs + 4000);
+      });
+    }
+    if (C3 && typeof C3.reviewSweep === "function") {
+      return new Promise((resolve) => {
+        setTimeout(() => {
+          if (isStale && isStale()) { resolve(null); return; }
+          try { resolve(C3.reviewSweep(moves, { renju: renju, nodeBudget: Math.min(nodeBudget, 1500) })); }
+          catch (_) { resolve(null); }
+        }, 20);
+      });
+    }
+    return null;
+  }
+
   /** Diagnostic hook for bug reports: state:jobs:fallbacks:restarts. */
   function diagnostics() {
     return workerState + ":jobs=" + workerJobs + ":fallbacks=" + syncFallbacks +
@@ -383,7 +452,7 @@
   }
 
   global.GobanEngine = {
-    init, warmup, moveAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
+    init, warmup, moveAsync, reviewSweepAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
     state: () => workerState,
   };
   global.__gobanWorker = diagnostics;

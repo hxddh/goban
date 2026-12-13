@@ -30,6 +30,13 @@ self.onmessage = function (ev) {
       self.postMessage({ id: id, error: "ai unavailable" });
       return;
     }
+    if (data.cmd === "reviewSweep") {
+      const scores = typeof self.GobanAi3.reviewSweep === "function"
+        ? self.GobanAi3.reviewSweep(data.moves || [], { renju: !!data.renju, nodeBudget: data.nodeBudget || 2500 })
+        : null;
+      self.postMessage({ id: id, result: scores });
+      return;
+    }
     const difficulty = data.difficulty || "normal";
     const think = data.think || "normal";
     let timeMs = data.timeMs;
@@ -38,7 +45,7 @@ self.onmessage = function (ev) {
         timeMs = think === "fast" ? 1250 : think === "deep" ? 4000 : 2500;
       } else if (difficulty === "hard") {
         timeMs = think === "fast" ? 800 : think === "deep" ? 3500 : 2000;
-      } else if (difficulty === "normal") timeMs = 550;
+      } else if (difficulty === "normal") timeMs = 240;
       else timeMs = 240;
     }
     const engine = self.GobanTier ? self.GobanTier.engineFor(difficulty) : self.GobanAi3;
