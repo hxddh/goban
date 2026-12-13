@@ -16,8 +16,12 @@
   const t = (k, p) => (global.GobanI18n ? global.GobanI18n.t(k, p) : k);
   const KNEE = 120;         // eval magnitude where the curve still has slope
   const DECISIVE = 20000;   // beyond this the position is won — clamp to ±1
-  /** Advantage handed to the opponent by one move. */
+  /** Advantage handed to the opponent by one move (static preview). */
   const BLUNDER_DROP = 0.45;
+  /** Advantage drop on the search-backed curve (already includes opponent's reply). */
+  const SEARCH_BLUNDER_DROP = 0.35;
+  /** Below this threshold the mover was already in a forced loss — don't flag dead positions. */
+  const HOPELESS_FLOOR = -0.92;
   /** 引擎比较:实际着与引擎首选的静态分差(压缩后)至少这么大才算「引擎更优」。 */
   const ENGINE_GAP = 0.08;
   /** …and at most this many, worst first: the flag rate scales with game
@@ -78,19 +82,9 @@
 
   function sameCell(a, b) { return !!(a && b && a.r === b.r && a.c === b.c); }
 
-  /** Analyze the whole game: per-ply Black-advantage + flagged blunders. */
-  function compute() {
-    const history = deps.getHistory();
-    const gen = deps.getGameGen();
+  function detectBlunders(adv, history, fromSearch) {
     const N = history.length;
-    // Static-eval sweep over every ply is O(N × evaluateBoard) — noticeable on
-    // long games. The result only depends on the game identity, so reuse it
-    // when neither the game nor its length changed since last computed.
-    if (data && data.gen === gen && data.len === N) return data;
-    const adv = [];
-    for (let i = 0; i <= N; i++) adv.push(advAt(i));
     let blunders = [];
-    let bCount = 0, wCount = 0;
     for (let i = 1; i <= N; i++) {
       const color = (i - 1) % 2 === 0 ? "b" : "w";
       const pre = deps.boardAfter(i - 1);
@@ -106,23 +100,25 @@
         reasonKey = "coach." + kind;
         best = hard.best || null;
         // 漏防:对手下一手就能成五的那个点,既是「对手怎样惩罚」,也是「本该挡的点」
-        if (!best && deps.winCells) {
+        if (kind === "missedBlock" && deps.winCells) {
           const after = pre.map((row) => row.slice());
           after[played.r][played.c] = color;
           const w = deps.winCells(after, color === "b" ? "w" : "b");
-          if (w.length) { punish = w[0]; best = w[0]; }
+          if (w.length) { punish = w[0]; if (!best) best = w[0]; }
         }
       } else {
-        // Measured AFTER the opponent has answered, not immediately after the
-        // move. Placing your own stone almost never lowers your own eval — the
-        // cost of a bad move shows up in what the opponent gets to do next, so
-        // comparing i-1 with i (as this did through v1.30) reported a change of
-        // exactly 0.000 for 90 of 91 plies and never flagged anything.
         const sgn = color === "b" ? 1 : -1;
         const before = sgn * adv[i - 1];
-        const after = sgn * adv[Math.min(i + 1, N)];
+        const immediate = sgn * adv[i];
+        // 搜索曲线的 adv[i] 已经搜了对手的应手,所以失着在当手立即显现;
+        // 静态曲线看对手应手后的 adv[i + 1],同时不放过当手就送给对手必胜(immediate <= -0.95)的局面。
+        const after = fromSearch ? immediate : Math.min(immediate, sgn * adv[Math.min(i + 1, N)]);
         drop = before - after;
-        if (drop >= BLUNDER_DROP) reasonKey = "review.blunderReason";
+        const threshold = fromSearch ? SEARCH_BLUNDER_DROP : BLUNDER_DROP;
+        const collapsed = immediate <= -0.95;
+        if (before > HOPELESS_FLOOR && (drop >= threshold || collapsed)) {
+          reasonKey = "review.blunderReason";
+        }
       }
       if (reasonKey) {
         blunders.push({
@@ -131,20 +127,35 @@
           get reason() { return t(this.reasonKey); },
           hard: !!(hard && hard.grade === "blunder"),
           tier: hard && hard.grade === "blunder" ? "hard" : "soft",
-          kind: kind, best: best, punish: punish, gap: 0,
+          kind: kind, motif: null, best: best, punish: punish, gap: 0,
         });
       }
     }
-    // Keep the worst, but list them in playing order — a review is read
-    // forwards. Hard verdicts (missed win / missed block) always survive:
-    // they are facts about the position, not a score difference.
     if (blunders.length > MAX_BLUNDERS) {
       const keep = blunders.slice().sort((a, b) => (b.hard - a.hard) || (b.drop - a.drop)).slice(0, MAX_BLUNDERS);
       const keepSet = new Set(keep.map((x) => x.i));
       blunders = blunders.filter((x) => keepSet.has(x.i));
     }
+    return blunders;
+  }
+
+  function summarize(blunders) {
+    let bCount = 0, wCount = 0;
     for (const b of blunders) { if (b.color === "b") bCount++; else wCount++; }
-    data = { adv, blunders, summary: { b: bCount, w: wCount }, gen, len: N, deepened: false, deepening: false };
+    return { b: bCount, w: wCount };
+  }
+
+  /** Analyze the whole game: per-ply Black-advantage + flagged blunders. */
+  function compute() {
+    const history = deps.getHistory();
+    const gen = deps.getGameGen();
+    const N = history.length;
+    if (data && data.gen === gen && data.len === N) return data;
+    const adv = [];
+    for (let i = 0; i <= N; i++) adv.push(advAt(i));
+    const blunders = detectBlunders(adv, history, false);
+    const opening = deps.identifyOpening ? deps.identifyOpening(history) : null;
+    data = { adv, blunders, summary: summarize(blunders), opening, gen, len: N, swept: false, deepened: false, deepening: false };
     return data;
   }
 
@@ -161,8 +172,8 @@
   }
 
   /**
-   * 第二遍:对每条 soft 失着问一次引擎。返回 Promise,进行中可被 invalidate()
-   * 取消(结果按代际丢弃,不会写进一份已经换掉的数据)。同一份数据只跑一次。
+   * 第二遍:先用 worker 做整局小预算搜索扫描(替换静态曲线并重算真实失着点),
+   * 再对每条 soft 失着问引擎比较并提取确定性五子棋战术事实(漏冲四杀 / 放活四 / 放冲四杀 / 放双杀)。
    */
   function deepen(opts) {
     const d = compute();
@@ -172,10 +183,31 @@
     const onProgress = (opts && opts.onProgress) || function () {};
     d.deepening = true;
     const history = deps.getHistory();
-    const soft = d.blunders.filter((b) => !b.asked && (b.tier === "soft" || (b.tier === "hard" && !b.best)));
     let done = 0;
     let unresolved = 0;
     const run = async () => {
+      // Phase 1 (v4.0):整局搜索扫描,替换静态曲线的冲四锯齿并找回必死前的真实转折手
+      if (!d.swept && deps.reviewSweepAsync && history.length >= 2) {
+        let scores = null;
+        try {
+          scores = await deps.reviewSweepAsync({
+            moves: history,
+            renju: !!(deps.getRenju && deps.getRenju()),
+            nodeBudget: 2500,
+            isStale: () => gen !== deepenGen,
+          });
+        } catch (_) { scores = null; }
+        if (gen !== deepenGen) return d;
+        if (scores && scores.length === history.length + 1) {
+          d.adv = scores.map((s, idx) => (idx > 0 && deps.winLineAt(idx)) ? ((idx - 1) % 2 === 0 ? 1 : -1) : squash(s));
+          d.blunders = detectBlunders(d.adv, history, true);
+          d.summary = summarize(d.blunders);
+          d.swept = true;
+          onProgress(0, d.blunders.length);
+        }
+      }
+      const soft = d.blunders.filter((b) => !b.asked && (b.tier === "soft" || (b.tier === "hard" && !b.best)));
+      const renju = !!(deps.getRenju && deps.getRenju());
       for (const b of soft) {
         if (gen !== deepenGen) return d;
         const pre = deps.boardAfter(b.i - 1);
@@ -185,29 +217,52 @@
           best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: () => gen !== deepenGen });
         } catch (_) { best = null; }
         if (gen !== deepenGen) return d;
-        // null 不是「引擎也这么走」:worker 出错或被重建(v3.2.1 起提示不再重建它,
-        // 只排在这条后面)时悬着的请求以 null 了结。当作没问到,留在原档,下次打开复盘再问。
+        // null 不是「引擎也这么走」:worker 出错或被重建时悬着的请求以 null 了结。
         if (!best) { unresolved++; done++; onProgress(done, soft.length); continue; }
         b.asked = true;
         if (b.tier === "soft") {
           if (sameCell(best, played)) {
-            // 引擎也这么走:不是失着。当场撤掉 —— 进行中的每次 render 都读这份列表
             d.blunders = d.blunders.filter((x) => x !== b);
           } else {
-            const gap = scoreAfter(pre, best, b.color) - scoreAfter(pre, played, b.color);
+            const bestSc = scoreAfter(pre, best, b.color);
+            const playedSc = scoreAfter(pre, played, b.color);
+            const gap = bestSc - playedSc;
             b.gap = gap;
             if (gap >= ENGINE_GAP) {
               b.tier = "engine";
               b.best = best;
               b.reasonKey = "review.engineReason";
-              // 对手怎样惩罚:实际着之后对手的首选
               const after = pre.map((row) => row.slice());
               after[played.r][played.c] = b.color;
+              const oppC = b.color === "b" ? "w" : "b";
               try {
-                const reply = await deps.aiMoveAsync({ board: after, side: b.color === "b" ? "w" : "b", difficulty: difficulty, timeMs: DEEPEN_MS, isStale: () => gen !== deepenGen });
+                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: () => gen !== deepenGen });
                 if (gen !== deepenGen) return d;
                 b.punish = reply || null;
               } catch (_) { b.punish = null; }
+              // v4.0:用引擎确定性诊断提取五子棋战术语言(有证据才说,没证据保持通用引擎解释)
+              if (deps.diagnosePosition) {
+                try {
+                  const preDiag = deps.diagnosePosition(pre, b.color, renju);
+                  const afterDiag = deps.diagnosePosition(after, oppC, renju);
+                  if (preDiag && preDiag.ownVcf && bestSc >= 0.95 && playedSc < 0.85) {
+                    b.motif = "missedVcf";
+                    b.reasonKey = "review.motif.missedVcf";
+                  } else if (afterDiag && afterDiag.ownOpenFour) {
+                    b.motif = "allowedOpen4";
+                    b.reasonKey = "review.motif.allowedOpen4";
+                    if (!b.punish) b.punish = afterDiag.ownOpenFour;
+                  } else if (afterDiag && afterDiag.ownFork) {
+                    b.motif = "allowedFork";
+                    b.reasonKey = "review.motif.allowedFork";
+                    if (!b.punish) b.punish = afterDiag.ownFork;
+                  } else if (afterDiag && afterDiag.ownVcf) {
+                    b.motif = "allowedVcf";
+                    b.reasonKey = "review.motif.allowedVcf";
+                    if (!b.punish) b.punish = afterDiag.ownVcf;
+                  }
+                } catch (_) {}
+              }
             }
           }
         } else if (!sameCell(best, played)) {
@@ -217,7 +272,7 @@
         onProgress(done, soft.length);
       }
       if (gen !== deepenGen) return d;
-      d.summary = { b: d.blunders.filter((b) => b.color === "b").length, w: d.blunders.filter((b) => b.color === "w").length };
+      d.summary = summarize(d.blunders);
       d.deepened = unresolved === 0;
       d.deepening = false;
       return d;
@@ -257,12 +312,25 @@
     } else if (b.kind === "missedBlock") {
       lines.push(t("review.ex.missedBlock", { cell: cellNote(b.punish || b.best) }));
     } else if (b.tier === "engine") {
-      lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
-      if (b.punish) lines.push(t("review.ex.punish"));
+      if (b.motif === "missedVcf") {
+        lines.push(t("review.ex.missedVcf", { cell: cellNote(b.best) }));
+      } else if (b.motif === "allowedOpen4") {
+        lines.push(t("review.ex.allowedOpen4", { cell: cellNote(b.punish) }));
+        if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
+      } else if (b.motif === "allowedFork") {
+        lines.push(t("review.ex.allowedFork", { cell: cellNote(b.punish) }));
+        if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
+      } else if (b.motif === "allowedVcf") {
+        lines.push(t("review.ex.allowedVcf", { cell: cellNote(b.punish) }));
+        if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
+      } else {
+        lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
+        if (b.punish) lines.push(t("review.ex.punish"));
+      }
     } else {
       lines.push(t("review.ex.soft"));
     }
-    return { i: i, color: b.color, tier: b.tier, label: tierLabel(b), reason: b.reason, lines: lines, best: b.best, punish: b.punish, firm: b.tier !== "soft" };
+    return { i: i, color: b.color, tier: b.tier, motif: b.motif || null, label: tierLabel(b), reason: b.reason, lines: lines, best: b.best, punish: b.punish, firm: b.tier !== "soft" };
   }
 
   /**
@@ -446,6 +514,22 @@
     // 头上的数只数站得住的两档;折叠着的「局势波动」由它自己那枚芯片说
     const firmOf = (c) => data.blunders.filter((b) => b.color === c && b.tier !== "soft").length;
     if (stat) stat.textContent = t("review.side.stat", { b: firmOf("b"), w: firmOf("w") });
+    const openingEl = document.getElementById("review-opening");
+    if (openingEl) {
+      if (data.opening) {
+        openingEl.hidden = false;
+        openingEl.textContent = t("opening." + data.opening.id);
+      } else {
+        openingEl.hidden = true;
+        openingEl.textContent = "";
+      }
+    }
+    const numsBtn = document.getElementById("review-nums");
+    if (numsBtn && deps.getMoveNums) {
+      const on = !!deps.getMoveNums();
+      numsBtn.classList.toggle("active", on);
+      numsBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
     const prog = document.getElementById("review-progress");
     if (prog) prog.hidden = !data.deepening;
     const note = document.getElementById("review-renju-note");
@@ -479,10 +563,35 @@
     }
     const ex = document.getElementById("review-side-explain");
     const actions = document.getElementById("review-side-actions");
-    const info = explain(viewIndex);
+    const sb = deps.getSandbox ? deps.getSandbox() : null;
+    const inSb = !!(sb && sb.moves && sb.moves.length > 0);
+    const info = inSb ? null : explain(viewIndex);
     if (ex) {
       ex.innerHTML = "";
-      if (!info) {
+      if (inSb) {
+        const head = document.createElement("div");
+        head.className = "rs-head";
+        head.textContent = t("review.sb.head", { n: sb.fromPly });
+        ex.appendChild(head);
+        const detail = document.createElement("div");
+        detail.className = "muted";
+        if (sb.winLine) {
+          const lastColor = sb.moves[sb.moves.length - 1].color;
+          detail.textContent = t("review.sb.win", {
+            count: sb.moves.length,
+            who: t(lastColor === "b" ? "side.black" : "side.white"),
+          });
+        } else if (sb.busy) {
+          detail.textContent = t("review.sb.thinking");
+        } else {
+          const nextC = (sb.fromPly + sb.moves.length) % 2 === 0 ? "b" : "w";
+          detail.textContent = t("review.sb.status", {
+            count: sb.moves.length,
+            who: t(nextC === "b" ? "side.black" : "side.white"),
+          });
+        }
+        ex.appendChild(detail);
+      } else if (!info) {
         const p = document.createElement("div");
         p.className = "muted";
         p.textContent = data.blunders.length ? t("review.side.pick") : t("review.side.clean");
@@ -505,7 +614,21 @@
         ex.appendChild(ol);
       }
     }
-    if (actions) actions.hidden = !info;
+    if (actions) actions.hidden = false;
+    const sbAi = document.getElementById("review-sb-ai");
+    const sbUndo = document.getElementById("review-sb-undo");
+    const sbExit = document.getElementById("review-sb-exit");
+    const pvBtn = document.getElementById("review-side-pv");
+    if (sbAi) {
+      sbAi.hidden = !inSb;
+      sbAi.disabled = !inSb || !!sb.winLine || !!sb.busy;
+    }
+    if (sbUndo) {
+      sbUndo.hidden = !inSb;
+      sbUndo.disabled = !inSb || !!sb.busy;
+    }
+    if (sbExit) sbExit.hidden = !inSb;
+    if (pvBtn) pvBtn.hidden = inSb;
     // draw after layout so clientWidth is real
     requestAnimationFrame(drawCurve);
   }

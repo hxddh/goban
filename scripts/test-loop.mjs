@@ -126,8 +126,8 @@ const hidden = (page, id) => page.evaluate((i) => { const e = document.getElemen
 const save = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("goban.v12.save") || "null"));
 const archive = (page) => page.evaluate(() => JSON.parse(localStorage.getItem("goban.v12.games") || "[]"));
 
-// 黑 H8 I8 J8 K8 L8 横排五连;白 H7 I7 J7 K7 从不挡 —— 第 8 手白是可证明的漏防
-const GAME = [[7, 7], [8, 7], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], [7, 11]];
+// 黑 H8 I8 J8 K8 L8 横排五连,白第 2 手已挡住 G8(7,6),故黑第 7 手成冲四(唯一赢点 L8),第 8 手白是可证明的漏防
+const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], [7, 11]];
 
 // ---- 1. 终局卡 + 对局自动留存 ----
 {

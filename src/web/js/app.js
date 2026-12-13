@@ -59,8 +59,8 @@
   function budgetForDiff(diff) {
     if (diff === "extreme") return extremeTimeMs();
     if (diff === "hard") return hardTimeMs();
-    if (diff === "normal") return 550; // v1.65:普档换成 C3,250 → 400ms;v3.1:→ 550ms,仍在 600ms 落子节奏以内
-    return 240; // v1.66:入门换成 C3,240ms 让普对入门约七成半(REVIEW-v1.65 §3 E2)
+    if (diff === "normal") return 240; // v4.0:平滑 入门→普通→困难 阶梯(仍在 600ms 落子节奏以内)
+    return 240; // v1.66:入门换成 C3,240ms
   }
 
   /** 档位 → 引擎只有一张表:GobanTier(ai3.js)。v1.66 起四档都走 C3。 */
@@ -296,6 +296,7 @@
     clearHint();
     clearAnalysis();
     clearVariation();
+    clearSandbox();
     hideEndCard();
     Swap2.clearAll();
   }
@@ -318,15 +319,23 @@
 
   function coachFacts(preBoard, sColor, played) {
     const oppC = opp(sColor);
-    const playedWins = Core.wouldWinRule(preBoard, played.r, played.c, sColor, isRenju());
+    const renju = isRenju();
+    const playedWins = Core.wouldWinRule(preBoard, played.r, played.c, sColor, renju);
     if (playedWins) return { grade: "best", key: "coach.winning" };
     // missed win: a five was available but not taken
     const myWins = winCellsRule(preBoard, sColor);
     if (myWins.length) return { grade: "blunder", kind: "missedWin", key: "coach.missedWin", best: myWins[0] };
-    // allowed opponent win-in-1 the move failed to prevent
-    const after = preBoard.map((row) => row.slice());
-    after[played.r][played.c] = sColor;
-    if (winCellsRule(after, oppC).length) return { grade: "blunder", kind: "missedBlock", key: "coach.missedBlock" };
+    // v4.0:只有落子前确实存在唯一合法挡点(非活四/双四绝杀,也非连珠黑禁手陷阱)才算漏防;
+    // 此前在必死的活四前把最后一手标成「漏防」,让终局卡 100% 推荐重下死局。
+    const oppPreWins = winCellsRule(preBoard, oppC);
+    if (oppPreWins.length === 1) {
+      const blk = oppPreWins[0];
+      const blocked = played.r === blk.r && played.c === blk.c;
+      const legalBlk = !(renju && sColor === "b" && Core.forbiddenReason(preBoard, blk.r, blk.c, "b"));
+      if (!blocked && legalBlk) {
+        return { grade: "blunder", kind: "missedBlock", key: "coach.missedBlock", best: blk };
+      }
+    }
     return null;
   }
 
@@ -435,6 +444,7 @@
     hoverCell = null;
     clearHint();
     clearVariation();
+    clearSandbox();
     sync();
   }
 
@@ -450,6 +460,7 @@
     hoverCell = null;
     clearHint();
     clearVariation();
+    clearSandbox();
     sync();
   }
 
@@ -632,15 +643,28 @@
     return forbidPts;
   }
 
-  /** True when human may place on the live board (hover preview allowed). */
+  /** True when human may place on the live board (or trial board during review). */
   function canHoverPlace() {
     if (Swap2.isActive()) return Swap2.canHumanPlace();
+    if (Review.isSideOpen()) {
+      if (sandbox && (sandbox.winLine || sandbox.busy)) return false;
+      if (!inSandbox() && viewIndex > 0 && winLineAt(viewIndex)) return false;
+      return true;
+    }
     if (result !== "play" || !isLive() || aiThinking) return false;
     if (importPaused && mode === "ai" && !isHumanTurn()) return false;
     return isHumanTurn();
   }
 
-  function nextPlaceColor() {
+  function nextPlaceColor(hoverAt) {
+    if (Review.isSideOpen()) {
+      if (inSandbox()) return sandboxNextColor();
+      if (hoverAt) {
+        const info = Review.explain(viewIndex);
+        if (info && info.best && info.best.r === hoverAt.r && info.best.c === hoverAt.c) return info.color;
+      }
+      return viewIndex % 2 === 0 ? "b" : "w";
+    }
     return history.length % 2 === 0 ? "b" : "w";
   }
 
@@ -654,14 +678,15 @@
     }
     const { x, y } = canvasPoint(ev);
     const cell = cellAt(x, y);
-    if (!cell || board[cell.r][cell.c]) {
+    const occBoard = inSandbox() ? sandboxBoard() : board;
+    if (!cell || occBoard[cell.r][cell.c]) {
       if (hoverCell) {
         hoverCell = null;
         draw();
       }
       return;
     }
-    const color = nextPlaceColor();
+    const color = nextPlaceColor(cell);
     if (
       hoverCell &&
       hoverCell.r === cell.r &&
@@ -876,10 +901,14 @@
     boardAfter,
     winLineAt,
     coachFacts,
-    // v3.3:曲线与引擎比较都用 C3 自己的评估(拟合棋型分 + 一眼可见的胜负、知禁手),
-    // 不再用 C1 的静态评估 —— 那个看不见形状,C3 搜出来的战术手常被它判成「差不多」
+    // v3.3:曲线与引擎比较都用 C3 自己的评估;v4.0:deepen 先跑 worker 整局搜索扫描 + 战术事实诊断
     evaluateBoard: (b, me) => window.GobanAi3.evaluateBoard(b, me, { renju: isRenju() }),
     searchScore: (b, me, toMove) => window.GobanAi3.searchScore(b, me, { renju: isRenju(), toMove: toMove, nodeBudget: 4000 }),
+    reviewSweepAsync: (o) => Engine.reviewSweepAsync(o),
+    diagnosePosition: (b, side, renju) => window.GobanAi3.diagnosePosition(b, side, { renju: renju }),
+    identifyOpening: (h) => (window.GobanAiUtil && window.GobanAiUtil.identifyOpening ? window.GobanAiUtil.identifyOpening(h) : null),
+    getSandbox: () => sandbox,
+    getMoveNums: () => showMoveNums,
     getRenju: isRenju,
     getShowCoords: () => !!showCoords,
     winCells: winCellsRule,
@@ -917,6 +946,7 @@
    */
   function closeReview() {
     if (!Review.isSideOpen()) return false;
+    clearSandbox();
     Review.setSideOpen(false);
     if (retry) { sync(); return true; }
     if (result !== "play" && history.length) endCardOn = true;
@@ -962,17 +992,115 @@
     await exportSgfString(buildAnnotatedSgf(), "review-" + sgfFileName());
   }
 
-  // --- principal-variation preview (主变推演) ---
+  // --- principal-variation preview (主变推演) & on-board sandbox (盘上试下) ---
   const PV_PLIES = 6;
   const PV_NODE_BUDGET = 6000; // deterministic per-ply cap → snappy, repeatable
   let variationCells = null; // [{r,c,color,n}] | null
+  let variationBase = null;  // ply index for PV base when showing blunder's better line
+  /** @type {{ fromPly: number, moves: {r:number,c:number,color:string}[], winLine: {r:number,c:number}[]|null, busy: boolean }|null} */
+  let sandbox = null;
+  let sandboxGen = 0;
+  let showMoveNums = false;
 
-  function clearVariation() {
-    if (variationCells) { variationCells = null; }
+  function inSandbox() { return !!(sandbox && sandbox.moves && sandbox.moves.length > 0); }
+
+  function clearSandbox() {
+    if (sandbox) {
+      sandbox = null;
+      sandboxGen += 1;
+    }
   }
 
-  /** Engine's best line forward from ply `fromIndex`, as ghost stones. */
-  function computePV(fromIndex) {
+  function sandboxBoard() {
+    if (!sandbox) return board;
+    const b = boardAfter(sandbox.fromPly);
+    for (const m of sandbox.moves) b[m.r][m.c] = m.color;
+    return b;
+  }
+
+  function sandboxNextColor() {
+    if (!sandbox) return viewIndex % 2 === 0 ? "b" : "w";
+    return (sandbox.fromPly + sandbox.moves.length) % 2 === 0 ? "b" : "w";
+  }
+
+  function placeSandbox(r, c) {
+    if (!Review.isSideOpen()) return;
+    if (sandbox && (sandbox.winLine || sandbox.busy)) return;
+    if (!sandbox) {
+      const info = Review.explain(viewIndex);
+      const hitBest = info && info.best && info.best.r === r && info.best.c === c;
+      if (!hitBest && viewIndex > 0 && winLineAt(viewIndex)) return;
+      sandbox = { fromPly: hitBest ? Math.max(0, viewIndex - 1) : viewIndex, moves: [], winLine: null, busy: false };
+    }
+    const sbBd = sandboxBoard();
+    if (sbBd[r][c]) return;
+    const color = sandboxNextColor();
+    const why = forbiddenReason(sbBd, r, c, color);
+    if (why) {
+      if (!sandbox.moves.length) sandbox = null;
+      toast(t("renju.blocked." + why));
+      return;
+    }
+    sbBd[r][c] = color;
+    sandbox.moves.push({ r, c, color });
+    sandbox.winLine = Core.findWinRule(sbBd, r, c, color, isRenju());
+    clearVariation();
+    hoverCell = null;
+    playMoveSound(color, sandbox.winLine ? "win" : winCellsRule(sbBd, color).length ? "threat" : undefined);
+    sync();
+  }
+
+  function sandboxUndo() {
+    if (!inSandbox() || sandbox.busy) return;
+    sandbox.moves.pop();
+    sandbox.winLine = null;
+    if (!sandbox.moves.length) clearSandbox();
+    hoverCell = null;
+    sync();
+  }
+
+  async function sandboxAiReply() {
+    if (!inSandbox() || sandbox.winLine || sandbox.busy) return;
+    const sbBd = sandboxBoard();
+    if (Core.boardFull(sbBd)) return;
+    const color = sandboxNextColor();
+    const sg = ++sandboxGen;
+    const gen = gameGen;
+    sandbox.busy = true;
+    sync();
+    let mv = null;
+    try {
+      mv = await aiMoveAsync({
+        board: sbBd,
+        side: color,
+        difficulty: "hard",
+        timeMs: 600,
+        renju: isRenju(),
+        isStale: () => sg !== sandboxGen || gen !== gameGen,
+      });
+    } catch (_) { mv = null; }
+    if (sg !== sandboxGen || gen !== gameGen || !sandbox) return;
+    sandbox.busy = false;
+    if (mv && !sbBd[mv.r][mv.c]) {
+      sbBd[mv.r][mv.c] = color;
+      sandbox.moves.push({ r: mv.r, c: mv.c, color });
+      sandbox.winLine = Core.findWinRule(sbBd, mv.r, mv.c, color, isRenju());
+      playMoveSound(color, sandbox.winLine ? "win" : winCellsRule(sbBd, color).length ? "threat" : undefined);
+    }
+    sync();
+  }
+
+  function toggleMoveNums() {
+    showMoveNums = !showMoveNums;
+    sync();
+  }
+
+  function clearVariation() {
+    if (variationCells || variationBase !== null) { variationCells = null; variationBase = null; }
+  }
+
+  /** Engine's best line forward from ply `fromIndex` (optionally forced first move), as ghost stones. */
+  function computePV(fromIndex, firstMove) {
     if (fromIndex > 0 && winLineAt(fromIndex)) return []; // already decided
     const bd = boardAfter(fromIndex);
     if (Core.boardFull(bd)) return [];
@@ -980,14 +1108,17 @@
     const renju = isRenju();
     const pv = [];
     for (let k = 0; k < PV_PLIES; k++) {
-      const mv = window.GobanAi3.aiMove({
-        board: bd,
-        side: side,
-        difficulty: "hard",
-        nodeBudget: PV_NODE_BUDGET,
-        renju: renju,
-        vary: false,
-      });
+      let mv = k === 0 && firstMove && !bd[firstMove.r][firstMove.c] ? firstMove : null;
+      if (!mv) {
+        mv = window.GobanAi3.aiMove({
+          board: bd,
+          side: side,
+          difficulty: "hard",
+          nodeBudget: PV_NODE_BUDGET,
+          renju: renju,
+          vary: false,
+        });
+      }
       if (!mv || bd[mv.r][mv.c]) break;
       bd[mv.r][mv.c] = side;
       pv.push({ r: mv.r, c: mv.c, color: side, n: k + 1 });
@@ -998,10 +1129,19 @@
   }
 
   function runVariation() {
-    const pv = computePV(viewIndex);
-    variationCells = pv.length ? pv : null;
+    // v4.0:在失着上点「推演」,展示「如果当初走更好的一手(实心点),后面会怎么发展」
+    const info = Review.isSideOpen() && !inSandbox() ? Review.explain(viewIndex) : null;
+    if (info && info.best && viewIndex > 0) {
+      const pv = computePV(viewIndex - 1, info.best);
+      variationCells = pv.length ? pv : null;
+      variationBase = pv.length ? viewIndex - 1 : null;
+    } else {
+      const pv = computePV(viewIndex, null);
+      variationCells = pv.length ? pv : null;
+      variationBase = null;
+    }
     sync();
-    if (!pv.length) toast(t("pv.none")); // 摆出来了就不用再说一遍
+    if (!variationCells) toast(t("pv.none"));
   }
 
   // --- v1.63: 复盘第二遍(引擎比较) ---
@@ -1225,11 +1365,13 @@
     // 此前主按钮是「从第 N 手重下」,下一盘要去顶栏点「新局」再点「开始」,两下。
     const rematchBtn = document.getElementById("end-card-rematch");
     if (rematchBtn) rematchBtn.hidden = !!retry;
-    // 用时:下棋时顶栏不再显示计时器(v3.0),这一局用了多久写在这里
+    // 用时:下棋时顶栏不再显示计时器(v3.0),这一局用了多久写在这里;v4.0:认出标准开局时轻附局名
     const timeEl = document.getElementById("end-card-time");
     if (timeEl) {
       timeEl.hidden = !!retry;
-      timeEl.textContent = t("endcard.time", { t: formatDuration(nowElapsed()), n: history.length });
+      const op = window.GobanAiUtil && window.GobanAiUtil.identifyOpening ? window.GobanAiUtil.identifyOpening(history) : null;
+      const baseTime = t("endcard.time", { t: formatDuration(nowElapsed()), n: history.length });
+      timeEl.textContent = op ? baseTime + " · " + t("opening." + op.id) : baseTime;
     }
     // v1.71:终局卡只留两个动作(重下关键一手 · 看复盘);「再来一局」就是顶栏高亮的「新局」,
     // 只在重下线上留一个「再试一次」—— 那是练习闭环里的下一步,顶栏没有它
@@ -1281,10 +1423,18 @@
       const b = ev.target.closest("button[data-i]");
       if (b) setViewIndex(Number(b.dataset.i));
     });
+    const numsBtn = document.getElementById("review-nums");
+    if (numsBtn) numsBtn.onclick = () => { toggleMoveNums(); };
     const retryBtn = document.getElementById("review-side-retry");
-    if (retryBtn) retryBtn.onclick = () => { if (Review.explain(viewIndex)) startRetry(viewIndex); };
+    if (retryBtn) retryBtn.onclick = () => { if (viewIndex >= 1) startRetry(viewIndex); };
     const pvBtn = document.getElementById("review-side-pv");
     if (pvBtn) pvBtn.onclick = () => { runVariation(); };
+    const sbAi = document.getElementById("review-sb-ai");
+    if (sbAi) sbAi.onclick = () => { sandboxAiReply(); };
+    const sbUndo = document.getElementById("review-sb-undo");
+    if (sbUndo) sbUndo.onclick = () => { sandboxUndo(); };
+    const sbExit = document.getElementById("review-sb-exit");
+    if (sbExit) sbExit.onclick = () => { clearSandbox(); sync(); };
     const closeBtn = document.getElementById("review-side-close");
     if (closeBtn) closeBtn.onclick = () => { closeReview(); };
     const retryBack = document.getElementById("retry-back");
@@ -1449,19 +1599,25 @@
 
 
   Draw.attach(canvas, ctx, () => ({
-    board: board,
+    board: inSandbox()
+      ? boardAfter(sandbox.fromPly)
+      : (variationCells && variationBase !== null ? boardAfter(variationBase) : board),
     history: history,
-    viewIndex: viewIndex,
+    viewIndex: variationCells && variationBase !== null ? variationBase : viewIndex,
     themeId: themeId,
-    placeAnim: placeAnim,
-    winLine: winLine,
-    winFlashUntil: winFlashUntil,
+    placeAnim: inSandbox() ? null : placeAnim,
+    winLine: inSandbox()
+      ? sandbox.winLine
+      : (variationCells && variationBase !== null ? null : winLine),
+    winFlashUntil: inSandbox() ? 0 : winFlashUntil,
     winTone: mode === "ai" && result !== "play" && result !== "draw" && result !== humanColor ? "loss" : "win",
     hover: hoverCell,
     hint: hintCell,
     // v3.3:复盘面板开着、看的是一处失着时,把「更好的一手 / 对手的落点 / 威胁线」画在盘上
-    reviewMarks: Review.isSideOpen() && !hintCell && !(variationCells && variationCells.length) ? Review.marks(viewIndex) : null,
+    reviewMarks: Review.isSideOpen() && !inSandbox() && !hintCell && !(variationCells && variationCells.length) ? Review.marks(viewIndex) : null,
     variation: variationCells,
+    sandbox: inSandbox() ? sandbox : null,
+    moveNums: showMoveNums && (Review.isSideOpen() || !isLive()),
     forbidden: forbiddenPoints(),
     cursor: kbCursor,
     coords: showCoords,
@@ -1493,6 +1649,8 @@
     const pad = px("--stage-pad", 12), chrome = px("--chrome-h", 44), tl = px("--tl-h", 36);
     // 看的是真的显示没有:练习卡片靠 .show、练习时对局那几张靠样式收起,都不是 hidden 属性
     const empty = !dock || ![...dock.children].some((c) => !c.hidden && getComputedStyle(c).display !== "none");
+    const firstPaint = !lastLayout;
+    if (firstPaint && dock) dock.style.transition = "none";
     appEl.classList.toggle("dock-empty", empty);
     const side = W >= H;
     appEl.classList.toggle("dock-side", side);
@@ -1520,6 +1678,7 @@
       dockH = empty ? 0 : Math.ceil(dock.getBoundingClientRect().height);
       board = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * pad - tl - dockH - (dockH ? pad : 0)));
     }
+    if (firstPaint && dock) { void dock.offsetWidth; dock.style.transition = ""; }
     board = Math.max(160, board);
     root.style.setProperty("--board-size", board + "px");
     root.style.setProperty("--board-shift", shift + "px");
@@ -1716,6 +1875,11 @@
     if (Swap2.isActive()) {
       if (Swap2.isPlacePhase()) Swap2.placeStone(r, c, fromAi);
       return; // choice phases: board clicks do nothing
+    }
+    // v4.0:复盘时点任意空交叉点直接在盘上试下变化(不改原谱)
+    if (!fromAi && Review.isSideOpen()) {
+      placeSandbox(r, c);
+      return;
     }
     if (result !== "play") return;
     if (!isLive()) {
@@ -2172,8 +2336,8 @@
     const offOriginal = !!retry && viewIndex > retry.ply;
     const sideRetry = document.getElementById("review-side-retry");
     if (sideRetry) {
-      sideRetry.hidden = offOriginal;
-      sideRetry.textContent = t("endcard.retry", { n: viewIndex });
+      sideRetry.hidden = inSandbox() || offOriginal || viewIndex < 1;
+      if (viewIndex >= 1) sideRetry.textContent = t("endcard.retry", { n: viewIndex });
     }
     // v1.71:没有可复盘的(不足两手)就不显示「复盘」,不再是一个只会说「先下几手」的按钮
     const reviewBtn = document.getElementById("sgf-review");
@@ -2537,6 +2701,7 @@
       if (helpModal.classList.contains("show")) { closeHelp(); return; }
       if (closePopovers()) return;
       if (Practice.isOpen()) { Practice.close(); return; }
+      if (inSandbox()) { clearSandbox(); sync(); return; }
       if (closeReview()) return;
       // 棋盘有焦点时 Esc 交给棋盘(「Esc 离开」是它播报过的承诺)
       if (document.activeElement === canvas && handleBoardKey(ev)) return;
@@ -2590,11 +2755,14 @@
     if (ev.key === "ArrowRight") { ev.preventDefault(); setViewIndex(viewIndex + 1); return; }
     if (ev.key === "Home") { ev.preventDefault(); setViewIndex(0); return; }
     if (ev.key === "End") { ev.preventDefault(); setViewIndex(history.length); return; }
-    if ((ev.metaKey || ev.ctrlKey) && k === "z") { ev.preventDefault(); undo(); }
+    if ((ev.metaKey || ev.ctrlKey) && k === "z") { ev.preventDefault(); if (inSandbox()) sandboxUndo(); else undo(); }
     else if ((ev.metaKey || ev.ctrlKey) && k === "n") { ev.preventDefault(); requestNewGame(); }
     // v2.0:⌘1 / ⌘2 退役 —— 换模式只在「新局」卡片里
-    else if (k === "z" && !ev.metaKey && !ev.ctrlKey) undo();
+    else if (k === "z" && !ev.metaKey && !ev.ctrlKey) { if (inSandbox()) sandboxUndo(); else undo(); }
     else if (k === "n" && !ev.metaKey && !ev.ctrlKey) requestNewGame();
+    else if (k === "m" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      if (Review.isSideOpen() || !isLive()) { ev.preventDefault(); toggleMoveNums(); }
+    }
     else if (k === "h" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
       ev.preventDefault();
       requestHint();

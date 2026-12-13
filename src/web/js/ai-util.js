@@ -57,8 +57,80 @@
     return list;
   }
 
-  /** Deterministic opening book for ≤ 2 stones on the board. */
-  function bookMove(board, me) {
+  /**
+   * The 26 classic Renju / Gomoku standard openings (13 direct 直指 + 13 diagonal 斜指),
+   * authored canonically around TianYuan (7,7):
+   *   direct   → W2 = (-1, 0), B3 in dc >= 0
+   *   diagonal → W2 = (-1, 1), B3 in dr + dc >= 0
+   * Display names live in i18n.js under `opening.<id>` (no Chinese literals here).
+   */
+  const OPENINGS_26 = [
+    // 13 direct (直指)
+    { id: "hanxing",  kind: "direct",   w: [-1, 0], b: [-2, 0] },
+    { id: "xiyue",    kind: "direct",   w: [-1, 0], b: [-2, 1] },
+    { id: "shuxing",  kind: "direct",   w: [-1, 0], b: [-2, 2] },
+    { id: "huayue",   kind: "direct",   w: [-1, 0], b: [-1, 1] },
+    { id: "canyue",   kind: "direct",   w: [-1, 0], b: [-1, 2] },
+    { id: "yuyue",    kind: "direct",   w: [-1, 0], b: [0, 1] },
+    { id: "jinxing",  kind: "direct",   w: [-1, 0], b: [0, 2] },
+    { id: "songyue",  kind: "direct",   w: [-1, 0], b: [1, 0] },
+    { id: "qiuyue",   kind: "direct",   w: [-1, 0], b: [1, 1] },
+    { id: "xinyue",   kind: "direct",   w: [-1, 0], b: [1, 2] },
+    { id: "ruixing",  kind: "direct",   w: [-1, 0], b: [2, 0] },
+    { id: "shanyue",  kind: "direct",   w: [-1, 0], b: [2, 1] },
+    { id: "youxing",  kind: "direct",   w: [-1, 0], b: [2, 2] },
+    // 13 diagonal (斜指)
+    { id: "changxing", kind: "diagonal", w: [-1, 1], b: [-2, 2] },
+    { id: "xiayue",    kind: "diagonal", w: [-1, 1], b: [-1, 2] },
+    { id: "hengxing",  kind: "diagonal", w: [-1, 1], b: [0, 2] },
+    { id: "shuiyue",   kind: "diagonal", w: [-1, 1], b: [1, 2] },
+    { id: "liuxing",   kind: "diagonal", w: [-1, 1], b: [2, 2] },
+    { id: "yunyue",    kind: "diagonal", w: [-1, 1], b: [0, 1] },
+    { id: "puyue",     kind: "diagonal", w: [-1, 1], b: [1, 1] },
+    { id: "lanyue",    kind: "diagonal", w: [-1, 1], b: [2, 1] },
+    { id: "yinyue",    kind: "diagonal", w: [-1, 1], b: [1, 0] },
+    { id: "mingxing",  kind: "diagonal", w: [-1, 1], b: [2, 0] },
+    { id: "xieyue",    kind: "diagonal", w: [-1, 1], b: [1, -1] },
+    { id: "mingyue",   kind: "diagonal", w: [-1, 1], b: [2, -1] },
+    { id: "huixing",   kind: "diagonal", w: [-1, 1], b: [2, -2] },
+  ];
+
+  const REL_SYMS = [
+    (r, c) => [r, c],   (r, c) => [c, -r],  (r, c) => [-r, -c], (r, c) => [-c, r],
+    (r, c) => [r, -c],  (r, c) => [-c, -r], (r, c) => [-r, c],  (r, c) => [c, r],
+  ];
+
+  /** Map canonical (w,b) offsets under all 8 symmetries → opening entry. */
+  const OPENING_LOOKUP = new Map();
+  for (const op of OPENINGS_26) {
+    for (const f of REL_SYMS) {
+      const [wr, wc] = f(op.w[0], op.w[1]);
+      const [br, bc] = f(op.b[0], op.b[1]);
+      const key = wr + "," + wc + "|" + br + "," + bc;
+      if (!OPENING_LOOKUP.has(key)) OPENING_LOOKUP.set(key, op);
+    }
+  }
+
+  /**
+   * Identify whether the first three moves form one of the 26 standard openings
+   * (symmetry-invariant around TianYuan). Returns `{ id, kind }` or `null`.
+   */
+  function identifyOpening(history) {
+    if (!Array.isArray(history) || history.length < 3) return null;
+    const m0 = history[0], m1 = history[1], m2 = history[2];
+    if (!m0 || !m1 || !m2 || m0.r !== 7 || m0.c !== 7) return null;
+    const key = (m1.r - 7) + "," + (m1.c - 7) + "|" + (m2.r - 7) + "," + (m2.c - 7);
+    const hit = OPENING_LOOKUP.get(key);
+    return hit ? { id: hit.id, kind: hit.kind } : null;
+  }
+
+  /** Curated playable ply-3 pools (direct & diagonal) so games vary naturally. */
+  const BOOK_DIRECT = ["huayue", "songyue", "hanxing", "xiyue", "canyue", "yuyue", "qiuyue", "ruixing", "xinyue", "shuxing"];
+  const BOOK_DIAGONAL = ["puyue", "lanyue", "yunyue", "yinyue", "shuiyue", "xieyue", "mingxing", "xiayue", "hengxing", "mingyue"];
+  const OPENING_BY_ID = new Map(OPENINGS_26.map((o) => [o.id, o]));
+
+  /** Opening book for ≤ 2 stones on the board. Deterministic when `opts.vary === false`. */
+  function bookMove(board, me, opts) {
     const stones = [];
     for (let r = 0; r < SZ; r++) {
       for (let c = 0; c < SZ; c++) {
@@ -69,17 +141,42 @@
       }
     }
     if (!stones.length) return { r: 7, c: 7 };
+    const vary = !(opts && opts.vary === false);
+    const rnd = opts && typeof opts.rng === "function" ? opts.rng : Math.random;
     if (stones.length === 1) {
       const s = stones[0];
-      if (s.r === 7 && s.c === 7) return { r: 6, c: 8 }; // diagonal contact
+      if (s.r === 7 && s.c === 7) {
+        if (!vary) return { r: 6, c: 8 }; // deterministic diagonal contact
+        // v4.0: naturally mix direct (直指 45%) and diagonal (斜指 55%) replies
+        return rnd() < 0.45 ? { r: 6, c: 7 } : { r: 6, c: 8 };
+      }
       return !board[7][7] ? { r: 7, c: 7 } : null;
     }
-    // ply 3, we hold the center: answer with the far-side diagonal (斜指-style)
+    // ply 3, we hold the center
     const mine = stones.find((x) => x.s === me);
     const theirs = stones.find((x) => x.s !== me);
     if (!mine || !theirs || mine.r !== 7 || mine.c !== 7) return null;
     const dr = theirs.r - 7;
     const dc = theirs.c - 7;
+    if (vary && Math.abs(dr) <= 1 && Math.abs(dc) <= 1) {
+      const isDirect = dr === 0 || dc === 0;
+      const pool = isDirect ? BOOK_DIRECT : BOOK_DIAGONAL;
+      const pick = OPENING_BY_ID.get(pool[Math.min(pool.length - 1, (rnd() * pool.length) | 0)]);
+      if (pick) {
+        // Find all symmetries mapping canonical w → (dr, dc) and pick one
+        const matches = [];
+        for (const f of REL_SYMS) {
+          const [wr, wc] = f(pick.w[0], pick.w[1]);
+          if (wr === dr && wc === dc) {
+            const [br, bc] = f(pick.b[0], pick.b[1]);
+            const pr = 7 + br, pc = 7 + bc;
+            if (pr >= 0 && pr < SZ && pc >= 0 && pc < SZ && !board[pr][pc]) matches.push({ r: pr, c: pc });
+          }
+        }
+        if (matches.length) return matches[Math.min(matches.length - 1, (rnd() * matches.length) | 0)];
+      }
+    }
+    // Deterministic fallback (vary:false or distant ply-2): far-side diagonal
     const pr = 7 - (dr === 0 ? 1 : dr > 0 ? 1 : -1);
     const pc = 7 - (dc === 0 ? 1 : dc > 0 ? 1 : -1);
     if (pr >= 0 && pr < SZ && pc >= 0 && pc < SZ && !board[pr][pc]) {
@@ -188,6 +285,8 @@
   global.GobanAiUtil = {
     listWinCells: listWinCells,
     bookMove: bookMove,
+    OPENINGS_26: OPENINGS_26,
+    identifyOpening: identifyOpening,
     symmetryOrbit: symmetryOrbit,
     stabilizer: stabilizer,
     varyBySymmetry: varyBySymmetry,

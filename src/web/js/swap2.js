@@ -15,13 +15,23 @@
   const Ui = global.GobanUi;
 
   /**
-   * 电脑布的 3 子:黑 (0,0)、白、黑的相对位置,按 C3 小搜索选出最接近均势的六种
-   * (轮到白, |分| ≤ 700, 自由与连珠同一批)。每局随机取一种、再随机转一个对称。
+   * 电脑布的 3 子:黑 (0,0)、白、黑的相对位置,按 C3 20k/60k 节点搜索验证过
+   * (轮到白, |分| ≤ 450, 自由与连珠同一批)。每局随机取一种、再随机转一个对称(80 种变化)。
    */
   const SWAP2_OPENINGS = [
-    [[0, 0], [-1, 1], [2, -2]], [[0, 0], [-1, 0], [2, -2]], [[0, 0], [-1, 1], [-2, 2]],
-    [[0, 0], [-1, 1], [-2, -2]], [[0, 0], [-1, 0], [2, -1]], [[0, 0], [-1, 0], [1, -2]],
+    [[0, 0], [-1, 1], [3, -3]],
+    [[0, 0], [-2, 2], [-3, 3]],
+    [[0, 0], [-2, 0], [-3, -3]],
+    [[0, 0], [-1, 1], [-3, -3]],
+    [[0, 0], [-2, 1], [-3, 3]],
+    [[0, 0], [-1, 0], [2, -2]],
+    [[0, 0], [-2, 0], [2, -3]],
+    [[0, 0], [-1, 1], [2, -3]],
+    [[0, 0], [-2, 1], [-3, -3]],
+    [[0, 0], [-1, 1], [-2, 2]],
   ];
+  /** 电脑在 p2choose 判定「均势→加两手」的搜索分带阈值 */
+  const ADD2_BAND = 380;
   const SYM8 = [
     (r, c) => [r, c], (r, c) => [c, -r], (r, c) => [-r, -c], (r, c) => [-c, r],
     (r, c) => [r, -c], (r, c) => [-c, -r], (r, c) => [-r, c], (r, c) => [c, r],
@@ -40,13 +50,16 @@
   function leadOf() { return lead; }
   function isPlacePhase() { return !!(state && (state.phase === "place" || state.phase === "place2")); }
   function isAiPlacing() {
-    return !!(state && deps && deps.getMode() === "ai" && state.lead === "ai" && state.phase === "place");
+    if (!state || !deps || deps.getMode() !== "ai") return false;
+    return (state.lead === "ai" && state.phase === "place") ||
+      (state.lead !== "ai" && state.phase === "place2");
   }
   /** True when the human player may place an opening stone right now. */
   function canHumanPlace() {
     if (!state) return false;
     if (state.phase === "place") return !(deps && deps.getMode() === "ai" && state.lead === "ai");
-    return state.phase === "place2";
+    if (state.phase === "place2") return !(deps && deps.getMode() === "ai" && state.lead !== "ai");
+    return false;
   }
 
   function hideBar() {
@@ -117,6 +130,7 @@
       const guard = (fn) => () => { if (gen === deps.getGameGen()) fn(); };
       if (state.lead === "ai" && savedPhase === "place") setTimeout(guard(aiLay), 500);
       else if (state.lead !== "ai" && savedPhase === "p2choose") setTimeout(guard(aiSwap2Choose), 500);
+      else if (state.lead !== "ai" && savedPhase === "place2") setTimeout(guard(aiLayAdd2), 500);
       else if (state.lead === "ai" && savedPhase === "p1choose") setTimeout(guard(aiSwap1Choose), 500);
     }
   }
@@ -151,7 +165,7 @@
 
   function placeStone(r, c, fromAi) {
     if (!state || fromAi) return;
-    if (deps.getMode() === "ai" && state.lead === "ai" && state.phase === "place") return;
+    if (isAiPlacing()) return;
     layOpeningStone(r, c);
   }
 
@@ -183,18 +197,90 @@
   }
 
   /**
+   * 电脑在 Swap2 选边时的局面评分(黑方视角)。
+   */
+  function aiEvalBlack(bd, toMove, renju) {
+    return global.GobanAi3.searchScore(bd, "b", { renju: !!renju, toMove: toMove, nodeBudget: 20000 });
+  }
+
+  /**
    * 电脑挑边:哪边好拿哪边(C3 小搜索判断黑方优劣)。
    */
   function aiTakesBlack() {
     const history = deps.getHistory();
     const bd = Core.boardAfter(history, history.length);
     const toMove = history.length % 2 === 0 ? "b" : "w";
-    return global.GobanAi3.searchScore(bd, "b", { renju: deps.isRenju(), toMove: toMove, nodeBudget: 20000 }) > 0;
+    return aiEvalBlack(bd, toMove, deps.isRenju()) > 0;
+  }
+
+  /**
+   * v4.0:电脑在 3 手后(p2choose)的三选一决策:
+   *   分值 > +ADD2_BAND  → 执黑 ("black")
+   *   分值 < -ADD2_BAND  → 执白 ("white")
+   *   均势带 [-ADD2_BAND, +ADD2_BAND] → 加两手 ("add2"),把选边权交回玩家
+   */
+  function aiSwap2Decision(bd, renju) {
+    const sc = aiEvalBlack(bd, "w", renju);
+    if (sc > ADD2_BAND) return "black";
+    if (sc < -ADD2_BAND) return "white";
+    return "add2";
+  }
+
+  /** 电脑选了加两手后,连续落下第 4 手(白)与第 5 手(黑),随后由玩家在 p1choose 选边。 */
+  function aiLayAdd2() {
+    if (!state || state.phase !== "place2" || state.lead === "ai") return;
+    const gen = deps.getGameGen();
+    const history = deps.getHistory();
+    const bd = Core.boardAfter(history, history.length);
+    const renju = deps.isRenju();
+    let pair = null;
+    if (history.length === 3 && global.GobanAi3 && typeof global.GobanAi3.swap2Add2 === "function") {
+      pair = global.GobanAi3.swap2Add2(bd, { renju: renju });
+    }
+    const pickNear = (b) => {
+      const o = history[0] || { r: 7, c: 7 };
+      for (let d = 1; d <= 4; d++) {
+        for (let r = o.r - d; r <= o.r + d; r++) {
+          for (let c = o.c - d; c <= o.c + d; c++) {
+            if (r >= 0 && r < 15 && c >= 0 && c < 15 && !b[r][c]) return { r, c };
+          }
+        }
+      }
+      return null;
+    };
+    const step = () => {
+      if (gen !== deps.getGameGen() || !state || state.phase !== "place2" || state.lead === "ai") return;
+      const curHist = deps.getHistory();
+      const idx = curHist.length - 3;
+      const curBd = Core.boardAfter(curHist, curHist.length);
+      let p = pair && pair[idx];
+      if (!p || curBd[p.r][p.c]) p = pickNear(curBd);
+      if (!p) return;
+      layOpeningStone(p.r, p.c);
+      if (state && state.phase === "place2") setTimeout(step, 520);
+    };
+    step();
   }
 
   function aiSwap2Choose() {
     if (!state || state.phase !== "p2choose") return;
-    settle(aiTakesBlack() ? "w" : "b");
+    const history = deps.getHistory();
+    const bd = Core.boardAfter(history, history.length);
+    const pick = aiSwap2Decision(bd, deps.isRenju());
+    if (pick === "add2") {
+      state.phase = "place2";
+      renderBar();
+      deps.sync();
+      deps.saveGame();
+      const gen = deps.getGameGen();
+      setTimeout(() => {
+        if (gen !== deps.getGameGen()) return;
+        aiLayAdd2();
+      }, 420);
+      return;
+    }
+    // pick === "black" → AI takes black, so human plays white
+    settle(pick === "black" ? "w" : "b");
   }
 
   function aiSwap1Choose() {
@@ -250,5 +336,7 @@
     isAiPlacing,
     canHumanPlace,
     openingCells,
+    aiSwap2Decision,
+    SWAP2_OPENINGS,
   };
 })(typeof window !== "undefined" ? window : globalThis);
