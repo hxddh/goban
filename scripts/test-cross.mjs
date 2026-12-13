@@ -529,8 +529,9 @@ if (runShard(1)) {
   await dismissConfirm(page);
   await click(7, 7); await page.waitForTimeout(80);
   await click(7, 8); await page.waitForTimeout(80);
-  // 3rd stone starts a 350ms AI decision timer — reload BEFORE it fires
-  await click(5, 5); await page.waitForTimeout(60);
+  // 3rd stone (6,6) forms a clearly Black-favored opening (+1859) so AI immediately settles
+  // instead of choosing add2; reload BEFORE its 350ms decision timer fires.
+  await click(6, 6); await page.waitForTimeout(60);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForTimeout(1200); // restore + 500ms rescheduled AI choice + settle
   const after = await snap(page);
