@@ -1649,6 +1649,8 @@
     const pad = px("--stage-pad", 12), chrome = px("--chrome-h", 44), tl = px("--tl-h", 36);
     // 看的是真的显示没有:练习卡片靠 .show、练习时对局那几张靠样式收起,都不是 hidden 属性
     const empty = !dock || ![...dock.children].some((c) => !c.hidden && getComputedStyle(c).display !== "none");
+    const firstPaint = !lastLayout;
+    if (firstPaint && dock) dock.style.transition = "none";
     appEl.classList.toggle("dock-empty", empty);
     const side = W >= H;
     appEl.classList.toggle("dock-side", side);
@@ -1676,6 +1678,7 @@
       dockH = empty ? 0 : Math.ceil(dock.getBoundingClientRect().height);
       board = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * pad - tl - dockH - (dockH ? pad : 0)));
     }
+    if (firstPaint && dock) { void dock.offsetWidth; dock.style.transition = ""; }
     board = Math.max(160, board);
     root.style.setProperty("--board-size", board + "px");
     root.style.setProperty("--board-shift", shift + "px");
