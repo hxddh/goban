@@ -967,8 +967,117 @@
     return { cell: bestCell, depth: doneDepth, score: bestScore };
   }
 
+  // --- 「相当」(v7.0)----------------------------------------------------------
+  /**
+   * 跟着玩家升降的对手:从 1 到 MATCH_MAX 级,界面上从不显示。每一级是
+   *   base  从哪一档的搜索起(搜得多深、多宽、多久)
+   *   miss  漏看活三的倾向(再乘「这条线有多难看见」,见 hideOf),0 = 从不漏
+   *   slip  平静局面里不挑最好的一手、在前几名里随便下的概率
+   *   d/vcf 覆盖 base 的搜索层数 / 防对手连冲的深度(低级别看不远)
+   *   ms    覆盖 base 的每手时间
+   * 对手已经成四,任何一级都会挡;自己能成五,任何一级都会下。
+   * 数值由模拟棋手的对局尺定(scripts/bench-novice.mjs)。
+   */
+  const MATCH = [null,
+    { base: "easy", miss: 2.60, slip: 0.75, d: 1, vcf: 0 },
+    { base: "easy", miss: 2.00, slip: 0.55, d: 1, vcf: 0 },
+    { base: "easy", miss: 1.55, slip: 0.35, d: 2, vcf: 0 },
+    { base: "easy", miss: 1.25, slip: 0.20, d: 2, vcf: 0 },
+    { base: "easy", miss: 1.00, slip: 0.10, d: 4, vcf: 4 },
+    { base: "easy", miss: 0.80, slip: 0.05, d: 6 },
+    { base: "normal", miss: 0.62, slip: 0 },
+    { base: "normal", miss: 0.44, slip: 0 },
+    { base: "normal", miss: 0.29, slip: 0 },
+    { base: "normal", miss: 0.16, slip: 0 },
+    { base: "normal", miss: 0, slip: 0 },
+    { base: "hard", miss: 0, slip: 0, ms: 600 },
+    { base: "hard", miss: 0, slip: 0 },
+    { base: "extreme", miss: 0, slip: 0 },
+  ];
+  const MATCH_MAX = MATCH.length - 1;
+  function matchLevel(l) {
+    const n = Math.round(Number(l));
+    return MATCH[n >= 1 && n <= MATCH_MAX ? n : 5];
+  }
+  /** 这一级每手的时间上限(毫秒) */
+  function matchBudget(l) { const L = matchLevel(l); return L.ms || profileFor(L.base, {}).budgetMs; }
+
+  /**
+   * side 在 cell 落子就成活四的那条线,有多难被人看见:1 上下,越大越难。
+   * 斜的比横竖难,中间有空的比连着的难,子挤在一起比空旷处难。取最显眼的那一条。
+   */
+  function hideOf(side, cell) {
+    const r = (cell / SZ) | 0, c = cell % SZ, me = side + 1;
+    let crowd = 0;
+    for (let y = Math.max(0, r - 2); y <= Math.min(SZ - 1, r + 2); y++)
+      for (let x = Math.max(0, c - 2); x <= Math.min(SZ - 1, c + 2); x++) if (bd[y * SZ + x]) crowd++;
+    let best = 9;
+    for (let d = 0; d < 4; d++) {
+      if (pat[(side * N + cell) * 4 + d] < B4) continue;
+      const dr = DIRS[d][0], dc = DIRS[d][1];
+      let run = 0;
+      for (const k of [1, -1]) {
+        let y = r + dr * k, x = c + dc * k;
+        while (y >= 0 && y < SZ && x >= 0 && x < SZ && bd[y * SZ + x] === me) { run++; y += dr * k; x += dc * k; }
+      }
+      // 三颗连着、落在一头:一眼可见;落在中间(跳三)或还隔着空:要数一数
+      const oneSide = run >= 3 && !(inLine(r + dr, c + dc, me) && inLine(r - dr, c - dc, me));
+      const w = (dr && dc ? 1.35 : 0.55) * (oneSide ? 0.8 : 1.5) * (crowd >= 9 ? 1.35 : 0.8);
+      if (w < best) best = w;
+    }
+    return Math.pow(best, 1.8); // 拉开:显眼的几乎不漏,难看见的才漏
+  }
+  function inLine(r, c, me) { return r >= 0 && r < SZ && c >= 0 && c < SZ && bd[r * SZ + c] === me; }
+  /** side 所有「一落就成活四」的点里,最显眼的那一条有多难看见;没有则 0 */
+  function threatHide(side) {
+    let best = 0;
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell] || p4[side * N + cell] !== P_F4) continue;
+      const h = hideOf(side, cell);
+      if (!best || h < best) best = h;
+    }
+    return best;
+  }
+  /**
+   * 没看见对手那条活三时下哪里:照自己的打算下 —— 把自己的棋连成更好的形,而不是随手一放。
+   * 不碰对手能成活四的点(碰了就等于看见了)。
+   */
+  function ownPlan(side) {
+    const op = 1 - side;
+    let best = -1, bestSc = -1;
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell] || p4[op * N + cell] >= P_F3 || p4[side * N + cell] >= P_F4) continue;
+      if (renjuB && side === 0 && forb[cell]) continue; // v3.3:「没看见活三」也不能看不见禁手
+      const sc = score[side * N + cell] + (score[op * N + cell] >> 1);
+      if (sc > bestSc) { bestSc = sc; best = cell; }
+    }
+    return best;
+  }
+
+  /**
+   * 电脑这一手面前的局面有多紧(v7.0,只给落子节奏用):0 该挡 / 该赢,不用想;2 有活三以上的牵扯;1 其余。
+   */
+  function tension(board2d, me2, renju) {
+    const saveRenju = renjuB;
+    try {
+      renjuB = !!renju;
+      resetFrom(board2d);
+      const side = me2 === "b" ? 0 : 1, op = 1 - side;
+      if (has(side, P_FIVE) || has(op, P_FIVE)) return 0;
+      for (const s of [side, op]) if (has(s, P_F4) || has(s, P_43) || has(s, P_33)) return 2;
+      return 1;
+    } finally { renjuB = saveRenju; }
+  }
+
   // --- 档位 -------------------------------------------------------------------
   function profileFor(difficulty, opts) {
+    if (difficulty === "match") {
+      const L = matchLevel(opts && opts.level);
+      const p = profileFor(L.base, L.ms && typeof opts.timeMs !== "number" ? Object.assign({}, opts, { timeMs: L.ms }) : opts);
+      if (L.d) p.maxDepth = L.d;
+      if (typeof L.vcf === "number") p.vcfDepth = L.vcf;
+      return p;
+    }
     const extreme = difficulty === "extreme";
     const normal = difficulty === "normal";
     const easy = difficulty === "easy";
@@ -1055,20 +1164,16 @@
     // 1b) 入门的失误只在活三这一层:成五、挡冲四上面已经做完,永远做对;
     //     对手的活三按概率不挡,自己能走成活四时按概率错过。概率由对「普通」的对局尺定:
     //     普胜约七成,入门也要赢下至少一成(REVIEW-v1.65 §3 E2)。
-    if (difficulty === "easy") {
+    const lv = difficulty === "match" ? matchLevel(opts.level) : null;
+    if (difficulty === "easy" || (lv && lv.miss > 0)) {
       const rnd = typeof opts.rng === "function" ? opts.rng : Math.random;
-      if (has(op, P_F4) && rnd() < EASY_MISS) {
-        // 没看见那条活三:在不碰它的点里,按自己的棋型分挑一手
-        let best = -1, bestSc = -1;
-        for (let cell = 0; cell < N; cell++) {
-          if (bd[cell] || p4[op * N + cell] >= P_F3 || p4[side * N + cell] >= P_F4) continue;
-          if (renjuB && side === 0 && forb[cell]) continue; // v3.3:「没看见活三」也不能看不见禁手
-          const sc = score[side * N + cell] + (score[op * N + cell] >> 1);
-          if (sc > bestSc) { bestSc = sc; best = cell; }
-        }
-        if (best >= 0) { lastStage = "easy-miss3"; return toRC(best); }
+      // 入门是固定的一半;「相当」看这条线有多难看见(v7.0)
+      const missP = (s, k) => lv ? Math.min(0.97, lv.miss * k * threatHide(s)) : EASY_MISS;
+      if (has(op, P_F4) && rnd() < missP(op, 1)) {
+        const own = ownPlan(side);
+        if (own >= 0) { lastStage = "easy-miss3"; return toRC(own); }
       }
-      if (has(side, P_F4) && rnd() < EASY_MISS) easySkipOwnF4 = true;
+      if (has(side, P_F4) && rnd() < missP(side, 0.7)) easySkipOwnF4 = true;
     }
 
     // 2) 自己的冲四连杀
@@ -1129,6 +1234,11 @@
       easySkipOwnF4 = false;
       const rest = cands.filter((c) => p4[side * N + c] < P_F4);
       if (rest.length) { cands = rest; lastStage = "easy-miss4"; }
+    }
+    // 「相当」低级别:局面平静时不总挑最好的一手,在前几名里随便下
+    if (lv && lv.slip > 0 && !lastStage && cands.length > 3 && !has(op, P_F4) && !has(side, P_F4)) {
+      const rnd = typeof opts.rng === "function" ? opts.rng : Math.random;
+      if (rnd() < lv.slip) { lastStage = "slip"; return toRC(cands[1 + ((rnd() * Math.min(6, cands.length - 1)) | 0)]); }
     }
     if (cands.length === 1) { lastStage = lastStage || "forced"; return toRC(cands[0]); }
     // 4) 搜索
@@ -1587,6 +1697,7 @@
     lastStage: () => lastStage,
     lastInfo: () => lastInfo,
     profileFor,
+    MATCH_MAX, matchBudget, tension, threatHide: (b, s) => { resetFrom(b); return threatHide(s === "b" ? 0 : 1); },
     _debug: { sane, fbAt, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, resetVcfTT, vct, resetVctTT, evaluate, evaluateClean, EMPTY_SUM, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },
   };
 })(typeof window !== "undefined" ? window : globalThis);

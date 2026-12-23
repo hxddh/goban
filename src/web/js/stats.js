@@ -219,19 +219,5 @@
     body.textContent = t("stats.summary", { games: a.games, w: w, l: l, d: d, cur: a.curStreak });
   }
 
-  /**
-   * v3.3:最近连着赢了这一档几局(人机,从最新一局往回数)。碰到这一档的输 / 和,或者中间换了
-   * 别的档下,就停 —— 「在这一档上连赢」才是该往上走一档的信号。
-   */
-  function winStreakAt(difficulty) {
-    let n = 0;
-    for (const e of load()) {
-      if (!e || e.mode !== "ai") continue;
-      if (e.difficulty !== difficulty || e.result !== e.humanColor) break;
-      n++;
-    }
-    return n;
-  }
-
-  global.GobanStats = { record, unrecordByEndedAt, clear, aggregate, render, winStreakAt };
+  global.GobanStats = { record, unrecordByEndedAt, clear, aggregate, render };
 })(typeof window !== "undefined" ? window : globalThis);

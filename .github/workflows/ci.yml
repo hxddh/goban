@@ -111,3 +111,8 @@ jobs:
           node-version-file: .nvmrc
       - name: AI strength baseline (self-play)
         run: node scripts/test-strength.mjs
+      # v7.0:三个模拟棋手执黑执白对「相当」都要有输有赢;发布说明里写难度必须附这把尺子的数
+      - name: novice ruler (free)
+        run: node scripts/bench-novice.mjs --gate --games=120
+      - name: novice ruler (renju)
+        run: node scripts/bench-novice.mjs --gate --games=120 --rule=renju

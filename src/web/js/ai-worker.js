@@ -61,6 +61,7 @@ self.onmessage = function (ev) {
       humanColor: data.humanColor,
       side: data.side,
       difficulty: difficulty,
+      level: data.level,
       timeMs: timeMs,
       think: think,
       renju: !!data.renju,

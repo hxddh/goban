@@ -240,39 +240,44 @@
                 if (gen !== deepenGen) return d;
                 b.punish = reply || null;
               } catch (_) { b.punish = null; }
+              // 句子说的点和盘上标的点必须是同一个:有诊断时标诊断的那一点,不标引擎另选的应手(v7.0,B34)
               // v4.0 + v5.0:用引擎确定性诊断提取五子棋全量战术语言(有证据才说,没证据保持通用引擎解释)
               if (deps.diagnosePosition) {
                 try {
                   const preDiag = deps.diagnosePosition(pre, b.color, renju);
                   const afterDiag = deps.diagnosePosition(after, oppC, renju);
-                  if (preDiag && preDiag.ownOpenFour && bestSc >= 0.85 && playedSc < 0.70) {
+                  if (preDiag && preDiag.ownOpenFour && !sameCell(preDiag.ownOpenFour, played) && bestSc >= 0.85 && playedSc < 0.70) {
                     b.motif = "missedOpen4";
                     b.reasonKey = "review.motif.missedOpen4";
-                  } else if (preDiag && preDiag.ownFork && bestSc >= 0.85 && playedSc < 0.70) {
+                    b.best = preDiag.ownOpenFour;
+                  } else if (preDiag && preDiag.ownFork && !sameCell(preDiag.ownFork, played) && bestSc >= 0.85 && playedSc < 0.70) {
                     b.motif = "missedFork";
                     b.reasonKey = "review.motif.missedFork";
-                  } else if (preDiag && preDiag.ownVcf && bestSc >= 0.95 && playedSc < 0.85) {
+                    b.best = preDiag.ownFork;
+                  } else if (preDiag && preDiag.ownVcf && !sameCell(preDiag.ownVcf, played) && bestSc >= 0.95 && playedSc < 0.85) {
                     b.motif = "missedVcf";
                     b.reasonKey = "review.motif.missedVcf";
-                  } else if (preDiag && preDiag.ownVct && bestSc >= 0.85 && playedSc < 0.70) {
+                    b.best = preDiag.ownVcf;
+                  } else if (preDiag && preDiag.ownVct && !sameCell(preDiag.ownVct, played) && bestSc >= 0.85 && playedSc < 0.70) {
                     b.motif = "missedVct";
                     b.reasonKey = "review.motif.missedVct";
+                    b.best = preDiag.ownVct;
                   } else if (renju && b.color === "b" && afterDiag && afterDiag.renjuTrap) {
                     b.motif = "renjuTrap";
                     b.reasonKey = "review.motif.renjuTrap";
-                    if (!b.punish) b.punish = afterDiag.renjuTrap;
+                    b.punish = afterDiag.renjuTrap;
                   } else if (afterDiag && afterDiag.ownOpenFour) {
                     b.motif = "allowedOpen4";
                     b.reasonKey = "review.motif.allowedOpen4";
-                    if (!b.punish) b.punish = afterDiag.ownOpenFour;
+                    b.punish = afterDiag.ownOpenFour;
                   } else if (afterDiag && afterDiag.ownFork) {
                     b.motif = "allowedFork";
                     b.reasonKey = "review.motif.allowedFork";
-                    if (!b.punish) b.punish = afterDiag.ownFork;
+                    b.punish = afterDiag.ownFork;
                   } else if (afterDiag && afterDiag.ownVcf) {
                     b.motif = "allowedVcf";
                     b.reasonKey = "review.motif.allowedVcf";
-                    if (!b.punish) b.punish = afterDiag.ownVcf;
+                    b.punish = afterDiag.ownVcf;
                   }
                 } catch (_) {}
               }

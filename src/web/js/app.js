@@ -56,7 +56,52 @@
   // 「时间用满」(困难想好就停),不是那多出来的 2.5 秒(REVIEW-v3.1)
   function extremeTimeMs() { return 2500; }
 
+  /**
+   * 「相当」(v7.0):这一局的对手是哪一级。开局时从存储里取(执黑执白各一条、规则分开),整局不变,
+   * 随存档走;终局时按输赢改存储里的那一条。assisted = 这一局用过提示 / 悔过棋 / 是导入或从库里接着下的,
+   * 不算数。级别从不显示。
+   * @type {{l:number, rule:string, color:'b'|'w'}|null}
+   */
+  let matchGame = null;
+  let matchPrev = null; // 终局改级之前的那一条,终局后悔棋时放回去
+  let assisted = false;
+  const MATCH_KEY = "goban.v12.match";
+  function loadMatch() {
+    try { const o = JSON.parse(Host.storageGet(MATCH_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; }
+  }
+  function putMatch(rule, color, entry) {
+    const st = loadMatch();
+    if (!st[rule] || typeof st[rule] !== "object") st[rule] = {};
+    if (entry) st[rule][color] = entry; else delete st[rule][color];
+    Host.storageSet(MATCH_KEY, JSON.stringify(st));
+  }
+  function matchOf() {
+    if (difficulty !== "match" || mode !== "ai") return null;
+    if (!matchGame) {
+      const rule = ruleChoice();
+      matchGame = { l: Session.matchEntry(loadMatch(), humanColor, rule).l, rule: rule, color: humanColor };
+    }
+    return matchGame;
+  }
+  function matchLevel() { const g = matchOf(); return g ? g.l : undefined; }
+  function settleMatch() {
+    matchPrev = null;
+    const g = matchOf();
+    if (!g || assisted) return;
+    const st = loadMatch();
+    const had = st[g.rule] && st[g.rule][g.color];
+    const next = Session.matchNext(Session.matchEntry(st, g.color, g.rule),
+      result === "draw" ? 0 : result === humanColor ? 1 : -1, window.GobanAi3.MATCH_MAX);
+    matchPrev = { rule: g.rule, color: g.color, entry: had || null };
+    putMatch(g.rule, g.color, next);
+  }
+  function unsettleMatch() {
+    if (matchPrev) putMatch(matchPrev.rule, matchPrev.color, matchPrev.entry);
+    matchPrev = null;
+  }
+
   function budgetForDiff(diff) {
+    if (diff === "match") return window.GobanAi3.matchBudget(matchLevel());
     if (diff === "extreme") return extremeTimeMs();
     if (diff === "hard") return hardTimeMs();
     if (diff === "normal") return 240; // v4.0:平滑 入门→普通→困难 阶梯(仍在 600ms 落子节奏以内)
@@ -139,6 +184,7 @@
     startedAt = s.startedAt;
     originalStartedAt = s.originalStartedAt;
     gameGen = s.gameGen;
+    matchGame = null; matchPrev = null; assisted = true; // 导入的局不算进「相当」
     placeAnim = null;
     resetSessionContext();
     importPaused = !!s.importPaused;
@@ -511,6 +557,7 @@
         toast(t("hint.none"));
         hintCell = null;
       } else {
+        if (result === "play") assisted = true;
         hintCell = { r: m.r, c: m.c }; // 虚线十字本身就是反馈;状态胶囊写着「· 有提示」
       }
     } catch (_) {
@@ -562,7 +609,7 @@
   function loadSettings() {
     try {
       const raw = Host.storageGet(SETTINGS_KEY);
-      if (!raw) { firstRun = true; return; }
+      if (!raw) { firstRun = true; gameFromPrefs(); return; } // 第一局也从偏好开(默认「相当」)
       const s = JSON.parse(raw);
       prefs = Session.readPrefs(s);
       if (s.lastHumanColor === "b" || s.lastHumanColor === "w") lastHumanColor = s.lastHumanColor;
@@ -818,6 +865,7 @@
       // 重下关键一手时原局整个存在这里,回来时原样恢复(v1.63)
       retry: retry ? { ply: retry.ply, gameId: retry.gameId, source: retry.source } : null,
       archiveId: lastArchiveId,
+      matchGame: matchGame, matchPrev: matchPrev, assisted: assisted,
       savedAt: Date.now(),
     };
   }
@@ -859,7 +907,7 @@
     history = loadedHistory;
     mode = s.mode === "pvp" ? "pvp" : "ai";
     if (
-      s.difficulty === "easy" || s.difficulty === "normal" ||
+      s.difficulty === "match" || s.difficulty === "easy" || s.difficulty === "normal" ||
       s.difficulty === "hard" || s.difficulty === "extreme"
     ) {
       difficulty = s.difficulty;
@@ -872,6 +920,11 @@
     // 与 loadSettings 同一处不变量。
     ruleSet = s.ruleSet === "renju" ? "renju" : "free";
     if (isRenju()) openingRule = "standard";
+    const mg = s.matchGame;
+    matchGame = mg && Number.isInteger(mg.l) && (mg.color === "b" || mg.color === "w") && typeof mg.rule === "string" ? mg : null;
+    const mp = s.matchPrev;
+    matchPrev = mp && typeof mp.rule === "string" && (mp.color === "b" || mp.color === "w") ? mp : null;
+    assisted = !!s.assisted;
     viewIndex = history.length;
     board = boardAfter(history.length);
     turn = history.length % 2 === 0 ? "b" : "w";
@@ -990,9 +1043,8 @@
     // v1.74(B11):打开复盘就停在最值得看的那一手,解释直接在 —— 此前面板里只有
     // 一枚手数和一句「点上面的手数看解释」,整局只有一手失着也要再点一下
     if (!Review.explain(viewIndex)) {
-      const focus = mode === "ai" ? humanColor : (result === "b" ? "w" : result === "w" ? "b" : null);
-      const key = Review.keyMoves(focus)[0] || Review.keyMoves(null)[0];
-      if (key) { setViewIndex(key.i); return; }
+      seekFrom = viewIndex;
+      if (seekBlunder()) return;
     }
     sync();
   }
@@ -1242,6 +1294,22 @@
     if (!variationCells) toast(t("pv.none"));
   }
 
+  /**
+   * 打开复盘时还没有站得住的失着(第二遍没跑完)就先停在原处,等第一处出来再跳过去 ——
+   * 前提是人还没自己翻动、没在试下(v7.0,B33)。
+   */
+  let seekFrom = -1;
+  function seekBlunder() {
+    if (seekFrom < 0) return false;
+    if (!Review.isSideOpen() || viewIndex !== seekFrom || inSandbox()) { seekFrom = -1; return false; }
+    const focus = mode === "ai" ? humanColor : (result === "b" ? "w" : result === "w" ? "b" : null);
+    const key = Review.keyMoves(focus)[0] || Review.keyMoves(null)[0];
+    if (!key) return false;
+    seekFrom = -1;
+    setViewIndex(key.i);
+    return true;
+  }
+
   // --- v1.63: 复盘第二遍(引擎比较) ---
   let deepenTimer = null;
   function startDeepen() {
@@ -1252,10 +1320,8 @@
     deepenTimer = setTimeout(() => {
       deepenTimer = null;
       if (gen !== gameGen || aiThinking) return;
-      Review.deepen({
-        difficulty: "hard",
-        onProgress: () => { if (gen === gameGen) sync(); },
-      }).then(() => { if (gen === gameGen) sync(); });
+      const step = () => { if (gen === gameGen && !seekBlunder()) sync(); };
+      Review.deepen({ difficulty: "hard", onProgress: step }).then(step);
     }, 50);
   }
 
@@ -1286,7 +1352,9 @@
     history = base;
     mode = "ai";
     humanColor = color;
-    if (difficulty === "easy") difficulty = "normal"; // 重下要能被惩罚,简单档不算数
+    // 重下要能被惩罚:入门、「相当」都会漏看,换成不漏的一档
+    if (difficulty === "match") difficulty = matchLevel() >= 12 ? "hard" : "normal";
+    if (difficulty === "easy") difficulty = "normal";
     board = boardAfter(history.length);
     turn = history.length % 2 === 0 ? "b" : "w";
     result = "play";
@@ -1363,23 +1431,6 @@
     syncEndCard();
   }
 
-  const TIER_ORDER = ["easy", "normal", "hard", "extreme"];
-  const NEXT_TIER_STREAK = 3;
-  /** 每档每次启动只提一次(在这一局的终局卡上一直留着,直到开下一局) */
-  const nextTierOffered = {};
-  let nextTierShownGen = -1;
-  function nextTierOffer() {
-    if (mode !== "ai" || retry || result !== humanColor) return null;
-    const i = TIER_ORDER.indexOf(difficulty);
-    if (i < 0 || i >= TIER_ORDER.length - 1) return null;
-    if (nextTierShownGen !== gameGen) {
-      if (nextTierOffered[difficulty] || Stats.winStreakAt(difficulty) < NEXT_TIER_STREAK) return null;
-      nextTierOffered[difficulty] = true;
-      nextTierShownGen = gameGen;
-    }
-    return TIER_ORDER[i + 1];
-  }
-
   function syncEndCard() {
     const card = document.getElementById("end-card");
     if (!card) return;
@@ -1427,24 +1478,6 @@
           more.textContent = t("endcard.more", { list: keys.slice(1).map((k) => k.i).join(t("list.sep")) });
           body.appendChild(more);
         }
-      }
-    }
-    if (body) {
-      const nx = nextTierOffer();
-      if (nx) {
-        // v3.3:在这一档连赢几局后,终局卡最下面给一句轻声的「试试下一档」—— 不弹窗、不设段位,
-        // 每档每次启动最多说一次;点了就按下一档开新局,不点什么也不变
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "link-btn endcard-next";
-        b.textContent = t("endcard.nextTier", { n: NEXT_TIER_STREAK, tier: t("diff." + nx + ".full") });
-        b.onclick = () => {
-          nextTierOffered[difficulty] = true;
-          prefs.difficulty = nx;
-          saveSettings();
-          reset();
-        };
-        body.appendChild(b);
       }
     }
     if (retryBtn) {
@@ -1551,6 +1584,7 @@
       // 不带 statsEndedAt:那是「这次会话记下的终局」的凭据,悔棋拿它去撤统计、删对局库。
       // 库里的旧局早已记过,打开来看、悔棋接着下,都不该把它从库里抹掉。
       originalStartedAt: g.startedAt, importPaused: false, archiveId: g.id,
+      assisted: true, // 隔了不知多久接着下的,不算进「相当」
     };
     if (!applySnapshot(snap)) { toast(t("games.missing")); return; }
     hideEndCard(); // 终局卡属于刚下完的那一局;打开旧局是复盘,侧栏复盘面板接手
@@ -1782,19 +1816,22 @@
     root.style.setProperty("--board-shift", shift + "px");
     root.style.setProperty("--dock-h", dockH + "px");
     const sig = board + "/" + shift + "/" + dockH;
-    // 棋盘尺寸带 .28s 过渡:逐帧跟着重画,停下再定一次(一次性 resize 会停在半路的尺寸)
-    if (sig === lastLayout && dockAnimActive) return;
+    // 棋盘尺寸带 .28s 过渡。v7.0(B32):过渡中不重画,画布由浏览器拉伸,停下来按最终尺寸画一次 ——
+    // 逐帧重画时底板缓存每帧作废、整块木纹重来,帧间隔 31–47ms
+    if (sig === lastLayout) return;
     lastLayout = sig;
     dockAnimUntil = performance.now() + 340;
     if (dockAnimActive) return;
     dockAnimActive = true;
+    const settle = () => { resizeCanvas(); draw(); Practice.redraw(); };
     const tick = () => {
-      resizeCanvas();
-      draw();
-      Practice.redraw();
-      if (performance.now() < dockAnimUntil) requestAnimationFrame(tick);
-      else dockAnimActive = false;
+      if (performance.now() < dockAnimUntil) { requestAnimationFrame(tick); return; }
+      dockAnimActive = false;
+      Draw.hold(false);
+      settle();
     };
+    if (firstPaint) settle();
+    Draw.hold(true);
     requestAnimationFrame(tick);
   }
   if (typeof ResizeObserver !== "undefined") {
@@ -1814,7 +1851,15 @@
     return turn === humanColor;
   }
 
-  const AI_MIN_REPLY_MS = 600;
+  /**
+   * 电脑至少等多久才落子(v3.0 起一律 600ms;v7.0 随局面):该挡、该赢的一手不用想,快;
+   * 有活三以上牵扯的局面像人一样多停一会儿;开局几手照旧。只是等,不多算,棋力不变。
+   */
+  function replyPause() {
+    if (history.length < 6) return 600;
+    const k = window.GobanAi3.tension(boardAfter(history.length), opp(humanColor), isRenju());
+    return k === 0 ? 500 : k === 2 ? 900 + Math.random() * 400 : 650 + Math.random() * 150;
+  }
 
   function maybeAiTurn() {
     if (!Session.policy(sessionState()).autoAi || Swap2.isActive()) return;
@@ -1825,10 +1870,10 @@
     clearHint();
     const gen = gameGen;
     sync();
-    // 节奏:电脑最短 600ms 才落子(v3.0)。此前入门 / 普通 200–440ms 就落下,你的手还没
+    // 节奏:见 replyPause。v3.0 以前入门 / 普通 200–440ms 就落下,你的手还没
     // 抬起它的子已经在了,像对面没有人。算法的时间预算不变,只是算完了等一等;困难 / 极限
     // 本来就常常超过这个时间。
-    const delay = AI_MIN_REPLY_MS;
+    const delay = replyPause();
     const t0 = performance.now();
     aiMoveAsync({
       board: boardAfter(history.length),
@@ -1902,6 +1947,7 @@
     },
     onSettled: (humanColorAfter) => {
       if (mode === "ai") humanColor = humanColorAfter;
+      matchGame = null; // 执子刚定下来,对手的级别按它取
       turn = history.length % 2 === 0 ? "b" : "w";
       result = "play";
       winLine = null;
@@ -1935,6 +1981,7 @@
       showEndCard(endBeatMs());
       return;
     }
+    settleMatch();
     // v1.73(B8):从库里打开的「进行中」一局接着下完,写回原来那一条
     const prev = lastArchiveId ? Archive.get(lastArchiveId) : null;
     // resumed:这一条是「接着下完」写回的,悔棋时退回进行中,而不是整条删掉(v3.2.1)
@@ -2101,6 +2148,7 @@
     if (!isLive()) {
       goLive();
     }
+    assisted = true;
     const wasOver = result !== "play";
     const wasRecorded = wasOver && statsRecordedGen === gameGen;
     const endedAt = lastStatsEndedAt;
@@ -2133,6 +2181,7 @@
         if (reopen) Archive.update(g.id, { history, result: "play", durationMs: elapsedBaseMs });
         else Archive.removeByEndedAt(endedAt);
       }
+      unsettleMatch();
       if (!reopen) lastArchiveId = null;
       statsRecordedGen = -1;
       lastStatsEndedAt = null;
@@ -2181,6 +2230,7 @@
     statsRecordedGen = -1;
     lastStatsEndedAt = null;
     lastArchiveId = null;
+    matchGame = null; matchPrev = null; assisted = false;
     retry = null;
     resetSessionContext();
     Review.setSideOpen(false);
@@ -2502,7 +2552,7 @@
 
   Engine.init({
     defaults: () => ({
-      board: board, humanColor: humanColor, difficulty: difficulty, think: thinkLevel,
+      board: board, humanColor: humanColor, difficulty: difficulty, think: thinkLevel, level: matchLevel(),
       renju: isRenju(),
     }),
     budgetFor: budgetForDiff,
