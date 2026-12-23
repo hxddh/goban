@@ -373,6 +373,8 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
   transition: background var(--dur-ui) var(--ease), color var(--dur-ui) var(--ease);
 }
 .pill button:hover { color: var(--text); }
+#diff-seg { grid-auto-columns: auto; } /* 五个选项:列宽跟着字走,英文 Extreme 比 Easy 长一倍 */
+#diff-seg button { padding: 0 6px; }
 .pill button.active { background: var(--seg-on); color: var(--seg-fg); }
 .switch { position: relative; width: 44px; height: var(--ctl-h); padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
 .switch::before { content: ""; position: absolute; inset: 4px 0; border-radius: 999px; background: var(--card-border); transition: background var(--dur-ui) var(--ease); }
