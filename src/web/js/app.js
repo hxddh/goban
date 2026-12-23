@@ -1766,7 +1766,7 @@
    */
   // v3.0:DOCK_EDGE —— 坞放在棋盘旁边、棋盘不用让位时,离窗口边至少 20px。此前只留 --stage-pad(6px),
   // 1280×800 下终局卡离窗口右边 6px、1440×900 下 12px,左边却空着近 300px
-  const DOCK_W = 292, DOCK_MIN = 250, DOCK_GAP = 36, DOCK_EDGE = 20;
+  const DOCK_W = 292, DOCK_MIN = 236, DOCK_GAP = 28, DOCK_EDGE = 20, DOCK_SLIM = 236;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
@@ -1778,7 +1778,7 @@
     const W = window.innerWidth, H = window.innerHeight;
     const small = W < 900 || H <= 700;           // 小窗口:坞窄一点、挨近一点,省下的给棋盘
     const gap = small ? 22 : DOCK_GAP, dockW = small ? 284 : DOCK_W;
-    const pad = px("--stage-pad", 12), chrome = px("--chrome-h", 44), tl = px("--tl-h", 36);
+    const pad = px("--stage-pad", 12), padY = px("--stage-y", 3), chrome = px("--chrome-h", 44), tl = px("--tl-h", 36);
     // 看的是真的显示没有:练习卡片靠 .show、练习时对局那几张靠样式收起,都不是 hidden 属性
     const empty = !dock || ![...dock.children].some((c) => !c.hidden && getComputedStyle(c).display !== "none");
     const firstPaint = !lastLayout;
@@ -1786,8 +1786,8 @@
     appEl.classList.toggle("dock-empty", empty);
     const side = W >= H;
     appEl.classList.toggle("dock-side", side);
-    let board, shift = 0, dockH = 0;
-    const b0 = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * pad - tl));
+    let board, shift = 0, dockH = 0, slim = dockW;
+    const b0 = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * padY - tl));
     if (side) {
       board = b0;
       if (!empty) {
@@ -1796,19 +1796,21 @@
         const room = (W - b0) / 2 - DOCK_EDGE - gap;
         const edge = room < DOCK_MIN ? pad : DOCK_EDGE;
         if (room < DOCK_MIN) {
-          board = Math.floor(Math.min(b0, W - 2 * pad - gap - dockW));
-          shift = -Math.round((gap + dockW) / 2);
+          // 棋盘要让位时先收坞(最窄 DOCK_SLIM),再缩棋盘
+          slim = Math.max(DOCK_SLIM, Math.min(dockW, W - 2 * pad - gap - b0));
+          board = Math.floor(Math.min(b0, W - 2 * pad - gap - slim));
+          shift = -Math.round((gap + slim) / 2);
         }
-        const top = chrome + pad + Math.max(0, (H - chrome - 2 * pad - board - tl) / 2);
+        const top = chrome + padY + Math.max(0, (H - chrome - 2 * padY - board - tl) / 2);
         dock.style.left = Math.round(W / 2 + shift + board / 2 + gap) + "px";
         dock.style.top = Math.round(top) + "px";
-        dock.style.width = Math.round(Math.min(dockW, W - (W / 2 + shift + board / 2 + gap) - edge)) + "px";
+        dock.style.width = Math.round(Math.min(slim, W - (W / 2 + shift + board / 2 + gap) - edge)) + "px";
         dock.style.maxHeight = Math.round(board + tl) + "px";
       }
     } else {
       dock.style.left = dock.style.top = dock.style.width = dock.style.maxHeight = "";
       dockH = empty ? 0 : Math.ceil(dock.getBoundingClientRect().height);
-      board = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * pad - tl - dockH - (dockH ? pad : 0)));
+      board = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * padY - tl - dockH - (dockH ? 2 * pad : 0)));
     }
     if (firstPaint && dock) { void dock.offsetWidth; dock.style.transition = ""; }
     board = Math.max(160, board);
