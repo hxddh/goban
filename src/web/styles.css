@@ -71,8 +71,8 @@
   --lh-tight: 1.2; --lh-ui: 1.35; --lh-text: 1.65;
 
   /* 尺寸 */
-  --chrome-h: 56px; --stage-pad: 20px; --tl-h: 52px; --dock-h: 0px;
-  --slab: 12px;           /* 棋盘露出来的厚度 */
+  --chrome-h: 48px; --stage-pad: 12px; --stage-y: 3px; --tl-h: 44px; --dock-h: 0px;
+  --slab: 10px;           /* 棋盘露出来的厚度 */
   --ctl-h: 34px; --btn-h: 38px;
   --radius-xs: 3px; --radius-sm: 7px; --radius-md: 9px; --radius-lg: 14px;
   --hair: 1px;
@@ -98,7 +98,7 @@
 @media (min-resolution: 2dppx) { :root { --hair: .5px; } }
 /* 小窗口:留白和厚度还给棋盘 */
 @media (max-height: 700px), (max-width: 640px) {
-  :root { --chrome-h: 46px; --stage-pad: 10px; --tl-h: 42px; --slab: 7px; }
+  :root { --chrome-h: 42px; --stage-pad: 8px; --stage-y: 2px; --tl-h: 38px; --slab: 7px; }
 }
 
 /* ---- 底 ---- */
@@ -156,7 +156,7 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
   pointer-events: none;
 }
 .chrome > * { pointer-events: auto; }
-html.mac-inset { --chrome-h: max(56px, var(--inset-top, 0px)); }
+html.mac-inset { --chrome-h: max(48px, var(--inset-top, 0px)); }
 html.mac-inset .chrome { pointer-events: auto; cursor: default; padding-left: calc(var(--inset-left, 0px) + 12px); }
 .chrome-label { font-weight: 500; }
 .chrome-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
@@ -206,13 +206,13 @@ html.mac-inset .chrome { pointer-events: auto; cursor: default; padding-left: ca
 .stage {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding: calc(var(--chrome-h) + var(--stage-pad)) var(--stage-pad) calc(var(--stage-pad) + var(--dock-h));
+  padding: calc(var(--chrome-h) + var(--stage-y)) var(--stage-pad) calc(var(--stage-y) + var(--dock-h)); /* 上下只留一线:高度是棋盘的(v7.0.1) */
   transform: translateX(var(--board-shift, 0px));
   transition: transform var(--dur-panel) var(--ease);
 }
 #board-wrap {
   position: relative; flex-shrink: 0;
-  --fit: min(calc(100vw - 2 * var(--stage-pad)), calc(100vh - var(--chrome-h) - 2 * var(--stage-pad) - var(--tl-h) - var(--dock-h)));
+  --fit: min(calc(100vw - 2 * var(--stage-pad)), calc(100vh - var(--chrome-h) - 2 * var(--stage-y) - var(--tl-h) - var(--dock-h)));
   width: var(--board-size, var(--fit)); height: var(--board-size, var(--fit));
   border-radius: var(--radius-xs);
   box-shadow: var(--board-shadow);
@@ -223,7 +223,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .practice-board { position: absolute; inset: 0; cursor: crosshair; }
 .timeline {
   flex-shrink: 0; width: var(--board-size, 100%); height: var(--tl-h);
-  padding-top: calc(var(--slab) + 4px); /* 让开棋盘的厚度 */
+  padding-top: calc(var(--slab) + 2px); /* 让开棋盘的厚度 */
   display: flex; align-items: center; gap: 14px;
   transition: width var(--dur-panel) var(--ease), opacity var(--dur-ui) var(--ease);
 }
