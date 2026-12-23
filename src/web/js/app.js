@@ -1416,17 +1416,11 @@
         p.textContent = t(rd && rd.deepening ? "endcard.analysing" : "endcard.clean");
         body.appendChild(p);
       } else {
-        const info = Review.explain(key.i);
+        // v6:不再接一句解释 —— 那句说的「虚子」「红圈」只在复盘的盘面上有,终局卡旁边看不到
         const p = document.createElement("div");
         p.className = "endcard-key";
         p.textContent = glueMove(t("endcard.key", { n: key.i, color: t(key.color === "b" ? "side.black" : "side.white"), reason: key.reason }));
         body.appendChild(p);
-        if (info && info.lines.length) {
-          const q = document.createElement("div");
-          q.className = "muted endcard-line";
-          q.textContent = info.lines[info.lines.length - 1];
-          body.appendChild(q);
-        }
         if (keys.length > 1) {
           const more = document.createElement("div");
           more.className = "muted endcard-more";
@@ -1738,7 +1732,7 @@
    */
   // v3.0:DOCK_EDGE —— 坞放在棋盘旁边、棋盘不用让位时,离窗口边至少 20px。此前只留 --stage-pad(6px),
   // 1280×800 下终局卡离窗口右边 6px、1440×900 下 12px,左边却空着近 300px
-  const DOCK_W = 280, DOCK_MIN = 240, DOCK_GAP = 24, DOCK_EDGE = 20;
+  const DOCK_W = 292, DOCK_MIN = 250, DOCK_GAP = 36, DOCK_EDGE = 20;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
@@ -1748,6 +1742,8 @@
     const css = getComputedStyle(appEl);
     const px = (name, dflt) => { const v = parseFloat(css.getPropertyValue(name)); return isNaN(v) ? dflt : v; };
     const W = window.innerWidth, H = window.innerHeight;
+    const small = W < 900 || H <= 700;           // 小窗口:坞窄一点、挨近一点,省下的给棋盘
+    const gap = small ? 22 : DOCK_GAP, dockW = small ? 284 : DOCK_W;
     const pad = px("--stage-pad", 12), chrome = px("--chrome-h", 44), tl = px("--tl-h", 36);
     // 看的是真的显示没有:练习卡片靠 .show、练习时对局那几张靠样式收起,都不是 hidden 属性
     const empty = !dock || ![...dock.children].some((c) => !c.hidden && getComputedStyle(c).display !== "none");
@@ -1763,16 +1759,16 @@
       if (!empty) {
         // 两侧空白放得下一张不窄于 240 的卡片,棋盘就原地不动(1280×800 空 250);放不下才让棋盘让位
         // 放得下时离窗口边留 DOCK_EDGE;放不下(小窗口)时边距让给棋盘,仍按 --stage-pad
-        const room = (W - b0) / 2 - DOCK_EDGE - DOCK_GAP;
+        const room = (W - b0) / 2 - DOCK_EDGE - gap;
         const edge = room < DOCK_MIN ? pad : DOCK_EDGE;
         if (room < DOCK_MIN) {
-          board = Math.floor(Math.min(b0, W - 2 * pad - DOCK_GAP - DOCK_W));
-          shift = -Math.round((DOCK_GAP + DOCK_W) / 2);
+          board = Math.floor(Math.min(b0, W - 2 * pad - gap - dockW));
+          shift = -Math.round((gap + dockW) / 2);
         }
         const top = chrome + pad + Math.max(0, (H - chrome - 2 * pad - board - tl) / 2);
-        dock.style.left = Math.round(W / 2 + shift + board / 2 + DOCK_GAP) + "px";
+        dock.style.left = Math.round(W / 2 + shift + board / 2 + gap) + "px";
         dock.style.top = Math.round(top) + "px";
-        dock.style.width = Math.round(Math.min(DOCK_W, W - (W / 2 + shift + board / 2 + DOCK_GAP) - edge)) + "px";
+        dock.style.width = Math.round(Math.min(dockW, W - (W / 2 + shift + board / 2 + gap) - edge)) + "px";
         dock.style.maxHeight = Math.round(board + tl) + "px";
       }
     } else {

@@ -1002,7 +1002,9 @@ const Practice = ctx.GobanPractice;
   {
     const revSrc = fs.readFileSync(path.join(root, "src/web/js/review.js"), "utf8");
     const noComments = revSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-    const dot = noComments.match(/g\.fillStyle\s*=\s*css\.getPropertyValue\("(--[\w-]+)"\)/);
+    // v6:颜色先取成 bad 再用。两头都要对上:bad 来自哪个 token、圆点用的是不是 bad
+    const src = noComments.match(/\bbad = token\("(--[\w-]+)"\)/), used = /g\.fillStyle = bad; g\.fill\(\)/.test(noComments);
+    const dot = src && used ? src : null;
     assert(dot, "找得到失着圆点的取色处(扫不到东西的闸门永远是绿的)");
     assert(dot[1] === "--bad", "失着圆点取 --bad,而不是 " + dot[1]);
 
@@ -1011,7 +1013,7 @@ const Practice = ctx.GobanPractice;
     const bads = [...cssNo.matchAll(/--bad:\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => m[1]);
     assert(bads.length === 4, "四套主题都定义了 --bad(找到 " + bads.length + ")");
     // 曲线面板实测合成背景(浏览器里量的,见 v1.56 说明):
-    const panels = { wood: "#312a26", night: "#1e2524", day: "#eae6df", notebook: "#edeef1" };
+    const panels = { wood: "#262a27", night: "#12161a", day: "#d3d8d4", notebook: "#c9ced6" }; // v6:朱点外有一圈桌面色(--bg)
     const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lm = ([r, g, b]) => {
       const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
@@ -2298,7 +2300,8 @@ const Practice = ctx.GobanPractice;
     const radAll = decls(cssNoC, "border-radius");
     // 覆盖数:扫不到东西的闸门永远是绿的。这两条比收敛后的实际条数低一档,
     // 只在「选择器被大改 / 扫描器坏掉」时才触发。
-    assert(fsAll.length >= 30, "字号闸门只扫到 " + fsAll.length + " 条声明 —— 覆盖不足,这条闸门测不到东西");
+    // v6 重写样式表:大多数元素直接继承正文字号,声明从 40 多条降到十来条,覆盖下限跟着降
+    assert(fsAll.length >= 8, "字号闸门只扫到 " + fsAll.length + " 条声明 —— 覆盖不足,这条闸门测不到东西");
     assert(radAll.length >= 15, "圆角闸门只扫到 " + radAll.length + " 条声明 —— 覆盖不足,这条闸门测不到东西");
     assert(badFs(cssNoC).length === 0,
       "字号一律走 var(--fs-*) (" + badFs(cssNoC).slice(0, 3).join(" | ") + ")");
@@ -3624,6 +3627,96 @@ const Practice = ctx.GobanPractice;
   const derived = Pz5.puzzlesOfGame({ id: "g-v5-fork", history: missedForkHist, renju: false });
   assert(derived.some((p) => p.type === "fork" && p.ply === 9 && p.gameId === "g-v5-fork"),
     "v5.0 puzzlesOfGame 从实战对局派生出中盘做杀题 (" + JSON.stringify(derived.map((p) => [p.type, p.ply])) + ")");
+}
+
+// --- v6.0: 打包的宋体子集 ---
+// 界面文案里的每一个字都得在字体里:少一个字,那个字就会在标题里突然换成黑体。
+// 改了文案就重跑 scripts/gen-fonts.py。这里自己解 woff2 的 cmap,不靠脚本当时的说法。
+{
+  const zlib = await import("node:zlib");
+  const cmapOf = (buf) => {
+    const n = buf.readUInt16BE(12), size = buf.readUInt32BE(20);
+    let p = 48;
+    const b128 = () => { let v = 0; for (;;) { const x = buf[p++]; v = v * 128 + (x & 127); if (!(x & 128)) return v; } };
+    let off = 0, at = -1, len = 0;
+    for (let i = 0; i < n; i++) {
+      const f = buf[p++], tag = f & 63, ver = f >> 6;
+      if (tag === 63) p += 4;
+      let l = b128();
+      if (tag === 10 || tag === 11 ? ver === 0 : ver !== 0) l = b128();
+      if (tag === 0) { at = off; len = l; }
+      off += l;
+    }
+    const t = zlib.brotliDecompressSync(buf.subarray(p, p + size)).subarray(at, at + len);
+    const have = new Set();
+    for (let i = 0; i < t.readUInt16BE(2); i++) {
+      const s = t.readUInt32BE(4 + i * 8 + 4);
+      if (t.readUInt16BE(s) === 12) {
+        for (let k = 0; k < t.readUInt32BE(s + 12); k++)
+          for (let c = t.readUInt32BE(s + 16 + k * 12); c <= t.readUInt32BE(s + 20 + k * 12); c++) have.add(c);
+      } else if (t.readUInt16BE(s) === 4) {
+        const seg = t.readUInt16BE(s + 6) / 2;
+        for (let k = 0; k < seg; k++)
+          for (let c = t.readUInt16BE(s + 16 + seg * 2 + k * 2); c <= t.readUInt16BE(s + 14 + k * 2) && c < 0xffff; c++) have.add(c);
+      }
+    }
+    return have;
+  };
+  const have = cmapOf(fs.readFileSync(path.join(root, "src/web/fonts/goban-serif.woff2")));
+  const text = ["zh", "en"].flatMap((l) => Object.values(ctx.GobanI18n.DICT[l])).filter((v) => typeof v === "string").join("");
+  const miss = [...new Set(text)].filter((c) => /[\u4e00-\u9fff\w]/.test(c) && !have.has(c.codePointAt(0)));
+  assert(have.size > 400, "字体子集读得出来 (" + have.size + " 字)");
+  assert(miss.length === 0, "字体字符齐全,少了就重跑 scripts/gen-fonts.py (" + miss.join("") + ")");
+  // 凡是把 styles.css 搬进安装包的地方,都得把字体也搬进去
+  const wf = path.join(root, ".github/workflows");
+  const places = [...fs.readdirSync(wf).map((f) => path.join(wf, f)), path.join(root, "scripts/package.sh"), path.join(root, "scripts/sync-frontend.sh")]
+    .map((f) => [path.basename(f), fs.readFileSync(f, "utf8")]).filter(([, t]) => /cp .*styles\.css/.test(t));
+  const forgot = places.filter(([, t]) => !/cp -R .*src\/web\/fonts/.test(t)).map(([f]) => f);
+  assert(places.length >= 6 && forgot.length === 0, "六处打包都带上字体 (" + places.length + " 处,漏 " + forgot.join(",") + ")");
+}
+
+// --- v6.0: B27 诊断里的「可做杀」必须验算过 · B28 黑的挡点是禁手时白已经赢了 ---
+{
+  const C3 = ctx.GobanAi3, Pz = ctx.GobanPractice.puzzles;
+  const rows = (t) => t.trim().split(/\s+/).map((l) => [...l].map((x) => (x === "." ? "" : x)));
+  // 三个真局面(自弈里抽的):棋型表都说轮到的一方有双三,而引擎判同一方明显落后
+  const claims = [
+    ["w", false, `............... ............... ............... ............... ....b.......... ...............
+      ......b........ ....w..b....... ....b.wb....... ....w..w....... ....b.......... ......w........
+      ............... ............... ...............`],
+    ["w", false, `............... ............... ............... ............... ............... ...............
+      ............... ....w..bb.b.... ....b...b...... ........b.w.... ....b.wbw...... ......wwwbw....
+      ............... ............... ...............`],
+    ["b", true, `............... ............... ............... .......b....... ......bwwwwb... .....w....b....
+      ......b.b.w.... .......b.w..... ....w...b.w.... .........wb.... ......b.w.b.... ...............
+      ............... ............... ...............`],
+  ];
+  const wrong = claims.filter(([side, renju, t]) => {
+    const bd = rows(t), d = C3.diagnosePosition(bd, side, { renju });
+    return d.ownFork && !C3.listForkMoves(bd, side, renju).some((m) => m.r === d.ownFork.r && m.c === d.ownFork.c);
+  }).length;
+  assert(wrong === 0, "B27 对手防得住的双三 / 四三不说「可做杀」(误报 " + wrong + " / " + claims.length + ")");
+  // 反面:真能做杀的照样说 —— 不许靠一声不吭过关
+  let forkOnly = 0, told = 0;
+  for (const def of Pz.FORK_BUILTINS) {
+    const d = C3.diagnosePosition(Pz.boardOf(def), def.side, { renju: false });
+    if (d.ownOpenFour) continue;
+    forkOnly++;
+    if (d.ownFork && def.sol.some(([r, c]) => r === d.ownFork.r && c === d.ownFork.c)) told++;
+  }
+  assert(forkOnly >= 5 && told === forkOnly, "B27 反面:题库里的四三 / 双三全都认得出 (" + told + " / " + forkOnly + ")");
+
+  // B28:白 (7,3)-(7,5) 三子,(7,2) 有黑;白 (7,6) 冲四,黑唯一挡点 (7,7) 是双三禁手
+  const bd = ctx.GobanCore.emptyBoard();
+  for (const [r, c] of [[7, 3], [7, 4], [7, 5], [0, 0], [0, 14]]) bd[r][c] = "w";
+  for (const [r, c] of [[7, 2], [5, 7], [6, 7], [8, 8], [9, 9]]) bd[r][c] = "b";
+  const hit = (list) => list.some((m) => m.r === 7 && m.c === 6);
+  const eng = C3.findVCF(bd, "w", 12, true);
+  assert(!!eng && eng.r === 7 && eng.c === 6, "B28 引擎认得这一手是必胜");
+  assert(hit(Pz.solutionsFor(bd, "w", "vcf", true)), "B28 练习也认:唯一挡点是黑的禁手 = 白胜");
+  const ln = Pz.forcedLine(bd, "w", { r: 7, c: 6 }, true);
+  assert(ln.length === 1 && ln[0].color === "w", "B28 演示线停在冲四,不替黑下禁手 (" + ln.length + " 手)");
+  assert(!hit(Pz.solutionsFor(bd, "w", "vcf", false)), "B28 反证:自由规则下黑挡得住,这一手不是正解");
 }
 
 if (failed) {

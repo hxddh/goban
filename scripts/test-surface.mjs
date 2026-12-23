@@ -37,7 +37,7 @@ const WORKER_SRC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "goban-wsrc-"));
 execFileSync(process.execPath, [path.join(__dirname, "gen-worker-src.mjs"), WORKER_SRC_DIR]);
 const WORKER_SRC_FILE = path.join(WORKER_SRC_DIR, "worker-src.js");
 
-const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2" };
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
@@ -287,39 +287,26 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 
 // ---- S6. 精修的两条闸门(v1.65)----
 // 一、(v1.74 退役:侧栏里不留空组 —— 侧栏整个退役了)
-// 二、每套主题的主按钮与主题强调色同一色相(±35°)—— 日间曾是冷蓝、夜盘曾是杏色。
+// 二、v6 改写:主按钮是墨,不是彩色 —— 底色饱和度低、与桌面对比 ≥ 7;朱(--bad)是唯一高饱和的颜色。
+//    此前这条守的是「主按钮与强调色同一色相」(日间曾冷蓝、夜盘曾杏色),按钮不再有色相,守法跟着换。
 {
   const page = await newPage();
-  await toPvp(page);
-  const click = clicker(page);
-  await click(7, 7); await page.waitForTimeout(120);
-  await click(7, 8); await page.waitForTimeout(150);
-  const hues = {};
+  const inks = {};
   for (const th of ["wood", "night", "day", "notebook"]) {
-    hues[th] = await page.evaluate((t) => {
+    inks[th] = await page.evaluate((t) => {
       document.documentElement.setAttribute("data-theme", t);
-      const hue = (r, g, b) => {
-        r /= 255; g /= 255; b /= 255;
-        const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
-        if (!d) return 0;
-        let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
-        return (h * 60 + 360) % 360;
-      };
-      const acc = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
-      const a = acc.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i);
-      const bg = getComputedStyle(document.getElementById("settings-close")).backgroundImage;
-      const m = bg.match(/rgb\((\d+), (\d+), (\d+)\)/);
-      if (!a || !m) return null;
-      const ha = hue(parseInt(a[1], 16), parseInt(a[2], 16), parseInt(a[3], 16));
-      const hb = hue(+m[1], +m[2], +m[3]);
-      const diff = Math.min(Math.abs(ha - hb), 360 - Math.abs(ha - hb));
-      return { accent: Math.round(ha), button: Math.round(hb), diff: Math.round(diff) };
+      const css = (e, p) => getComputedStyle(e)[p].match(/[\d.]+/g).slice(0, 3).map(Number);
+      const probe = document.createElement("i"); probe.style.color = "var(--bad)"; document.body.appendChild(probe);
+      const L = (c) => { const f = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+      const chroma = (c) => Math.max(...c) - Math.min(...c);
+      const btn = css(document.getElementById("settings-close"), "backgroundColor"), table = css(document.body, "backgroundColor"), bad = css(probe, "color");
+      probe.remove();
+      const a = L(btn), b = L(table);
+      return { btn: chroma(btn), bad: chroma(bad), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10 };
     }, th);
   }
-  const badHue = Object.entries(hues).filter(([, v]) => !v || v.diff > 35).map(([k]) => k);
-  report("S6 四套主题的主按钮都与强调色同一色相",
-    badHue.length === 0,
-    JSON.stringify({ hues, errs: page.__errors }));
+  const off = Object.entries(inks).filter(([, v]) => v.btn > 30 || v.bad < 90 || v.ratio < 7).map(([k]) => k);
+  report("S6 主按钮是墨、朱是唯一的彩色(四套主题)", off.length === 0, JSON.stringify({ inks, errs: page.__errors }));
   await page.close();
 }
 
@@ -606,7 +593,8 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.evaluate(() => document.getElementById("settings-btn").click()); await page.waitForTimeout(150);
   const set = await page.evaluate(() => ({ analysis: !!document.getElementById("opt-analysis"),
     close: document.getElementById("settings-close").textContent.trim(),
-    rows: document.querySelectorAll("#settings-modal .setting-row").length }));
+    rows: document.querySelectorAll("#settings-modal .setting-row").length,
+    themes: document.querySelectorAll("#settings-modal .theme-row button").length }));
   await page.evaluate(() => document.getElementById("settings-close").click());
   // 迁移:放一个旧的命名存档(没下完的 3 手),重开
   await page.evaluate(() => {
@@ -628,7 +616,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   // v1.74:「新局」打开对局卡片(对手 / 难度 / 执子),空棋盘上也有用 —— 撤回 v1.72 的「空盘不显示」
   const ok = first <= 15 && newOnEmpty && newAfterMove && reviewOpen && !reviewBtnWhileOpen &&
     !rec.clearSave && !rec.slotsList && rec.primary === 0 && rec.focus === "slots-close" &&
-    !set.analysis && set.close === "完成" && set.rows === 5 &&
+    !set.analysis && set.close === "完成" && set.rows === 4 && set.themes === 4 &&
     mig.key === null && (mig.top.history || []).length === 3 && /未完/.test(rowText) && opened === "3 / 3";
   report("S13 继续减:首开 ≤ 15、复盘开着不显示复盘、记录里无清除存档 / 命名存档 / 主按钮、设置无复盘分析且写「完成」、旧存档并进最近对局", ok,
     JSON.stringify({ first, newOnEmpty, newAfterMove, reviewOpen, reviewBtnWhileOpen, rec, set,
@@ -1010,11 +998,11 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const practiceBtn = await page.evaluate(() => !!document.getElementById("review-side-practice"));
   await page.keyboard.press("Escape"); await page.waitForTimeout(300);
   await page.evaluate(() => document.getElementById("end-card-retry").click()); await page.waitForTimeout(900);
-  const retryBg = {};
-  retryBg.wood = await page.evaluate(() => getComputedStyle(document.getElementById("retry-bar")).backgroundColor);
+  const retryBg = {}; // 重下提示跟着主题走。v6 起没有底色,量字色
+  retryBg.wood = await page.evaluate(() => getComputedStyle(document.getElementById("retry-bar")).color);
   await page.evaluate(() => { document.getElementById("settings-btn").click(); document.querySelector('#settings-modal [data-theme="notebook"]').click(); document.getElementById("settings-close").click(); });
   await page.waitForTimeout(200);
-  retryBg.notebook = await page.evaluate(() => getComputedStyle(document.getElementById("retry-bar")).backgroundColor);
+  retryBg.notebook = await page.evaluate(() => getComputedStyle(document.getElementById("retry-bar")).color);
   await page.evaluate(() => { document.getElementById("settings-btn").click(); document.querySelector('#settings-modal [data-theme="wood"]').click(); document.getElementById("settings-close").click(); });
   await page.evaluate(() => document.getElementById("retry-back").click()); await page.waitForTimeout(700);
   await page.keyboard.press("Escape"); await page.waitForTimeout(200);
@@ -1093,18 +1081,20 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       const r = e.getBoundingClientRect();
       const cs = getComputedStyle(e);
       if (r.width < 2 || r.height < 2 || cs.visibility === "hidden" || e.offsetParent === null || +cs.opacity === 0) continue;
-      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length });
+      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: /Goban Serif/.test(cs.fontFamily) });
     }
     return out;
   });
   const sum = (rows) => {
     const combos = new Set(rows.map((r) => r.size + "/" + r.weight));
-    const all = rows.reduce((a, r) => a + r.n, 0), heavy = rows.filter((r) => r.weight >= 500).reduce((a, r) => a + r.n, 0);
-    return { combos: [...combos], heavy: all ? Math.round((100 * heavy) / all) : 0,
+    // v6:宋体的题目不算「粗字」,但一屏只许有一处
+    const body = rows.filter((r) => !r.title);
+    const all = body.reduce((a, r) => a + r.n, 0), heavy = body.filter((r) => r.weight >= 500).reduce((a, r) => a + r.n, 0);
+    return { titles: rows.length - body.length, combos: [...combos], heavy: all ? Math.round((100 * heavy) / all) : 0,
       small: rows.filter((r) => r.size < 12).map((r) => r.t + "@" + r.size), bold: rows.filter((r) => r.weight >= 700).map((r) => r.t) };
   };
   const card = (page, id) => page.evaluate((id) => { const e = document.getElementById(id); if (!e || e.offsetParent === null) return null;
-    const cs = getComputedStyle(e); return [cs.borderTopLeftRadius, cs.paddingTop + " " + cs.paddingLeft, cs.boxShadow, cs.borderTopWidth].join(" | "); }, id);
+    const cs = getComputedStyle(e); return [cs.borderTopLeftRadius, cs.paddingTop + " " + cs.paddingLeft, cs.boxShadow, cs.borderTopWidth, cs.backgroundColor].join(" | "); }, id);
   const page = await newPage();
   const click = clicker(page);
   const screens = {}, cards = {};
@@ -1151,10 +1141,11 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     .filter((v) => !/^(none|var\(--shadow-[012]\)|var\(--board-shadow\)(,.*)?|(inset )?0 0 0 [\d.]+px .*)$/.test(v));
   // 边框一律走 --hair,不再有写死的 1px 实线;卡片那一块也是
   const solid1 = [...css.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*1px solid[^;]*;/g)].map((m) => m[0]);
-  const cardHair = /\.retry-bar\s*\{[^}]*border: var\(--hair\) solid var\(--card-border\)/.test(css);
+  // v6:卡片没有框、没有底、没有影,字直接写在桌面上
+  const cardHair = Object.values(cards).every((v) => v === "0px | 0px 0px | none | 0px | rgba(0, 0, 0, 0)");
   const cardStyles = new Set(Object.values(cards));
   const ok =
-    Object.values(screens).every((x) => x.small.length === 0 && x.bold.length === 0 && x.combos.length <= 6 && x.heavy <= 50) &&
+    Object.values(screens).every((x) => x.small.length === 0 && x.bold.length === 0 && x.combos.length <= 6 && x.heavy <= 50 && x.titles <= 1) &&
     Object.values(cards).every(Boolean) && cardStyles.size === 1 &&
     shadows.length === 0 && /^0?\.5px$/.test(hair) && solid1.length === 0 && cardHair &&
     practiceGap >= 0 && practiceGap <= 12 && sideH.ls === "normal" && sideH.tt === "none" && dots.length === 0;
@@ -1197,13 +1188,12 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     await toPvp(page);
     await click(7, 3); await page.waitForTimeout(400);
     out.repaints = await page.evaluate(async () => {
-      // 整盘的底色是一道线性渐变,每画一次整盘建一次;数落一子前后 400ms 里建了几次
-      const proto = CanvasRenderingContext2D.prototype; const orig = proto.createLinearGradient; let n = 0;
-      proto.createLinearGradient = function () { n++; return orig.apply(this, arguments); };
+      // v6:底板有缓存,数渐变已经数不出整盘重画;改数静态层的重画次数
+      const n0 = window.GobanDraw.basePaints();
       const cv = document.getElementById("board"); const rect = cv.getBoundingClientRect(); const g = window.GobanDraw.pitchFor(cv.width); const s = rect.width / cv.width;
       cv.dispatchEvent(new MouseEvent("click", { clientX: rect.left + (g.pad + 9 * g.step) * s, clientY: rect.top + (g.pad + 4 * g.step) * s, bubbles: true }));
       await new Promise((ok) => setTimeout(ok, 400));
-      proto.createLinearGradient = orig; return n;
+      return window.GobanDraw.basePaints() - n0;
     });
     for (const [r, c] of [[7, 4], [9, 5], [7, 5], [9, 6], [7, 6], [9, 7]]) { await click(r, c); await page.waitForTimeout(120); }
     out.beat = await page.evaluate(async () => {
@@ -1271,7 +1261,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const redLine = center[0] > 140 && center[1] < 110;
   const ok =
     out.reply.easy.every((t) => t >= 600) && out.reply.normal.every((t) => t >= 600) &&
-    out.repaints <= 1 &&
+    out.repaints === 1 &&
     !out.beat.at300 && out.beat.shownAt >= 700 && out.beat.shownAt <= 1300 &&
     !redLine &&
     out.rematch.main === "end-card-rematch" && out.rematch.pos === "0 / 0" && out.rematch.card &&
@@ -1326,6 +1316,55 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     imported.some((g) => g.id !== "g-play" && g.result === "b" && g.n === 9) && page.__errors.length === 0;
   report("S21 v3.2.1 对局库:接着下完再悔棋退回进行中(分支还在);导入棋谱续下不覆盖先前打开的那一局", ok,
     JSON.stringify({ won, undone, imported, errs: page.__errors }));
+  await page.close();
+}
+
+// ---- S22. v6.0 一张桌子 ----
+// 宋体真的加载了;新局面板四档选项都不折行(B30:三手交换只有 42px,要 52);开着设置时棋盘不被蒙住、
+// 露出一半以上;整盘画第二遍比第一遍快(底板与棋子有缓存);落子时子从上方落下、最后落定在原位。
+{
+  const page = await newPage();
+  const out = {};
+  await page.evaluate(() => document.fonts.ready);
+  out.font = await page.evaluate(() => document.fonts.check('600 22px "Goban Serif"', "你赢了") && [...document.fonts].some((f) => /Goban Serif/.test(f.family) && f.status === "loaded"));
+  out.wrap = {};
+  for (const lang of ["zh", "en"]) {
+    await page.evaluate((l) => document.querySelector(`#lang-seg [data-lang="${l}"]`).click(), lang);
+    await page.evaluate(() => document.getElementById("btn-new").click()); await page.waitForTimeout(250);
+    out.wrap[lang] = await page.evaluate(() => [...document.querySelectorAll("#new-sheet .pill button")].filter((b) => {
+      const g = document.createRange(); g.selectNodeContents(b); const t = g.getBoundingClientRect(), r = b.getBoundingClientRect();
+      return t.height > 24 || t.width > r.width - 4;
+    }).map((b) => b.textContent));
+    await page.keyboard.press("Escape"); await page.waitForTimeout(150);
+  }
+  await page.evaluate(() => document.querySelector('#lang-seg [data-lang="zh"]').click());
+  await toPvp(page);
+  const click = clicker(page);
+  await click(7, 7); await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById("settings-btn").click()); await page.waitForTimeout(300);
+  out.settings = await page.evaluate(() => {
+    const m = document.querySelector("#settings-modal .modal").getBoundingClientRect(), b = document.getElementById("board").getBoundingClientRect();
+    const cs = getComputedStyle(document.getElementById("settings-modal"));
+    return { seen: Math.round((100 * (Math.min(m.left, b.right) - b.left)) / b.width), veil: cs.backgroundColor, blur: cs.backdropFilter || "none" };
+  });
+  await page.evaluate(() => document.getElementById("settings-close").click());
+  // 同一盘画第二遍要比第一遍快:底板与棋子都有缓存
+  out.fast = await page.evaluate(() => {
+    const D = window.GobanDraw, cv = document.createElement("canvas"); cv.width = cv.height = 1200;
+    const g = cv.getContext("2d"), q = D.pitchFor(1200), b = window.GobanCore.emptyBoard();
+    for (let i = 0; i < 60; i++) b[(i * 7) % 15][(i * 4 + ((i / 15) | 0)) % 15] = i % 2 ? "w" : "b";
+    const run = (coords) => { const t = performance.now(); D.paintPosition(g, { board: b, themeId: "day", w: 1200, pad: q.pad, step: q.step, dpr: 2, coords }); g.getImageData(0, 0, 1, 1); return performance.now() - t; };
+    const first = run(false); const again = [1, 2, 3, 4, 5].map(() => run(false)).sort((x, y) => x - y)[2];
+    return { first: Math.round(first), again: Math.round(again * 10) / 10 };
+  });
+  await page.evaluate(() => { const c = document.getElementById("board").getContext("2d"); window.__draws = []; const o = c.drawImage;
+    c.drawImage = function () { const m = c.getTransform(); window.__draws.push([m.a, m.f]); return o.apply(this, arguments); }; });
+  await click(6, 6); await page.waitForTimeout(400);
+  out.fall = await page.evaluate(() => { const lifted = window.__draws.filter(([a]) => a > 1.001); const last = window.__draws[window.__draws.length - 1];
+    return { frames: lifted.length, landed: !!last && last[0] === 1 && last[1] === 0 }; });
+  const ok = out.font && out.wrap.zh.length === 0 && out.wrap.en.length === 0 && out.settings.seen >= 50 && out.settings.veil === "rgba(0, 0, 0, 0)" && out.settings.blur === "none" &&
+    out.fast.again < out.fast.first && out.fall.frames >= 1 && out.fall.landed && page.__errors.length === 0;
+  report("S22 v6.0 一张桌子:宋体已加载 · 新局选项中英都不折行(B30) · 开着设置棋盘不蒙、露出 ≥ 50% · 棋子用贴图重画 · 落子从上方落下", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
 

@@ -49,7 +49,7 @@ const WORKER_SRC_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "goban-wsrc-"));
 execFileSync(process.execPath, [path.join(__dirname, "gen-worker-src.mjs"), WORKER_SRC_DIR]);
 const WORKER_SRC_FILE = path.join(WORKER_SRC_DIR, "worker-src.js");
 
-const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2" };
 /** Flipped by gate V; the stylesheet is linked from index.html, so the request
  *  for it carries no query of ours — a server flag is the only handle. */
 let NOMIX = false;
@@ -1124,14 +1124,15 @@ if (runShard(1)) {
         return m ? 0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2] : null;
       };
       const out = { surfaces: [], text: [] };
-      for (const [sel, label] of [["#more-menu", "菜单"], [".toast", "toast"],
+      for (const [sel, label, pseudo, prop] of [["#more-menu", "菜单"], [".toast", "toast"],
                                   [".swap2-bar", "swap2 条"], [".badge", "badge"],
-                                  [".theme-row button.active", "主题选中态"],
-                                  ['.switch[aria-pressed="true"]', "开关开启态"]]) {
+                                  // v6:选中的主题是小棋盘外的一圈框,开关的底画在 ::before 上
+                                  [".theme-row button.active", "主题选中态", "::after", "outlineColor"],
+                                  ['.switch[aria-pressed="true"]', "开关开启态", "::before"]]) {
         const el = document.querySelector(sel);
         if (!el) { out.surfaces.push([label, "缺元素"]); continue; }
-        out.surfaces.push([label, getComputedStyle(el).backgroundColor,
-                           opaque(getComputedStyle(el).backgroundColor)]);
+        const c = getComputedStyle(el, pseudo || null)[prop || "backgroundColor"];
+        out.surfaces.push([label, c, opaque(c)]);
       }
       // 文字必须仍然读得出来：拿它和所在面板的亮度差说话
       // v1.74:侧栏与棋谱行退役;文字换成时间线旁的手数,拿它与页面底色比
@@ -1428,7 +1429,7 @@ if (runShard(1)) {
   // 和：既不是赢也不是输。比的是**旋律**——落子声的木体音(黑 250 / 白 340)要先
   // 剔掉，否则三条各自带着不同的落子前缀，字符串一比就都「不同」，反证时和局那
   // 两条查不出来（第一版就是这样，反证只红了两条该红的里的两条）。
-  const melody = (a) => (a || []).filter((f) => f !== 250 && f !== 340);
+  const melody = (a) => (a || []).filter((f) => ![250, 340, 675, 918].includes(f)); // 木体音:基音 + v6 的泛音
   const j = (a) => JSON.stringify(melody(a));
   if (j(heard.draw.notes) === j(heard.win.notes)) bad.push("和局与赢棋的旋律一样");
   if (j(heard.draw.notes) === j(heard.loss.notes)) bad.push("和局与输棋的旋律一样");
@@ -2213,6 +2214,7 @@ if (runShard(2)) {
       await page.evaluate((o) => document.getElementById(o).click(), open);
       await page.waitForTimeout(300);
       extra.push(await computed());
+      if (open === "open-practice") px.push(...await pixel()); // v6:卡片没有底了,字直接写在桌面上
       if (close) await page.evaluate((c) => document.getElementById(c).click(), close);
       await page.keyboard.press("Escape");
       await page.waitForTimeout(200);
@@ -2223,7 +2225,8 @@ if (runShard(2)) {
     seen[th] = { 算过: c.checked, 其中弹层: c2.checked, 取像素: px.length,
                  算出来不合格: c.out, 像素判不合格: pxBad };
     // 坑四:覆盖数太少 = 闸门什么都没测
-    if (c.checked < 80) bad.push(th + ": 只算了 " + c.checked + " 个文字元素，覆盖太少，这条闸门等于没测");
+    // v6:桌面是一层渐变,写在桌面上的字改走取像素那一路 —— 覆盖数两路一起算
+    if (c.checked + px.length < 80) bad.push(th + ": 只算了 " + (c.checked + px.length) + " 个文字元素，覆盖太少，这条闸门等于没测");
     if (px.length < 3) bad.push(th + ": 渐变上只量到 " + px.length + " 个，取像素那一路没生效");
     for (const x of c.out) bad.push(th + ": 「" + x.文本 + "」(" + x.元素 + ") 对比度 " + x.比值 + " < " + x.需要);
     for (const x of pxBad) bad.push(th + ": 渐变上「" + x.文本 + "」(" + x.元素 + ") 对比度 " + x.比值 + " < " + x.需要);

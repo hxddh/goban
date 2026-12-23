@@ -1,6 +1,18 @@
-# Goban 路线图 — v5.0.0(本版) · 历史版本
+# Goban 路线图 — v6.0.0(本版) · 历史版本
 
-## v5.0.0 · 本版内容 —— 算得深，练得透
+## v6.0.0 · 本版内容 —— 一张桌子，一盏灯，一块棋盘
+
+照 `docs/REVIEW-v5.0.md`。详见 `.github/release-notes/v6.0.0.md`。决定:照样机的方向做;随包带宋体子集;练习本保留并重画;不拆版本,B27–B30 一起进。
+
+| 项 | 本版 | 闸门 |
+|---|---|---|
+| 视觉 | 样式表从头重写;桌面 / 棋盘 / 浮层三层;五种坞内容一个样;朱是唯一彩色 | test-surface S6 S19 S22 |
+| 棋盘 | 木纹、厚度、贴图棋子、落下的子、练习本铅笔画法 | S20 S22;test-cross S(虚子);整盘重画 27 → 3 ms |
+| 宋体 | `scripts/gen-fonts.py` 从文案取字做子集;改了文案要重跑 | test-game 查缺字与六处打包 |
+| B27 B28 | 做杀只报验算过的点;挡点是禁手即胜 | test-game |
+| B29 B30 | test-daily 走完整条 VCF;「三手交换」不折行 | test-daily 7;S22 |
+
+## v5.0.0 · 历史内容 —— 算得深，练得透
 
 详见 `.github/release-notes/v5.0.0.md`。聚焦五子棋算力深度、复盘诊断、连珠直觉与实战练习闭环，保持单盘面零额外 chrome，并升级 Node 26 LTS / Playwright 1.66 / `actions/cache@v6`（Native SDK 保持跟踪 `latest` 不固化）。
 

@@ -614,6 +614,14 @@
     return !!(renju && color === "b" && Core.renjuForbidden(board, r, c));
   }
 
+  /**
+   * 连珠:白冲四、黑唯一的挡点是禁手 —— 黑挡不了,白已经赢了。引擎的 VCF 一直这么算,而练习这边
+   * v5.0 时照样替黑「挡」上去,于是接着往下没有任何一手算对(B28)。判题、演示、逐步演练共用这一条。
+   */
+  function blockForbidden(board, cell, oppo, renju) {
+    return forbidden(board, cell.r, cell.c, oppo, renju);
+  }
+
   /** Empty cells within `dist` of any stone — a forcing move is always one. */
   function nearCells(board, dist) {
     const out = [];
@@ -659,6 +667,7 @@
         return line;
       }
       if (!must.length) return [];                            // not forcing after all
+      if (blockForbidden(bd, must[0], oppo, renju)) return line; // 唯一挡点是黑的禁手:挡不了,这就是胜(B28)
       bd[must[0].r][must[0].c] = oppo;
       line.push({ r: must[0].r, c: must[0].c, color: oppo, n: line.length + 1 });
       m = Ai3.findVCF(bd, side, VCF_DEPTH, !!renju);
@@ -704,9 +713,12 @@
         if (!theirs.length && mine.length >= 2) {
           ok = !(renju && side === "b");   // 黑的双四在连珠下是禁手,不是胜
         } else if (!theirs.length && mine.length === 1) {
-          board[mine[0].r][mine[0].c] = oppo; // the only defence
-          ok = !!Ai3.findVCF(board, side, VCF_DEPTH, !!renju);
-          board[mine[0].r][mine[0].c] = "";
+          if (blockForbidden(board, mine[0], oppo, renju)) ok = true;
+          else {
+            board[mine[0].r][mine[0].c] = oppo; // the only defence
+            ok = !!Ai3.findVCF(board, side, VCF_DEPTH, !!renju);
+            board[mine[0].r][mine[0].c] = "";
+          }
         }
         board[r][c] = "";
         // 连珠下整条线还要逐手验禁手;forcedLine 会在踩线时返回空
@@ -1356,7 +1368,7 @@
           g.save();
           g.beginPath();
           g.arc(x, y, step * D.STONE_R + Math.max(1, dpr), 0, Math.PI * 2);
-          g.strokeStyle = "rgba(47,158,94,0.95)";
+          g.strokeStyle = "rgba(46,112,74,0.96)";
           g.lineWidth = Math.max(1.5, dpr * 1.4);
           g.stroke();
           g.restore();
@@ -1388,7 +1400,7 @@
       // 答案点带坐标标号,不只靠颜色(红/绿)分辨
       if (m.label) {
         g.fillStyle = "#fff";
-        g.font = "700 " + Math.round(step * 0.34) + "px -apple-system, system-ui, sans-serif";
+        g.font = "600 " + Math.round(step * 0.34) + "px -apple-system, system-ui, sans-serif";
         g.textAlign = "center";
         g.textBaseline = "middle";
         g.fillText(m.label, x, y + step * 0.01);
@@ -1677,9 +1689,9 @@
   function showAnswer(clicked, good) {
     const sols = activeSolutions();
     const marks = [];
-    if (clicked) marks.push({ r: clicked.r, c: clicked.c, color: good ? "rgba(47,158,94,0.95)" : "rgba(192,57,43,0.95)", label: good ? "✓" : "✗" });
+    if (clicked) marks.push({ r: clicked.r, c: clicked.c, color: good ? "rgba(46,112,74,0.96)" : "rgba(176,48,34,0.96)", label: good ? "✓" : "✗" });
     if (!good) {
-      for (const s of sols) marks.push({ r: s.r, c: s.c, color: "rgba(47,158,94,0.8)", label: coordLabel(s.r, s.c).length > 3 ? "" : coordLabel(s.r, s.c) });
+      for (const s of sols) marks.push({ r: s.r, c: s.c, color: "rgba(46,112,74,0.9)", label: coordLabel(s.r, s.c).length > 3 ? "" : coordLabel(s.r, s.c) });
     }
     let line = [];
     if (cur.type === "vcf") {
@@ -1771,7 +1783,7 @@
       if (hintLevel < 1) hintLevel = 1;
       usedHint = true;
       const base = vcfMarks();
-      const marks = threatMarks(cur, bd, sols).concat([{ r, c, color: "rgba(192,57,43,0.95)", label: "✗" }]);
+      const marks = threatMarks(cur, bd, sols).concat([{ r, c, color: "rgba(176,48,34,0.96)", label: "✗" }]);
       drawBoard(base.length ? base : marks, base.length ? marks : null);
       setFeedback(() => t("practice.retry") + " " + hintText(1), "bad");
       syncWrongButton();
@@ -1787,7 +1799,8 @@
       const wonNow = !!Core.findWinRule(vcfPlay.board, r, c, cur.side, !!cur.renju);
       const must = wonNow ? [] : winCells(vcfPlay.board, cur.side, cur.renju);
       const doubleFourWin = !wonNow && must.length >= 2 && !(cur.renju && cur.side === "b");
-      if (!wonNow && !doubleFourWin && must.length === 1) {
+      const noBlock = must.length === 1 && blockForbidden(vcfPlay.board, must[0], Core.opp(cur.side), cur.renju);
+      if (!wonNow && !doubleFourWin && !noBlock && must.length === 1) {
         if (A) A.playMove(cur.side, "threat");
         const stepNo = Math.ceil(vcfPlay.moves.length / 2);
         vcfPlay.busy = true;
@@ -1816,7 +1829,7 @@
       if (how === "solo") score++;
       saveProgress(recordAnswer(loadProgress(), puzzleKey(cur), true, todayStr(), how));
       showAnswer({ r, c }, true);
-      setFeedback(() => t(how === "solo" ? "practice.correct" : "practice.correct.hinted"), "good");
+      setFeedback(() => t(noBlock ? "practice.vcf.noBlock" : how === "solo" ? "practice.correct" : "practice.correct.hinted"), "good");
       endPuzzle();
       return;
     }

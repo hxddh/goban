@@ -43,7 +43,7 @@ const { chromium } = await import(
 const wdir = fs.mkdtempSync(path.join(os.tmpdir(), "goban-shots-"));
 execFileSync(process.execPath, [path.join(root, "scripts/gen-worker-src.mjs"), wdir]);
 
-const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2" };
 const server = http.createServer((req, res) => {
   const u = decodeURIComponent((req.url || "/").split("?")[0]);
   const rel = u === "/" ? "index.html" : u.replace(/^\/+/, "");
@@ -153,6 +153,7 @@ async function play(page, r, c) {
 // ── 复盘：故意下得散，让引擎判得出失着
 {
   const page = await fresh();
+  await page.setViewportSize({ width: 1180, height: 820 }); // 横窗:解释在棋盘旁边
   const sloppy = [[7, 7], [2, 2], [12, 12], [2, 12], [12, 2], [0, 7], [14, 7], [7, 0], [7, 14], [0, 0]];
   for (const [r, c] of sloppy) if ((await play(page, r, c)) === "over") break;
   await page.evaluate(() => document.getElementById("sgf-review").click());
@@ -171,6 +172,9 @@ async function play(page, r, c) {
   const blunders = /黑 (\d+)/.exec(txt.replace(/\s+/g, " "));
   if (!blunders || blunders[1] === "0")
     console.warn("⚠ 这一局没判出失着，复盘图证明不了什么 —— 换个更散的走法重跑");
+  // 停在第一处失着上:虚子、红圈、解释都在场,这张图才说明得了复盘
+  await page.evaluate(() => { const c = document.querySelector("#review-side-chips .review-chip"); if (c) c.click(); });
+  await page.mouse.move(5, 5); await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, "review.png") });
   console.log("✓ review.png（黑失着 " + (blunders ? blunders[1] : "?") + "）");
   await page.close();

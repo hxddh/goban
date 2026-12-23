@@ -36,7 +36,7 @@ try {
   process.exit(0);
 }
 
-const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript" };
+const MIME = { ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".woff2": "font/woff2" };
 const server = http.createServer((req, res) => {
   const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
   const rel = urlPath === "/" ? "index.html" : urlPath.replace(/^\/+/, "");
@@ -277,14 +277,20 @@ async function answerRound(expectAllCorrect) {
     prog: document.getElementById("practice-progress").textContent,
   }));
 
-  // solve it — the book must empty out and the puzzle count itself must persist
+  // solve it — the book must empty out and the puzzle count itself must persist.
+  // v5.0 起 VCF 是多步的:只点第一手不算做完,抽到这一型时这条就红(B29)。按题库自己的演示线一手手走完。
   const sol = await page.evaluate(() => {
-    const P = window.GobanPractice;
-    const un = P.progress.unmastered(P.puzzles.buildCandidates(),
-      JSON.parse(localStorage.getItem("goban.v12.practice") || "{}"));
-    return un.length ? { r: un[0].solutions[0].r, c: un[0].solutions[0].c } : null;
+    const P = window.GobanPractice, p = P.progress.unmastered(P.puzzles.buildCandidates(),
+      JSON.parse(localStorage.getItem("goban.v12.practice") || "{}"))[0];
+    if (!p) return null;
+    const mine = p.type === "vcf"
+      ? P.puzzles.forcedLine(p.board, p.side, p.solutions[0], p.renju).filter((m) => m.color === p.side) : [p.solutions[0]];
+    return { type: p.type, cells: mine.map((m) => ({ r: m.r, c: m.c })) };
   });
-  if (sol) { await clickMini(sol.r, sol.c); await page.waitForTimeout(250); }
+  for (const m of sol ? sol.cells : []) {
+    await clickMini(m.r, m.c);
+    await page.waitForTimeout(350); // 对手被迫挡在 220ms 后
+  }
   const afterRight = await page.evaluate(() => ({
     btn: document.querySelector('#practice-skill option[value="wrong"]').textContent,
     left: window.GobanPractice.progress.unmastered(
@@ -294,7 +300,7 @@ async function answerRound(expectAllCorrect) {
 
   report("7 错题本收录做错的题，做对后移出",
     cornerFree && collected && inBook.title === "错题本" && /第 1 \/ 1 题/.test(inBook.prog) &&
-      !!sol && afterRight.left === 0 && afterRight.btn === "错题本",
+      !!sol && sol.cells.length > 0 && afterRight.left === 0 && afterRight.btn === "错题本",
     JSON.stringify({ afterWrong: afterWrong.btn, inBook, sol, afterRight }));
   await page.click("#practice-close");
   await page.waitForTimeout(120);
