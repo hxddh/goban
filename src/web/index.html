@@ -78,8 +78,8 @@
 
     <div class="dock" id="dock">
       <div class="welcome-bar" id="welcome-bar" hidden role="note">
-        <span data-i18n="welcome.msg">点棋盘就开始一局，或者</span>
-        <button type="button" class="tool-btn primary" id="welcome-daily" data-i18n="welcome.daily">先做今天的 5 道题</button>
+        <span data-i18n="welcome.msg">点棋盘，开始一局</span>
+        <button type="button" class="tool-btn" id="welcome-daily" data-i18n="welcome.daily">先做今天的 5 道题</button>
       </div>
       <section class="end-card" id="end-card" hidden aria-live="polite">
         <div class="end-card-head">
@@ -225,8 +225,8 @@
     <div class="modal-bg" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
       <div class="modal">
         <h3 id="confirm-title" data-i18n="dlg.confirm">确认</h3>
-        <p id="confirm-message" class="muted" style="margin:0 0 16px;font-size:14px;line-height:1.5;color:var(--text)"></p>
-        <div class="close-row" style="display:flex;gap:8px;justify-content:flex-end">
+        <p id="confirm-message" class="confirm-message"></p>
+        <div class="close-row">
           <button type="button" class="tool-btn" id="confirm-cancel" data-i18n="dlg.cancel">取消</button>
           <button type="button" class="tool-btn primary" id="confirm-ok" data-i18n="dlg.ok">确定</button>
         </div>
@@ -241,16 +241,14 @@
     <div class="modal-bg" id="settings-modal" role="dialog" aria-modal="true" aria-label="设置" data-i18n-aria="settings.title">
       <div class="modal">
         <h3 data-i18n="settings.title">设置</h3>
+        <!-- v6:四块小棋盘,名字写在下面。换主题时棋盘就在左边,看得见 -->
+        <div class="theme-row" id="theme-seg" role="group" aria-label="主题" data-i18n-aria="aria.theme">
+          <button type="button" data-theme="wood" class="active" title="木盘" data-i18n="theme.wood" data-i18n-title="theme.wood.title">木盘</button>
+          <button type="button" data-theme="night" title="夜盘" data-i18n="theme.night" data-i18n-title="theme.night.title">夜盘</button>
+          <button type="button" data-theme="day" title="日间" data-i18n="theme.day" data-i18n-title="theme.day.title">日间</button>
+          <button type="button" data-theme="notebook" title="练习本" data-i18n="theme.notebook" data-i18n-title="theme.notebook.title">练习本</button>
+        </div>
         <div class="setting-list">
-            <div class="setting-row">
-              <span class="setting-k" data-i18n="set.theme">主题</span>
-              <div class="pill theme-row" id="theme-seg" role="group" aria-label="主题" data-i18n-aria="aria.theme">
-                <button type="button" data-theme="wood" class="active" title="木盘" data-i18n="theme.wood" data-i18n-title="theme.wood.title">木</button>
-                <button type="button" data-theme="night" title="夜盘" data-i18n="theme.night" data-i18n-title="theme.night.title">夜</button>
-                <button type="button" data-theme="day" title="日间" data-i18n="theme.day" data-i18n-title="theme.day.title">日</button>
-                <button type="button" data-theme="notebook" title="练习本" data-i18n="theme.notebook" data-i18n-title="theme.notebook.title">本</button>
-              </div>
-            </div>
             <div class="setting-row">
               <span class="setting-k" data-i18n="set.coords">坐标</span>
               <button type="button" class="switch" id="opt-coords" aria-pressed="false" title="坐标标注（A–O / 15–1）" data-i18n-title="set.coords.title">
@@ -280,7 +278,7 @@
             </div>
         </div>
         <!-- v1.74:快捷键挪进「⋯」(按 ? 仍直接打开) -->
-        <div class="close-row" style="display:flex;gap:8px;justify-content:flex-end;align-items:center">
+        <div class="close-row">
           <button type="button" class="tool-btn primary" id="settings-close" data-i18n="dlg.done">完成</button>
         </div>
       </div>

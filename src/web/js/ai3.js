@@ -1310,6 +1310,67 @@
   }
 
   /**
+   * 当前盘面(bd / p4 / 哈希都已就位)上 me 的每一个「验算过」的绝杀点:{ cell, kind }。
+   * 棋型表说「四三 / 双三」只是形状;对手挡完、反冲四之后还杀不杀得成,是这里算的。
+   * listForkMoves(练习)与 diagnosePosition(复盘 / 试下)都只认这一份 —— v5.0 时诊断直接念棋型,
+   * 六成多的「可做杀」对手其实防得住(B27)。
+   */
+  function forkCells(me) {
+    const op = 1 - me;
+    // 盘面已有一步成五或对手已有一步成五时不属「做杀」题
+    if (has(me, P_FIVE) || has(op, P_FIVE)) return [];
+    const noForbMe = renjuB && me === 0;
+    const noForbOp = renjuB && op === 0;
+    const out = [];
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell] || (noForbMe && forb[cell])) continue;
+      const q = p4[me * N + cell];
+      if (q !== P_F4 && q !== P_43 && q !== P_33) continue;
+      if (q === P_33 && noForbMe) continue;
+      if (q === P_F4) {
+        if (fourPoints(op) === 0) out.push({ cell: cell, kind: q });
+        continue;
+      }
+      make(cell, me + 1); hashXor(cell, me + 1);
+      let ok = false;
+      if (q === P_43 && count(me, P_FIVE) === 1 && !has(op, P_FIVE)) {
+        const blk = findCell(me, P_FIVE);
+        if (noForbOp && forb[blk]) {
+          ok = true;
+        } else {
+          make(blk, op + 1); hashXor(blk, op + 1);
+          // 对手被迫挡冲四后,不能反成五且我方仍握有无解活四(且对手无反手冲四)
+          if (!has(op, P_FIVE) && (has(me, P_FIVE) || (has(me, P_F4) && fourPoints(op) === 0))) ok = true;
+          unmake(blk); hashXor(blk, op + 1);
+        }
+      } else if (q === P_33 && has(me, P_F4) && !has(op, P_FIVE) && fourPoints(op) === 0) {
+        // 双三:对手挡任意一条活三(含反冲四),我方仍留有活四且对手无反冲四
+        const defs = [];
+        let opWin = false;
+        for (let d = 0; d < N; d++) {
+          if (bd[d] || (noForbOp && forb[d])) continue;
+          const oq = p4[op * N + d];
+          if (oq === P_FIVE || oq === P_F4) { opWin = true; break; }
+          if (maxDir(me, d) >= B4 || oq >= P_B4) defs.push(d);
+        }
+        if (!opWin && defs.length > 0 && defs.length <= 10) {
+          ok = true;
+          for (let di = 0; di < defs.length; di++) {
+            const d = defs[di];
+            make(d, op + 1); hashXor(d, op + 1);
+            const beats = !has(op, P_FIVE) && (has(me, P_FIVE) || (has(me, P_F4) && fourPoints(op) === 0));
+            unmake(d); hashXor(d, op + 1);
+            if (!beats) { ok = false; break; }
+          }
+        }
+      }
+      unmake(cell); hashXor(cell, me + 1);
+      if (ok) out.push({ cell: cell, kind: q });
+    }
+    return out;
+  }
+
+  /**
    * v5.0:列出 side 一步就能走出不可挡绝杀(活四 / 双四 / 四三 / 双三)的全部合法空点。
    * 供战术练习「做杀」题型与实战错题派生使用,严格验算对手反手冲四与连珠禁手。
    */
@@ -1321,59 +1382,7 @@
       h1 = 0; h2 = 0;
       for (let cell = 0; cell < N; cell++) if (bd[cell]) hashXor(cell, bd[cell]);
       deadline = 0; nodeCap = 0; aborted = false; timeManaged = false;
-      const me = sideStr === "b" ? 0 : 1;
-      const op = 1 - me;
-      // 盘面已有一步成五或对手已有一步成五时不属「做杀」题
-      if (has(me, P_FIVE) || has(op, P_FIVE)) return [];
-      const noForbMe = renjuB && me === 0;
-      const noForbOp = renjuB && op === 0;
-      const out = [];
-      for (let cell = 0; cell < N; cell++) {
-        if (bd[cell] || (noForbMe && forb[cell])) continue;
-        const q = p4[me * N + cell];
-        if (q !== P_F4 && q !== P_43 && q !== P_33) continue;
-        if (q === P_33 && noForbMe) continue;
-        if (q === P_F4) {
-          if (fourPoints(op) === 0) out.push(toRC(cell));
-          continue;
-        }
-        make(cell, me + 1); hashXor(cell, me + 1);
-        let ok = false;
-        if (q === P_43 && count(me, P_FIVE) === 1 && !has(op, P_FIVE)) {
-          const blk = findCell(me, P_FIVE);
-          if (noForbOp && forb[blk]) {
-            ok = true;
-          } else {
-            make(blk, op + 1); hashXor(blk, op + 1);
-            // 对手被迫挡冲四后,不能反成五且我方仍握有无解活四(且对手无反手冲四)
-            if (!has(op, P_FIVE) && (has(me, P_FIVE) || (has(me, P_F4) && fourPoints(op) === 0))) ok = true;
-            unmake(blk); hashXor(blk, op + 1);
-          }
-        } else if (q === P_33 && has(me, P_F4) && !has(op, P_FIVE) && fourPoints(op) === 0) {
-          // 双三:对手挡任意一条活三(含反冲四),我方仍留有活四且对手无反冲四
-          const defs = [];
-          let opWin = false;
-          for (let d = 0; d < N; d++) {
-            if (bd[d] || (noForbOp && forb[d])) continue;
-            const oq = p4[op * N + d];
-            if (oq === P_FIVE || oq === P_F4) { opWin = true; break; }
-            if (maxDir(me, d) >= B4 || oq >= P_B4) defs.push(d);
-          }
-          if (!opWin && defs.length > 0 && defs.length <= 10) {
-            ok = true;
-            for (let di = 0; di < defs.length; di++) {
-              const d = defs[di];
-              make(d, op + 1); hashXor(d, op + 1);
-              const beats = !has(op, P_FIVE) && (has(me, P_FIVE) || (has(me, P_F4) && fourPoints(op) === 0));
-              unmake(d); hashXor(d, op + 1);
-              if (!beats) { ok = false; break; }
-            }
-          }
-        }
-        unmake(cell); hashXor(cell, me + 1);
-        if (ok) out.push(toRC(cell));
-      }
-      return out;
+      return forkCells(sideStr === "b" ? 0 : 1).map((f) => toRC(f.cell));
     } finally {
       renjuB = saveRenju;
     }
@@ -1443,13 +1452,15 @@
         if (!bd[cell] && p4[op * N + cell] === P_FIVE) oppFives.push(toRC(cell));
       }
       const ownOpenFourC = has(me, P_F4) ? findCell(me, P_F4) : -1;
-      const own43 = has(me, P_43) ? findCell(me, P_43) : -1;
-      const own33 = has(me, P_33) ? findCell(me, P_33) : -1;
-      const ownForkC = own43 >= 0 ? own43 : own33;
+      // 只报验算过的(B27)。四三先于双三:四三带先手,对手没有喘息
+      const pickFork = (side) => {
+        if (!has(side, P_43) && !has(side, P_33)) return null;
+        const fs = forkCells(side);
+        return fs.find((f) => f.kind === P_43) || fs.find((f) => f.kind === P_33) || null;
+      };
+      const ownF = pickFork(me), oppF = pickFork(op);
+      const ownForkC = ownF ? ownF.cell : -1;
       const oppOpenFourC = has(op, P_F4) ? findCell(op, P_F4) : -1;
-      const opp43 = has(op, P_43) ? findCell(op, P_43) : -1;
-      const opp33 = has(op, P_33) ? findCell(op, P_33) : -1;
-      const oppForkC = opp43 >= 0 ? opp43 : opp33;
       let renjuTrap = null;
       if (renjuB && me === 0 && oppFives.length === 1) {
         const blk = oppFives[0].r * SZ + oppFives[0].c;
@@ -1475,10 +1486,10 @@
         oppFives: oppFives,
         ownOpenFour: ownOpenFourC >= 0 ? toRC(ownOpenFourC) : null,
         ownFork: ownForkC >= 0 ? toRC(ownForkC) : null,
-        ownForkKind: own43 >= 0 ? "43" : own33 >= 0 ? "33" : null,
+        ownForkKind: ownF ? (ownF.kind === P_43 ? "43" : "33") : null,
         oppOpenFour: oppOpenFourC >= 0 ? toRC(oppOpenFourC) : null,
-        oppFork: oppForkC >= 0 ? toRC(oppForkC) : null,
-        oppForkKind: opp43 >= 0 ? "43" : opp33 >= 0 ? "33" : null,
+        oppFork: oppF ? toRC(oppF.cell) : null,
+        oppForkKind: oppF ? (oppF.kind === P_43 ? "43" : "33") : null,
         ownVcf: ownVcf,
         ownVct: ownVct,
         renjuTrap: renjuTrap,

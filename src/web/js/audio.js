@@ -127,20 +127,26 @@
       if (src.playbackRate) src.playbackRate.value = 1 + jitter(0.04);
       const bp = ctx.createBiquadFilter();
       bp.type = "bandpass";
-      bp.frequency.value = (color === "b" ? 1900 : 2300) * a.bp * (1 + jitter(0.06));
+      bp.frequency.value = (color === "b" ? 1650 : 2050) * a.bp * (1 + jitter(0.06));
       bp.Q.value = 0.9;
       const ng = ctx.createGain();
       ng.gain.setValueAtTime(0.22 * vel, t0);
       ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
       src.connect(bp); bp.connect(ng); ng.connect(ctx.destination);
       src.start(t0, Math.random() * 0.008); src.stop(t0 + 0.06);
-      // 2) the body: fast-decaying woody tone, black lower than white
+      // 2) the body: fast-decaying woody tone, black lower than white.
+      // v6:木板不是一个音。厚木受敲时,基音之上约 2.7 倍处还有一个更短的泛音 —— 有它才是「木」,
+      // 只有基音听着像敲塑料盒。它走同一个 tone(),响度是基音的三成,四分之一的时间就没了
       tone(ctx, {
         at: t0,
         f0: color === "b" ? 250 : 340,
         f1: color === "b" ? 180 : 250,
         detune: cents,
         glide: 0.08, peak: 0.1 * vel, attack: 0.008, dur: 0.12 * a.dur, tail: 0.01,
+      });
+      tone(ctx, {
+        at: t0, f0: color === "b" ? 675 : 918, type: "sine", detune: cents,
+        peak: 0.03 * vel, attack: 0.004, dur: 0.035, tail: 0.01,
       });
     } catch (_) {}
   }

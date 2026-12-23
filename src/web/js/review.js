@@ -437,71 +437,54 @@
     const adv = data.adv;
     const n = adv.length;
     const pad = 4;
-    // v1.76:曲线与时间线同一行高(36),棋盘在终局 ↔ 复盘之间不再缩放。「黑优 / 白优」
-    // 放在曲线左边一列,不再压在线上
-    const font = "10px " + (getComputedStyle(document.body).fontFamily || "sans-serif");
-    g.font = font;
-    const labW = Math.ceil(Math.max(g.measureText(t("review.curve.black")).width, g.measureText(t("review.curve.white")).width));
-    const x0 = pad + labW + 8;
+    // v6:局势画成两块地 —— 黑占优的一段是墨,白占优的一段是贝白,以零线为界;左端一黑一白两颗小子
+    // 说明哪边是谁。此前是一根黄线加 10px 的「黑优 / 白优」,线太细、字太小。
+    const x0 = pad + 16;
     const w = Math.max(1, cssW - x0 - pad);
     const h = cssH - pad * 2;
     curveX0 = x0; curveW = w;
     const x = (i) => x0 + (n <= 1 ? 0 : (i / (n - 1)) * w);
     const y = (v) => pad + (1 - (v + 1) / 2) * h; // +1 top (black), −1 bottom (white)
     const css = getComputedStyle(document.documentElement);
-    const line = css.getPropertyValue("--accent").trim() || "#3b82f6";
-    const mid = css.getPropertyValue("--card-border").trim() || "#ccc";
-    // 零势中线是水平的,所以它该是清晰的一条。描边跨在路径两侧:落在整数上会被
-    // 光栅化成两行半调,落在 x.5 上奇数宽度才盖满整行 —— 与主棋盘 crisp() 同一条规则。
-    const snap = (v) => Math.round(v * dpr) / dpr + 0.5 / dpr;
-    g.strokeStyle = mid; g.lineWidth = 1 / dpr * Math.max(1, Math.round(dpr));
-    g.beginPath(); g.moveTo(x0, snap(y(0))); g.lineTo(x0 + w, snap(y(0))); g.stroke();
-    // advantage area
-    g.beginPath();
-    g.moveTo(x(0), y(adv[0]));
-    for (let i = 1; i < n; i++) g.lineTo(x(i), y(adv[i]));
-    g.lineTo(x(n - 1), y(0)); g.lineTo(x(0), y(0)); g.closePath();
-    // 此前是 line + "22" —— 把 alpha 拼到 CSS 颜色字符串后面。四个主题的 --accent
-    // 恰好都是 hex 才没出事;写成 rgb() 或色名就会拼出非法值,而 canvas 对非法
-    // fillStyle 是静默忽略的 —— 面积填充直接消失,不报任何错。改成用 globalAlpha,
-    // 与颜色写法无关。
-    g.fillStyle = line;
-    g.globalAlpha = 0.13;
-    g.fill();
-    g.globalAlpha = 1;
-    // advantage line
-    g.beginPath();
-    g.moveTo(x(0), y(adv[0]));
-    for (let i = 1; i < n; i++) g.lineTo(x(i), y(adv[i]));
-    g.strokeStyle = line; g.lineWidth = 1.8; g.lineJoin = "round";
-    g.stroke();
-    // blunder dots: 可证明的实心,待确认/局势波动的空心 —— 证据强度不只靠列表文字
-    for (const b of data.blunders) {
-      g.beginPath();
-      g.arc(x(b.i), y(adv[b.i]), 3, 0, Math.PI * 2);
-      // --bad,不是 --win:弹层文案写着「红点为失着」,而借用 --win 时它在四套主题
-      // 里分别是金 / 薄荷绿 / 棕 / 红 —— 只有练习本那一套碰巧对得上。
-      if (b.tier === "soft") {
-        g.strokeStyle = css.getPropertyValue("--bad").trim() || "#c0392b";
-        g.lineWidth = 1.5; g.stroke();
-      } else {
-        g.fillStyle = css.getPropertyValue("--bad").trim() || "#c0392b";
-        g.fill();
-      }
+    const token = (name) => css.getPropertyValue(name).trim();
+    const bad = token("--bad"), muted = token("--muted"), table = token("--bg"), ink = token("--text");
+    const mid = y(0), viewIndex = deps.getViewIndex();
+    const trace = () => {
+      g.moveTo(x(0), y(adv[0]));
+      for (let i = 1; i < n; i++) g.lineTo(x(i), y(adv[i]));
+    };
+    for (const [top, height, color] of [[0, mid, "#0d0f0f"], [mid, cssH - mid, "#f4f1e8"]]) {
+      g.save();
+      g.beginPath(); g.rect(x0, top, w, height); g.clip();
+      g.beginPath(); trace(); g.lineTo(x(n - 1), mid); g.lineTo(x(0), mid); g.closePath();
+      g.fillStyle = color; g.fill();
+      g.restore();
     }
-    // 零线两侧各是谁占优 —— v1.63 时这句只写在弹层标题里,曲线本身读不出方向
-    g.fillStyle = css.getPropertyValue("--muted").trim() || "#888";
-    g.font = font;
-    g.textBaseline = "top";
-    g.fillText(t("review.curve.black"), pad, pad);
-    g.textBaseline = "bottom";
-    g.fillText(t("review.curve.white"), pad, pad + h);
-    // current view marker
-    const viewIndex = deps.getViewIndex();
+    // 轮廓一根细线:深色桌面上的墨、浅色桌面上的白都要看得出边
+    g.strokeStyle = muted; g.lineWidth = 1; g.lineJoin = "round";
+    g.beginPath(); trace(); g.stroke();
+    // 零线落在整行物理像素上,否则是两行半调
+    const snap = Math.round(mid * dpr) / dpr + 0.5 / dpr;
+    g.globalAlpha = 0.5; g.lineWidth = 1 / dpr;
+    g.beginPath(); g.moveTo(x0, snap); g.lineTo(x0 + w, snap); g.stroke();
+    g.globalAlpha = 1;
+    for (const [cy, fill] of [[mid - h / 4, "#0d0f0f"], [mid + h / 4, "#f4f1e8"]]) {
+      g.beginPath(); g.arc(pad + 4, cy, 4, 0, Math.PI * 2);
+      g.fillStyle = fill; g.fill(); g.strokeStyle = muted; g.lineWidth = 0.75; g.stroke();
+    }
+    // 正在看的那一手
     if (viewIndex >= 0 && viewIndex < n) {
-      g.strokeStyle = line; g.globalAlpha = 0.4; g.lineWidth = 1;
-      g.beginPath(); g.moveTo(x(viewIndex), pad); g.lineTo(x(viewIndex), pad + h); g.stroke();
-      g.globalAlpha = 1;
+      g.strokeStyle = ink; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(x(viewIndex), 0); g.lineTo(x(viewIndex), cssH); g.stroke();
+    }
+    // 失着:站得住的实心,只是波动的空心。朱点外留一圈桌面色,压在黑地白地上都立得住
+    for (const b of data.blunders) {
+      const soft = b.tier === "soft";
+      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), soft ? 3.5 : 5, 0, Math.PI * 2);
+      g.fillStyle = table; g.fill();
+      if (soft) { g.strokeStyle = bad; g.lineWidth = 1.25; g.stroke(); continue; }
+      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 3.5, 0, Math.PI * 2);
+      g.fillStyle = bad; g.fill();
     }
   }
 
