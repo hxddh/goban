@@ -59,6 +59,7 @@
       humanColor: (opts && opts.humanColor) || d.humanColor,
       side: opts && opts.side,
       difficulty: (opts && opts.difficulty) || d.difficulty,
+      level: opts && opts.level !== undefined ? opts.level : d.level, // 「相当」是哪一级(v7.0)
       // 禁手规则要一路带到引擎:引擎在交货口验这一手是否合法(见 legalizeRenju)
       renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
     };
@@ -74,6 +75,7 @@
       humanColor: (opts && opts.humanColor) || d.humanColor,
       side: opts && opts.side,
       difficulty: diff,
+      level: opts && opts.level !== undefined ? opts.level : d.level,
       timeMs: timeMs,
       think: d.think,
       renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
@@ -329,6 +331,7 @@
             humanColor: payload.humanColor,
             side: payload.side,
             difficulty: payload.difficulty,
+            level: payload.level,
             timeMs: timeMs,
             think: think,
             renju: payload.renju,

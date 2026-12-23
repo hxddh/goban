@@ -433,8 +433,8 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const dup = await page.evaluate(() => ({
     movesChip: !!document.getElementById("moves"),
     saved: /已存|自动存档/.test(document.getElementById("app").innerText),
-    // v1.74:难度只在顶栏说一次(「你执黑 · 普通」),难度格收进了「新局」卡片
-    levelOnce: /普通/.test((document.getElementById("match") || {}).textContent || "") &&
+    // v1.74:难度只在顶栏说一次(「你执黑 · 相当」),难度格收进了「新局」卡片
+    levelOnce: /相当/.test((document.getElementById("match") || {}).textContent || "") &&
       !(document.getElementById("diff-seg") || { offsetParent: null }).offsetParent,
   }));
   // v2.0:棋谱导入 / 粘贴在「对局」弹层底部,导出在复盘卡片上
@@ -1365,6 +1365,74 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const ok = out.font && out.wrap.zh.length === 0 && out.wrap.en.length === 0 && out.settings.seen >= 50 && out.settings.veil === "rgba(0, 0, 0, 0)" && out.settings.blur === "none" &&
     out.fast.again < out.fast.first && out.fall.frames >= 1 && out.fall.landed && page.__errors.length === 0;
   report("S22 v6.0 一张桌子:宋体已加载 · 新局选项中英都不折行(B30) · 开着设置棋盘不蒙、露出 ≥ 50% · 棋子用贴图重画 · 落子从上方落下", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  await page.close();
+}
+
+// ---- S23. v7.0 棋逢对手 ----
+// 新用户默认「相当」;终局按输赢改执黑那一条、悔棋放回去、用过提示的局不算;界面上不出现级数、没有「试试下一档」;
+// 默认窗口(app.zon)里对局 ↔ 终局棋盘不缩;棋盘缩放途中不重画,停下只画一次(B32)。
+{
+  const out = {};
+  const zon = fs.readFileSync(new URL("../app.zon", import.meta.url), "utf8");
+  const W = Number(/\.width = (\d+)/.exec(zon)[1]), H = Number(/\.height = (\d+)/.exec(zon)[1]);
+  const page = await newPage();
+  await page.setViewportSize({ width: W, height: H }); await page.waitForTimeout(500);
+  // 第一局(没点过「新局」)就得是「相当」,不只是卡片上亮着
+  await clicker(page)(7, 7); await page.waitForTimeout(1200);
+  out.firstSeat = await page.evaluate(() => document.getElementById("seat-w-sub").textContent.trim());
+  out.fresh = await page.evaluate(() => { document.getElementById("btn-new").click(); const d = document.querySelector("#diff-seg .active").dataset.diff;
+    document.getElementById("btn-new").click(); return d; });
+  // 存储在这套测试里被架空,接回一个内存里的
+  await page.evaluate(() => { const H = window.GobanHost, m = window.__mem = {}; const g = H.storageGet.bind(H);
+    H.storageSet = (k, v) => { m[k] = v; return true; }; H.storageGet = (k) => (k in m ? m[k] : g(k)); });
+  const entry = () => page.evaluate(() => JSON.parse(window.__mem["goban.v12.match"] || "{}"));
+  // 让电脑乱下,人连五:换掉引擎的出手
+  await page.evaluate(() => { const E = window.GobanEngine; let i = 0; const far = [[0, 0], [0, 4], [0, 8], [0, 12], [2, 0], [2, 4], [2, 8]];
+    window.__far = () => { i = 0; }; const real = E.moveAsync; window.__real = real;
+    E.moveAsync = async (o) => (o && o.side ? real(o) : { r: far[i % 7][0], c: far[i++ % 7][1] }); });
+  const click = clicker(page);
+  const size = () => page.evaluate(() => { const r = document.getElementById("board").getBoundingClientRect(); return Math.round(r.width); });
+  const winOne = async (hint) => {
+    await page.evaluate(() => window.__far());
+    for (let c = 3; c < 8; c++) {
+      if (hint && c === 5) { await page.evaluate(() => document.getElementById("btn-hint").click()); await page.waitForTimeout(2600); }
+      await click(7, c);
+      await page.waitForFunction((n) => parseInt(document.getElementById("replay-pos").textContent) >= n, c < 7 ? (c - 2) * 2 : 9, { timeout: 8000 });
+      await page.waitForTimeout(80);
+    }
+  };
+  await setup(page, { diff: "match", color: "b" });
+  await click(7, 3); await page.waitForTimeout(1500); out.play = await size();
+  await setup(page, { diff: "match", color: "b" });
+  await winOne(false); await page.waitForTimeout(1900);
+  out.end = await size();
+  out.won = await entry();
+  out.card = await page.evaluate(() => ({ next: !!document.querySelector(".endcard-next"), text: document.getElementById("end-card").textContent, seat: document.getElementById("seat-w-sub").textContent }));
+  await page.keyboard.press("z"); await page.waitForTimeout(400);
+  out.undone = await entry();
+  await click(7, 7); await page.waitForTimeout(1500);
+  out.rewon = await entry();
+  await setup(page, { diff: "match", color: "b" });
+  await winOne(true); await page.waitForTimeout(300);
+  out.hinted = await entry();
+  // B32:小窗口里收起终局卡,棋盘要长大 —— 途中不重画
+  await page.setViewportSize({ width: 960, height: 900 }); await page.waitForTimeout(2200); // 等终局卡进来、棋盘缩定
+  out.b32 = await page.evaluate(async () => {
+    const b = document.getElementById("board"), px0 = b.width; const seen = new Set(); let paints0 = window.GobanDraw.basePaints();
+    document.getElementById("end-card-rematch").click();
+    const t0 = performance.now(); let mid = 0, wide = new Set();
+    while (performance.now() - t0 < 250) { await new Promise(requestAnimationFrame); seen.add(b.width); wide.add(Math.round(b.getBoundingClientRect().width)); }
+    mid = window.GobanDraw.basePaints() - paints0;
+    await new Promise((ok) => setTimeout(ok, 500));
+    const r = b.getBoundingClientRect();
+    return { cssSteps: wide.size, bitmapDuring: seen.size, mid, grew: b.width > px0, crisp: b.width === Math.round(r.width * Math.min(devicePixelRatio, 2)) };
+  });
+  const L = (o) => (o.free && o.free.b ? o.free.b.l : null);
+  const ok = out.fresh === "match" && out.firstSeat === "相当" && out.play === out.end && L(out.won) === 7 && L(out.undone) === null && L(out.rewon) === null && L(out.hinted) === null &&
+    !out.card.next && !/级|Lv|level/i.test(out.card.text) && out.card.seat.trim() === "相当" &&
+    out.b32.cssSteps > 2 && out.b32.bitmapDuring === 1 && out.b32.mid <= 1 && out.b32.grew && out.b32.crisp && page.__errors.length === 0;
+  report("S23 v7.0 棋逢对手:新用户默认「相当」· 赢了升级、悔棋放回、提示过的不算 · 界面无级数 · 默认窗口终局棋盘不缩 · 缩放途中不重画", ok,
+    JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
 

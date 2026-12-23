@@ -53,13 +53,6 @@ pub const RunOptions = struct {
         if (comptime @hasField(native_sdk.AppInfo, "webview_inspection")) {
             info.webview_inspection = build_options.webview_inspection orelse (@import("builtin").mode == .Debug);
         }
-        // SDK 0.10 的内置更新(仅 macOS 系统宿主):app.zon 有 `.updates` 时,宿主在应用菜单里
-        // 加「检查更新」,并可在启动时查一次。签名更新源由发布流程生成(见 build-macos.yml)。
-        if (comptime @hasField(native_sdk.AppInfo, "update_feed_url")) {
-            info.update_feed_url = manifestUpdateString("feed_url");
-            info.update_public_key = manifestUpdateString("public_key");
-            info.update_check_on_start = manifestUpdateCheckOnStart();
-        }
         return info;
     }
 
@@ -154,19 +147,6 @@ const ShortcutStorage = struct {
         return self.shortcuts[0..manifest_shortcuts.len];
     }
 };
-
-fn manifestUpdateString(comptime field: []const u8) []const u8 {
-    if (comptime !@hasField(@TypeOf(app_manifest), "updates")) return "";
-    const updates = app_manifest.updates;
-    if (comptime !@hasField(@TypeOf(updates), field)) return "";
-    return @field(updates, field);
-}
-
-fn manifestUpdateCheckOnStart() bool {
-    if (comptime !@hasField(@TypeOf(app_manifest), "updates")) return false;
-    if (comptime !@hasField(@TypeOf(app_manifest.updates), "check_on_start")) return false;
-    return app_manifest.updates.check_on_start;
-}
 
 fn manifestWindowOptions(buffers: *StateBuffers) []const native_sdk.WindowOptions {
     comptime {

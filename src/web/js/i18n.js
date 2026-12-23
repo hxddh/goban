@@ -60,6 +60,8 @@
       "mode.ai": "人机",
       "mode.pvp": "双人",
       "set.difficulty": "难度",
+      "diff.match": "相当",
+      "diff.match.title": "相当：跟着你的水平走。赢了，下一局强一点；输了，弱一点。执黑执白分开算",
       "diff.easy": "入门",
       "diff.easy.title": "入门：会挡住你的冲四，但常常漏掉活三——给你做杀的机会",
       "diff.normal": "普通",
@@ -183,6 +185,7 @@
 
       // —— runtime: stats ——
       "practice.board.aria": "练习棋盘",
+      "diff.match.full": "相当",
       "diff.easy.full": "入门",
       "diff.normal.full": "普通",
       "diff.hard.full": "困难",
@@ -271,7 +274,7 @@
       // —— runtime: setting toasts ——
       "color.alt": "轮流",
       "side.white.title": "执白：电脑先手。自由规则下先手优势很大，执白大约难一档",
-      "color.alt.title": "每一局交换执子：一局你先手，一局电脑先手。困难与极限默认如此",
+      "color.alt.title": "每一局交换执子：一局你先手，一局电脑先手。相当、困难与极限默认如此",
       "review.renjuNote": "禁手档：胜负、更好的一手和优劣曲线都按禁手规则算",
       // —— v1.63:学习闭环 ——
       "review.engineReason": "有更好的一手",
@@ -345,7 +348,6 @@
       "endcard.clean": "本局没有检出明显失着",
       "endcard.key": "值得记住：第 {n} 手 {color} · {reason}",
       "endcard.more": "其他关键手：第 {list} 手",
-      "endcard.nextTier": "连赢 {n} 局了 · 试试{tier}？",
       "list.sep": "、",
       "endcard.retry": "从第 {n} 手重下",
       "endcard.retryBtn": "重下",
@@ -509,6 +511,8 @@
       "mode.ai": "vs AI",
       "mode.pvp": "2P",
       "set.difficulty": "Level",
+      "diff.match": "Even",
+      "diff.match.title": "Even: follows your level — a little stronger after you win, a little weaker after you lose. Black and White are tracked separately",
       "diff.easy": "Easy",
       "diff.easy.title": "Beginner: blocks your fours but often misses open threes — it gives you chances to attack",
       "diff.normal": "Normal",
@@ -624,6 +628,7 @@
       "review.blunderRow": "Move {n} {color}",
 
       "practice.board.aria": "Practice board",
+      "diff.match.full": "Even",
       "diff.easy.full": "Easy",
       "diff.normal.full": "Normal",
       "diff.hard.full": "Hard",
@@ -704,7 +709,7 @@
 
       "color.alt": "Alt",
       "side.white.title": "White: the computer moves first. In freestyle the first move is a big edge — White plays about one level harder",
-      "color.alt.title": "Swap colours every game: you move first in one, the computer in the next. Default on Hard and Extreme",
+      "color.alt.title": "Swap colours every game: you move first in one, the computer in the next. Default on Even, Hard and Extreme",
       "review.renjuNote": "Renju: wins, better moves and the advantage curve all follow the forbidden-move rule",
       // —— v1.63: the learning loop ——
       "review.engineReason": "there was a better move",
@@ -778,7 +783,6 @@
       "endcard.clean": "No clear blunders in this game",
       "endcard.key": "Remember: move {n} {color} · {reason}",
       "endcard.more": "Other key moves: {list}",
-      "endcard.nextTier": "{n} wins in a row · try {tier}?",
       "list.sep": ", ",
       "endcard.retry": "Replay from move {n}",
       "endcard.retryBtn": "Replay",

@@ -18,11 +18,11 @@
  * @module session
  */
 (function (global) {
-  // 执子偏好(v1.67):"auto" = 入门 / 普通执黑,困难 / 极限每局轮流;"alt" = 总是轮流;
+  // 执子偏好(v1.67):"auto" = 入门 / 普通执黑,困难 / 极限(v7.0 起还有「相当」)每局轮流;"alt" = 总是轮流;
   // "b" / "w" = 固定。自由规则下黑方先手优势很大(引擎自对弈黑胜约 77%),低档让玩家执黑
   // 练进攻,高档轮流 —— 一半的局电脑先手,「更难」才名副其实,又不用学 swap2。
-  const DEFAULT_PREFS = Object.freeze({ mode: "ai", difficulty: "normal", humanColor: "auto", rule: "free" });
-  const DIFFS = ["easy", "normal", "hard", "extreme"];
+  const DEFAULT_PREFS = Object.freeze({ mode: "ai", difficulty: "match", humanColor: "auto", rule: "free" });
+  const DIFFS = ["match", "easy", "normal", "hard", "extreme"];
   const COLORS = ["auto", "b", "w", "alt"];
   const RULES = ["free", "swap2", "renju"];
 
@@ -52,9 +52,9 @@
       rule: p.rule, ruleSet: f.ruleSet, openingRule: f.openingRule };
   }
 
-  /** 这份偏好此刻是不是「轮流」:显式选了轮流,或 auto 落在困难 / 极限上。 */
+  /** 这份偏好此刻是不是「轮流」:显式选了轮流,或 auto 落在相当 / 困难 / 极限上。 */
   function alternates(p) {
-    return p.humanColor === "alt" || (p.humanColor === "auto" && (p.difficulty === "hard" || p.difficulty === "extreme"));
+    return p.humanColor === "alt" || (p.humanColor === "auto" && (p.difficulty === "match" || p.difficulty === "hard" || p.difficulty === "extreme"));
   }
 
   /** 执子那一格该亮哪一个。 */
@@ -74,6 +74,27 @@
     const last = ctx && (ctx.last === "b" || ctx.last === "w") ? ctx.last : null;
     if (!last) return "b";
     return ctx.prevPlayed ? (last === "b" ? "w" : "b") : last;
+  }
+
+  /*
+   * 「相当」的级别(v7.0)。执黑、执白各记一条:自由规则下同样强弱的对手,执黑赢约七成、执白不到三成,
+   * 合着记永远调不准。规则也分开记(先手优势不一样大),没下过的规则从自由规则的那一条起。
+   * 一条 = { l: 级别, s: 步长 }:赢一局升、输一局降;第一次转向之前一步两级,尽快找到位置。
+   * 级别从不显示。存储键 goban.v12.match = { free: {b, w}, swap2: {...}, renju: {...} }。
+   */
+  const MATCH_START = { b: 5, w: 3 };
+  function goodEntry(e) { return !!e && Number.isInteger(e.l) && e.l >= 1 && e.l <= 99; }
+  function matchEntry(store, color, rule) {
+    const c = color === "w" ? "w" : "b";
+    const at = (r) => store && typeof store === "object" && store[r] && store[r][c];
+    const e = goodEntry(at(rule)) ? at(rule) : goodEntry(at("free")) ? at("free") : { l: MATCH_START[c], s: 2 };
+    return { l: e.l, s: e.s === 2 ? 2 : 1, d: e.d === 1 || e.d === -1 ? e.d : 0 };
+  }
+  /** 一局之后的下一条。won:1 赢 · -1 输 · 0 和(不动) */
+  function matchNext(e, won, max) {
+    if (!won) return e;
+    const s = e.s === 2 && (!e.d || e.d === won) ? 2 : 1;
+    return { l: Math.max(1, Math.min(max, e.l + won * s)), s: s, d: won };
   }
 
   /** 侧栏那一格 → 两个内部字段(swap2 的协议与禁手的判定是两套代码)。 */
@@ -127,7 +148,7 @@
   function undoFloor(st) { return policy(st).undoFloor(st); }
 
   global.GobanSession = {
-    DEFAULT_PREFS, readPrefs, prefsToStore, ruleFields, ruleOf, gameFromPrefs, colorFor, colorChoice, alternates,
+    DEFAULT_PREFS, readPrefs, prefsToStore, ruleFields, ruleOf, gameFromPrefs, colorFor, colorChoice, alternates, matchEntry, matchNext,
     kindOf, policy, undoFloor, POLICY,
   };
 })(typeof window !== "undefined" ? window : globalThis);

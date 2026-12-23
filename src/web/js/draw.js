@@ -114,9 +114,12 @@
    * canvas.width cannot feed back into layout here, because the canvas is
    * sized width:100%/height:100% by CSS, so there is no observer loop.
    */
+  let _held = false;
+  function hold(on) { _held = !!on; }
   function observeSize(canvas) {
     if (typeof ResizeObserver === "undefined" || _ro || !canvas) return;
     _ro = new ResizeObserver(function () {
+      if (_held) return; // 尺寸过渡中:让浏览器拉伸旧画面,停下时 app 会按最终尺寸画一次
       resizeCanvas();
       draw();
     });
@@ -942,6 +945,7 @@
     attach: attach,
     geometry: geometry,
     resizeCanvas: resizeCanvas,
+    hold: hold,
     cellAt: cellAt,
     draw: draw,
     ensureAnimLoop: ensureAnimLoop,

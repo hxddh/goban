@@ -112,9 +112,11 @@ async function play(page, r, c) {
   return "slow";
 }
 
-// ── 全景 + 四套主题：人机 · 普通 · 执黑（全是默认档，不用改设置）
-{
+// ── 全景 + 四套主题：人机 · 相当 · 执黑（全是默认档，不用改设置）
+// v7.0:「相当」的起步级会漏看,黑用同一级;仍可能十来手就分出胜负 —— 那就换一局,全景要的是中局
+for (let attempt = 0; attempt < 8; attempt++) {
   const page = await fresh();
+  let over = false;
   const engineMove = () =>
     page.evaluate(() => {
       const sgf = window.GobanSgfIo.buildSgf();
@@ -122,14 +124,15 @@ async function play(page, r, c) {
       for (const m of sgf.matchAll(/;([BW])\[([a-o])([a-o])\]/g))
         b[m[3].charCodeAt(0) - 97][m[2].charCodeAt(0) - 97] = m[1].toLowerCase();
       // v3.3:黑也用 C3(普通档就是它)—— 此前黑用 C1,两边并不同强度,二十来手就被白打穿,截到的是终局
-      const mv = (window.GobanAi3 || window.GobanAi).aiMove({ board: b, side: "b", difficulty: "normal", timeMs: 550 });
+      const mv = (window.GobanAi3 || window.GobanAi).aiMove({ board: b, side: "b", difficulty: "match", level: 9, timeMs: 550 });
       return mv ? [mv.r, mv.c] : null;
     });
   for (let k = 0; k < 11; k++) {
     const mv = await engineMove();
     if (!mv) break;
-    if ((await play(page, mv[0], mv[1])) === "over") break;
+    if ((await play(page, mv[0], mv[1])) === "over") { over = true; break; }
   }
+  if (over && attempt < 7) { await page.close(); continue; }
   console.log("全景:", JSON.stringify(await state(page)));
   await page.mouse.move(5, 5);            // 移开指针，否则会画出悬停预览
   // 万一还是下完了:等「赢的那一刻」演完(约 1 秒的底色),别截到半透明的棋子
@@ -148,6 +151,7 @@ async function play(page, r, c) {
     console.log("✓ theme-" + th + ".png");
   }
   await page.close();
+  break;
 }
 
 // ── 复盘：故意下得散，让引擎判得出失着

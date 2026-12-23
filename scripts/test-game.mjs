@@ -3122,21 +3122,49 @@ const Practice = ctx.GobanPractice;
     "执子那一格亮的是偏好:auto 在高档亮「轮流」、低档亮「黑」");
 }
 
-// --- v1.67 自动更新:发布流程往 app.zon 写 .updates 的脚本 ---
+// --- v7.0:不做自动更新(README 承诺完全离线)---
 {
-  const tmp = path.join(os.tmpdir(), "goban-zon-" + process.pid + ".zon");
-  fs.copyFileSync(path.join(root, "app.zon"), tmp);
-  const pub = Buffer.alloc(32, 7).toString("base64");
-  const run = (k) => { try { execFileSync(process.execPath, [path.join(root, "scripts/enable-updates.mjs"), k, tmp], { stdio: "pipe" }); return 0; } catch (e) { return e.status || 1; } };
-  const ok1 = run(pub), after1 = fs.readFileSync(tmp, "utf8");
-  const ok2 = run(pub), after2 = fs.readFileSync(tmp, "utf8");
-  const bad = run("not-a-key");
-  fs.rmSync(tmp, { force: true });
-  const repoZon = fs.readFileSync(path.join(root, "app.zon"), "utf8");
-  assert(ok1 === 0 && ok2 === 0 && bad !== 0 && after1 === after2
-    && after1.includes('.public_key = "' + pub + '"') && after1.includes("releases/latest/download/update-macos.json")
-    && !/\.updates\s*=/.test(repoZon),
-    "enable-updates:写一次、不重写、坏公钥拒绝;仓库里的 app.zon 本身不带 .updates");
+  const zon = fs.readFileSync(path.join(root, "app.zon"), "utf8");
+  const run = fs.readFileSync(path.join(root, "src/runner.zig"), "utf8");
+  assert(!/\.updates\s*=/.test(zon) && !/update_feed_url/.test(run), "应用里没有更新源:完全离线");
+}
+
+// --- v7.0「相当」:跟着你升降的对手 ---
+{
+  const S = ctx.GobanSession, A = ctx.GobanAi3, C = ctx.GobanCore, MAX = A.MATCH_MAX;
+  const b0 = S.matchEntry(null, "b", "free"), w0 = S.matchEntry(null, "w", "free");
+  assert(b0.l > w0.l && b0.l <= MAX && w0.l >= 1, "相当:执白起步比执黑低 (" + b0.l + "/" + w0.l + ")");
+  let e = b0; const path1 = [];
+  for (const r of [1, 1, -1, 1, 0, -1]) { e = S.matchNext(e, r, MAX); path1.push(e.l); }
+  assert(JSON.stringify(path1) === JSON.stringify([7, 9, 8, 9, 9, 8]), "相当:转向之前一步两级,之后一级,和棋不动 (" + path1 + ")");
+  let lo = b0, hi = b0; for (let i = 0; i < 40; i++) { lo = S.matchNext(lo, -1, MAX); hi = S.matchNext(hi, 1, MAX); }
+  assert(lo.l === 1 && hi.l === MAX, "相当:两头封住 (" + lo.l + "/" + hi.l + ")");
+  const st = { free: { b: { l: 9, s: 1, d: 1 } }, renju: { b: { l: 4, s: 1, d: -1 } } };
+  assert(S.matchEntry(st, "b", "renju").l === 4 && S.matchEntry(st, "b", "swap2").l === 9 && S.matchEntry(st, "w", "free").l === w0.l
+    && S.matchEntry({ free: { b: { l: "x" } } }, "b", "free").l === b0.l && S.matchEntry("坏", "w", "free").l === w0.l,
+    "相当:规则与执子各记各的,没下过的规则从自由起,坏值回到起点");
+  // 任何一级:对手成四必挡,自己能成五必下 —— 掷骰子永远掷到「漏看」也一样
+  const mk = (bs, ws) => { const b = C.emptyBoard(); for (const [r, c] of bs) b[r][c] = "b"; for (const [r, c] of ws) b[r][c] = "w"; return b; };
+  const four = mk([[7, 3], [7, 4], [7, 5], [7, 6]], [[7, 2], [3, 3], [11, 9]]);
+  const win = mk([[2, 2], [2, 3], [2, 4], [9, 9], [12, 3]], [[7, 3], [7, 4], [7, 5], [7, 6]]);
+  const bad = [];
+  for (let l = 1; l <= MAX; l++) {
+    const m = A.aiMove({ board: four, side: "w", difficulty: "match", level: l, nodeBudget: 800, rng: () => 0 });
+    if (!(m.r === 7 && m.c === 7)) bad.push("L" + l + " 没挡四");
+    const k = A.aiMove({ board: win, side: "w", difficulty: "match", level: l, nodeBudget: 800, rng: () => 0 });
+    if (!(k.r === 7 && (k.c === 2 || k.c === 7))) bad.push("L" + l + " 没成五");
+  }
+  assert(!bad.length, "相当:每一级都挡四、都成五 " + bad.join(","));
+  // 横着连三、周围空旷:比斜的、中间有空的好看见得多
+  const plain = A.threatHide(mk([[7, 5], [7, 6], [7, 7]], [[1, 1], [13, 13]]), "b");
+  const hard = A.threatHide(mk([[4, 4], [5, 5], [7, 7]], [[1, 13], [13, 1]]), "b");
+  assert(plain > 0 && hard > plain * 4, "漏看按难看见的程度:横连三 " + plain.toFixed(2) + " < 斜跳三 " + hard.toFixed(2));
+  const seen3 = mk([[7, 5], [7, 6], [7, 7]], [[1, 1], [13, 13]]);
+  const mv = A.aiMove({ board: seen3, side: "w", difficulty: "match", level: MAX - 3, nodeBudget: 3000, rng: () => 0 });
+  assert(mv.r === 7 && (mv.c === 4 || mv.c === 8 || mv.c === 3 || mv.c === 9), "高级别从不漏看活三 (" + mv.r + "," + mv.c + ")");
+  assert(A.tension(four, "w", false) === 0 && A.tension(seen3, "w", false) === 2 && A.tension(mk([[7, 7]], [[6, 6]]), "b", false) === 1,
+    "落子节奏:该挡 0 · 有活三 2 · 平静 1");
+  assert(A.matchBudget(MAX) === 2500 && A.matchBudget(1) === 240 && A.profileFor("match", { level: 12 }).budgetMs === 600, "相当:时间预算随级别");
 }
 
 // ---------------------------------------------------------------------------
