@@ -26,18 +26,16 @@
   --win: #eceade; --bad: #ec7f62; --good: #8fc79f;
   --hover: rgba(236,234,222,.10); --card-border: rgba(236,234,222,.20);
   --sw-board: #d3ad75; --sw-line: rgba(43,29,14,.55);
-  --edge-a: #a97f4c; --edge-b: #7d5a33;
   --cast: 0,0,0; --cast-a: .42;
 }
 [data-theme="night"] {
-  --table-hi: #20272d; --bg: #12161a; --table-lo: #0b0e11;
-  --panel: #1a2026; --panel-border: rgba(214,226,232,.10);
-  --seg: rgba(214,226,232,.07); --seg-on: #dde5e8; --seg-fg: #12161a;
-  --text: #dde5e8; --muted: #8f9ea5; --accent: #a9c0c9; --accent-text: #a9c0c9;
-  --win: #dde5e8; --bad: #ec8672; --good: #86c2a0;
-  --hover: rgba(214,226,232,.09); --card-border: rgba(214,226,232,.18);
-  --sw-board: #36434c; --sw-line: rgba(139,160,171,.7);
-  --edge-a: #27323a; --edge-b: #1b242a;
+  --table-hi: #26231f; --bg: #171513; --table-lo: #0d0c0b;
+  --panel: #211e1a; --panel-border: rgba(232,224,210,.10);
+  --seg: rgba(232,224,210,.07); --seg-on: #e8e0d3; --seg-fg: #191613;
+  --text: #e8e0d3; --muted: #a89f92; --accent: #cfae7c; --accent-text: #cfae7c;
+  --win: #e8e0d3; --bad: #ec8672; --good: #8fc29b;
+  --hover: rgba(232,224,210,.09); --card-border: rgba(232,224,210,.18);
+  --sw-board: #755745; --sw-line: rgba(208,173,118,.75);
   --cast: 0,0,0; --cast-a: .5;
 }
 [data-theme="day"] {
@@ -48,7 +46,6 @@
   --win: #1f2622; --bad: #9c2f18; --good: #1d5b39;
   --hover: rgba(30,40,34,.08); --card-border: rgba(30,40,34,.24);
   --sw-board: #e6cd9f; --sw-line: rgba(107,83,68,.6);
-  --edge-a: #c7a470; --edge-b: #a07e4e;
   --cast: 44,54,48; --cast-a: .26;
 }
 [data-theme="notebook"] {
@@ -59,7 +56,6 @@
   --win: #222a38; --bad: #98291a; --good: #1c5638;
   --hover: rgba(30,40,60,.08); --card-border: rgba(30,40,60,.24);
   --sw-board: #fbfaf5; --sw-line: rgba(120,150,190,.75);
-  --edge-a: #e9e4d6; --edge-b: #cfc9b8;
   --cast: 40,50,70; --cast-a: .24;
 }
 
@@ -87,10 +83,8 @@
   /* 用到各主题自己的 --cast / --edge,所以跟着 [data-theme] 重新算一遍 */
   --shadow-1: 0 1px 2px rgba(var(--cast),.16), 0 8px 20px rgba(var(--cast),.18);
   --shadow-2: 0 2px 4px rgba(var(--cast),.14), 0 24px 60px rgba(var(--cast),calc(var(--cast-a) * 1.1));
-  /* 棋盘的侧面(上半迎光、下半背光)→ 贴着桌面的一道暗 → 向右下拖开的影子 */
+  /* 棋盘的正面是画出来的(#board-front);这里是它贴着桌面的一道暗 → 向右下拖开的影子 */
   --board-shadow:
-    0 calc(var(--slab) * .34) 0 var(--edge-a),
-    0 var(--slab) 0 var(--edge-b),
     0 calc(var(--slab) + 3px) 5px rgba(var(--cast),calc(var(--cast-a) * 1.1)),
     6px calc(var(--slab) * 2.5) 34px rgba(var(--cast),var(--cast-a)),
     14px calc(var(--slab) * 5) 90px rgba(var(--cast),calc(var(--cast-a) * .8));
@@ -106,7 +100,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
-  background: var(--bg) radial-gradient(120% 95% at 30% 8%, var(--table-hi), var(--bg) 52%, var(--table-lo));
+  background: var(--weave, none) 0 0 / 256px, var(--bg) radial-gradient(120% 95% at 22% 0%, var(--table-hi), var(--bg) 52%, var(--table-lo));
   color: var(--text);
   font: 400 var(--fs-ui)/var(--lh-ui) -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
@@ -173,9 +167,7 @@ html.mac-inset .chrome { pointer-events: auto; cursor: default; padding-left: ca
 
 .seats { display: flex; align-items: center; gap: 24px; min-width: 0; }
 .seat { display: inline-flex; align-items: center; gap: 9px; color: var(--muted); white-space: nowrap; transition: color var(--dur-ui) var(--ease); }
-.seat-stone { width: 20px; height: 20px; border-radius: 50%; flex: none; box-shadow: var(--shadow-0); }
-.seat-stone.b { background: radial-gradient(circle at 34% 26%, #5b5f60, #26282a 48%, #0e0f10 92%); }
-.seat-stone.w { background: radial-gradient(circle at 36% 28%, #fffefa, #eeebe3 60%, #cfcbc0); }
+.seat-stone { width: 36px; height: 36px; margin: -8px; flex: none; } /* 画的是盘上那种子;四周留给影子 */
 .seat-name { position: relative; font-weight: 500; }
 .seat-name::after { /* 轮到谁:名字底下一道朱线 */
   content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px; border-radius: var(--radius-xs);
@@ -198,7 +190,7 @@ html.mac-inset .chrome { pointer-events: auto; cursor: default; padding-left: ca
   .chrome .tool-btn { padding: 0 8px; }
   .seats { gap: 14px; }
   .seat { gap: 6px; }
-  .seat-stone { width: 16px; height: 16px; }
+  .seat-stone { width: 30px; height: 30px; margin: -7px; }
   .seat-sub { display: none; }
 }
 
@@ -219,7 +211,8 @@ html.mac-inset .chrome { pointer-events: auto; cursor: default; padding-left: ca
   transition: width var(--dur-panel) var(--ease), height var(--dur-panel) var(--ease);
 }
 canvas { display: block; width: 100%; height: 100%; cursor: default; }
-#board, .practice-board { border-radius: var(--radius-xs); }
+#board, .practice-board { border-radius: var(--radius-xs); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+#board-front { position: absolute; left: 0; top: calc(100% - 1px); width: 100%; height: calc(var(--slab) + 1px); border-radius: var(--radius-xs); border-top-left-radius: 0; border-top-right-radius: 0; }
 .practice-board { position: absolute; inset: 0; cursor: crosshair; }
 .timeline {
   flex-shrink: 0; width: var(--board-size, 100%); height: var(--tl-h);

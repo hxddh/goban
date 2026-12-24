@@ -61,6 +61,7 @@
       difficulty: (opts && opts.difficulty) || d.difficulty,
       level: opts && opts.level !== undefined ? opts.level : d.level, // 「相当」是哪一级(v7.0)
       // 禁手规则要一路带到引擎:引擎在交货口验这一手是否合法(见 legalizeRenju)
+      avoid: opts && opts.avoid,               // 「相当」在这个局面下过哪儿(v8.0)
       renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
     };
   }
@@ -76,6 +77,7 @@
       side: opts && opts.side,
       difficulty: diff,
       level: opts && opts.level !== undefined ? opts.level : d.level,
+      avoid: opts && opts.avoid,
       timeMs: timeMs,
       think: d.think,
       renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
@@ -238,7 +240,7 @@
       const w = new Worker(workerBlobUrl);
       attachWorkerHandlers(w);
       const healthy = await new Promise((resolve) => {
-        const t = setTimeout(() => resolve(false), 1500);
+        const t = setTimeout(() => resolve(false), 5000); // 一次没等到就整场降级:机器忙的时候宁可多等(v8.0)
         pongResolve = (ok) => {
           clearTimeout(t);
           resolve(ok);
@@ -332,6 +334,7 @@
             side: payload.side,
             difficulty: payload.difficulty,
             level: payload.level,
+            avoid: payload.avoid,
             timeMs: timeMs,
             think: think,
             renju: payload.renju,

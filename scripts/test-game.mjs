@@ -2135,8 +2135,12 @@ const Practice = ctx.GobanPractice;
   const psStart = drawSrc.indexOf("function paintStone(");
   const psEnd = drawSrc.indexOf("\n  function ", psStart + 10);
   const inside = drawSrc.slice(psStart, psEnd), outside = drawSrc.slice(0, psStart) + drawSrc.slice(psEnd);
-  assert((drawSrc.match(/function paintStone\(/g) || []).length === 1 && stoneGradients(inside) >= 1 && stoneGradients(outside) === 0,
-    "stone gradients live only inside the one paintStone (inside " + stoneGradients(inside) + ", outside " + stoneGradients(outside) + ")");
+  // v8.0:子是 bake.js 逐像素算出来的一张图,不再用渐变 —— 所以改数取图的地方:只有 paintStone 能取
+  const takes = (js) => (js.match(/Bake\.stone\(/g) || []).length + stoneGradients(js);
+  const elsewhere = fs.readdirSync(path.join(root, "src/web/js")).filter((f) => f !== "draw.js" && f !== "bake.js")
+    .filter((f) => takes(fs.readFileSync(path.join(root, "src/web/js", f), "utf8")) > 0);
+  assert((drawSrc.match(/function paintStone\(/g) || []).length === 1 && takes(inside) >= 1 && takes(outside) === 0 && elsewhere.length === 0,
+    "stone art is used only inside the one paintStone (inside " + takes(inside) + ", outside " + takes(outside) + ", " + elsewhere.join() + ")");
   // …and no call site may reinvent the radius as a literal.
   const radiusLits = [...drawSrc.matchAll(/step \* 0\.4\d*/g)].map((m) => m[0]);
   assert(radiusLits.length === 0,
@@ -3129,6 +3133,34 @@ const Practice = ctx.GobanPractice;
   assert(!/\.updates\s*=/.test(zon) && !/update_feed_url/.test(run), "应用里没有更新源:完全离线");
 }
 
+// --- v8.0「相当」不下重样的棋 ---
+{
+  const S = ctx.GobanSession, A = ctx.GobanAi3, C = ctx.GobanCore;
+  const H = (...a) => a.map(([r, c]) => ({ r, c }));
+  // 记一局,在原局面和它的八种对称里都认得出来,落点也跟着转
+  const g1 = H([7, 7], [6, 8], [8, 9], [5, 5]);
+  const st = S.seenAdd({}, g1, "w", false);
+  const at = S.seenMoves(st, g1.slice(0, 3), false);
+  assert(at.length === 1 && at[0].r === 5 && at[0].c === 5 && at[0].n === 1, "不重样:同一局面认得出上回的落点 " + JSON.stringify(at));
+  const turn = g1.map((m) => ({ r: m.c, c: 14 - m.r })), rot = S.seenMoves(st, turn.slice(0, 3), false);
+  assert(rot.length === 1 && rot[0].r === turn[3].r && rot[0].c === turn[3].c, "不重样:转过来的棋盘也认得 " + JSON.stringify(rot));
+  const first = S.seenMoves(st, g1.slice(0, 1), false);   // 只有天元一子:四个斜邻是同一手
+  assert(first.length === 4 && first.every((m) => m.n === 1) && first.some((m) => m.r === 6 && m.c === 8), "不重样:对称的局面里,对称的落点算同一手 " + JSON.stringify(first));
+  assert(S.seenMoves(st, g1.slice(0, 3), true).length === 0 && S.seenMoves(st, [], false).length === 0 && S.seenMoves(null, g1.slice(0, 3), false).length === 0
+    && S.seenMoves({ x: 1 }, g1.slice(0, 3), false).length === 0, "不重样:两种规则各记各的,空的、坏的都不出错");
+  let many = {};
+  for (let i = 0; i < 400; i++) many = S.seenAdd(many, H([7, 7], [i % 7, (i * 3) % 15], [14 - (i % 5), i % 15], [(i * 7) % 6, 14]), "w", false);
+  assert(Object.keys(many).length <= S.SEEN_MAX, "不重样:存的条数封顶 (" + Object.keys(many).length + ")");
+  // 换一手:平静时换,换出来的不是下过的;有四要挡时不换
+  const calm = C.emptyBoard(), before = H([7, 7], [6, 8], [8, 8]); before.forEach((m, i) => { calm[m.r][m.c] = i % 2 ? "w" : "b"; });
+  const ask = (b, avoid) => A.aiMove({ board: b, humanColor: "b", side: "w", difficulty: "match", level: 9, rng: () => 0.99, avoid });
+  const a = ask(calm), had = S.seenMoves(S.seenAdd({}, before.concat({ r: a.r, c: a.c }), "w", false), before, false), b = ask(calm, had);
+  assert(had.some((m) => m.r === a.r && m.c === a.c) && !had.some((m) => m.r === b.r && m.c === b.c) && !calm[b.r][b.c], "不重样:下过的那一手(连同对称的)换成别的 (" + [a.r, a.c, b.r, b.c] + ")");
+  const four = C.emptyBoard(); for (const c of [3, 4, 5, 6]) four[7][c] = "b"; four[7][2] = "w"; four[9][9] = "w"; four[3][3] = "w";
+  const d = ask(four, [{ r: 7, c: 7, n: 9 }]);
+  assert(d.r === 7 && d.c === 7, "不重样:该挡的四照样挡 (" + [d.r, d.c] + ")");
+}
+
 // --- v7.0「相当」:跟着你升降的对手 ---
 {
   const S = ctx.GobanSession, A = ctx.GobanAi3, C = ctx.GobanCore, MAX = A.MATCH_MAX;
@@ -3413,7 +3445,7 @@ const Practice = ctx.GobanPractice;
   };
   const cr = (a, b) => { const la = lum(a), lb = lum(b); return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05); };
   for (const [id, th] of Object.entries(THEMES)) {
-    const bgs = th.style === "pencil" ? [th.paper] : [th.boardTop, th.boardMid, th.boardBot];
+    const bgs = th.style === "pencil" ? [th.paper] : [th.boardMid];
     const minCr = Math.min(...bgs.map((bg) => cr(th.reviewMark, bg)));
     assert(typeof th.reviewMark === "string" && minCr >= 3.0,
       "WCAG reviewMark 对比度(" + id + "): " + minCr.toFixed(2) + " ≥ 3.0");

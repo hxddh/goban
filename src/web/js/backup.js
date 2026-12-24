@@ -23,6 +23,7 @@
     "goban.v12.lang",
     "goban.v12.games",
     "goban.v12.match",
+    "goban.v12.seen",
   ];
 
   const FORMAT = "goban-backup";

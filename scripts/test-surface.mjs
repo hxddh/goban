@@ -822,7 +822,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     const vis = (e) => !!e && e.offsetParent !== null && e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility !== "hidden";
     const pb = document.getElementById("practice-board"); const r = pb ? pb.getBoundingClientRect() : { x: 0, y: 0, width: 0 };
     return {
-      boards: [...document.querySelectorAll("canvas")].filter((c) => c.id !== "review-curve" && vis(c)).map((c) => c.id),
+      boards: [...document.querySelectorAll("canvas")].filter((c) => c.id !== "review-curve" && c.getAttribute("aria-hidden") !== "true" && vis(c)).map((c) => c.id),
       rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width)],
       inWrap: !!(pb && pb.closest("#board-wrap")),
       game: ["undo", "btn-hint", "btn-new", "timeline"].filter((id) => vis(document.getElementById(id))),
@@ -1186,7 +1186,9 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     const page = await newPage();
     const click = clicker(page);
     await toPvp(page);
-    await click(7, 3); await page.waitForTimeout(400);
+    await click(7, 3);
+    // v8.0:精图到了会重画一次,那不是落子引起的;等它到齐再数
+    await page.waitForFunction(() => window.GobanBake.pending() === 0, null, { timeout: 60000 }); await page.waitForTimeout(400);
     out.repaints = await page.evaluate(async () => {
       // v6:底板有缓存,数渐变已经数不出整盘重画;改数静态层的重画次数
       const n0 = window.GobanDraw.basePaints();
@@ -1432,6 +1434,64 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     !out.card.next && !/级|Lv|level/i.test(out.card.text) && out.card.seat.trim() === "相当" &&
     out.b32.cssSteps > 2 && out.b32.bitmapDuring === 1 && out.b32.mid <= 1 && out.b32.grew && out.b32.crisp && page.__errors.length === 0;
   report("S23 v7.0 棋逢对手:新用户默认「相当」· 赢了升级、悔棋放回、提示过的不算 · 界面无级数 · 默认窗口终局棋盘不缩 · 缩放途中不重画", ok,
+    JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  await page.close();
+}
+
+// ---- S24. v8.0 一副真的棋 ----
+// 按下是拿起、松手才落;拖开或 Esc 收回;精图从后台到齐且木纹不动;黑白对盘面都立得住;顶栏的子与盘上同款。
+{
+  const page = await newPage();
+  const out = {};
+  await toPvp(page);
+  const n = () => page.evaluate(() => parseInt(document.getElementById("replay-pos").textContent.split("/")[1]) || 0);
+  const at = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), q = cv.getBoundingClientRect(), g = window.GobanDraw.pitchFor(cv.width), s = q.width / cv.width;
+    return [q.left + (g.pad + c * g.step) * s, q.top + (g.pad + r * g.step) * s]; }, [r, c]);
+  const snap = () => page.evaluate(() => { const cv = document.getElementById("board"), g = window.GobanDraw.pitchFor(cv.width);
+    const d = cv.getContext("2d").getImageData(Math.round(g.pad + 6.4 * g.step), Math.round(g.pad + 6.2 * g.step), 1, 1).data; return d[0] + d[1] + d[2]; });
+  await page.waitForFunction(() => window.GobanBake.pending() === 0, null, { timeout: 30000 }); await page.waitForTimeout(250);
+  await page.mouse.move(5, 300);
+  const p = await at(6, 6), q = await at(9, 10);
+  const bare = await snap();
+  await page.mouse.move(...p); await page.mouse.down(); await page.waitForTimeout(60);
+  out.held = [await n(), (await snap()) < bare - 60];             // 拿在手里:还没落,盘上看得见
+  await page.mouse.move(...q); await page.waitForTimeout(60);
+  await page.mouse.up(); await page.waitForTimeout(80);
+  out.away = await n();                                          // 拖开松手:没落
+  await page.mouse.move(...p); await page.mouse.down(); await page.keyboard.press("Escape"); await page.mouse.up(); await page.waitForTimeout(80);
+  out.esc = await n();
+  await page.mouse.down(); await page.mouse.move(...q); await page.mouse.move(...p); await page.mouse.up(); await page.waitForTimeout(80);
+  out.back = await n();                                          // 拖回来再松手:落下
+  await page.mouse.click(...q); await page.waitForTimeout(300);
+  out.click = await n();
+  // 黑白对盘面的对比(取子心与旁边的盘面)
+  out.contrast = await page.evaluate(() => {
+    const D = window.GobanDraw, L = (d) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(d[0]) + 0.7152 * f(d[1]) + 0.0722 * f(d[2]); };
+    const res = {};
+    for (const th of ["wood", "night", "day"]) {
+      const cv = document.createElement("canvas"); cv.width = cv.height = 1000; const g = cv.getContext("2d"), k = D.pitchFor(1000), b = window.GobanCore.emptyBoard();
+      b[7][5] = "b"; b[7][9] = "w";
+      D.paintPosition(g, { board: b, themeId: th, w: 1000, pad: k.pad, step: k.step, dpr: 2 });
+      const mean = (x, y, w) => { const d = g.getImageData(Math.round(x - w / 2), Math.round(y - w / 2), w, w).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += L([d[i], d[i + 1], d[i + 2]]); return s / (d.length / 4); };
+      const c = (a, z) => (Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05), bd = mean(k.pad + 7.5 * k.step, k.pad + 7.5 * k.step, 30);
+      res[th] = [c(mean(k.pad + 5 * k.step, k.pad + 7 * k.step, 24), bd), c(mean(k.pad + 9 * k.step, k.pad + 7 * k.step, 24), bd)].map((v) => Math.round(v * 100) / 100);
+    }
+    return res;
+  });
+  // 小样换成精图:每一格的平均颜色几乎不动(同一块木头,只是变清楚)
+  await page.waitForFunction(() => window.GobanBake.pending() === 0, null, { timeout: 30000 });
+  out.shift = await page.evaluate(() => {
+    const small = (im) => { const c = document.createElement("canvas"); c.width = c.height = 30; const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, 30, 30); return g.getImageData(0, 0, 30, 30).data; };
+    const a = small(window.GobanBake.board("wood")); const w = window.GobanBake.board("wood").width;
+    const b = small(window.GobanBake.draft("wood")); let m = 0; for (let i = 0; i < a.length; i++) m += Math.abs(a[i] - b[i]);
+    return { w, mean: Math.round((m / a.length) * 100) / 100 };
+  });
+  out.seats = await page.evaluate(() => [...document.querySelectorAll("canvas.seat-stone")].map((cv) => cv.getContext("2d").getImageData(36, 36, 1, 1).data[0]));
+  const c = out.contrast;
+  const ok = out.held[0] === 0 && out.held[1] && out.away === 0 && out.esc === 0 && out.back === 1 && out.click === 2 &&
+    c.wood[0] >= 5 && c.day[0] >= 5 && c.night[0] >= 2 && c.wood[1] >= 1.65 && c.day[1] >= 1.3 && c.night[1] >= 4 &&
+    out.shift.w >= 1000 && out.shift.mean < 4 && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
+  report("S24 v8.0 一副真的棋:按下拿起、松手落下、拖开或 Esc 收回 · 黑白对盘面都立得住 · 小样换精图不变样 · 顶栏同款棋子", ok,
     JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }

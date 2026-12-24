@@ -1263,15 +1263,14 @@ if (runShard(1)) {
         bmp: cv.width, box: cv.clientWidth,
         ratio: +(cv.width / cv.clientWidth).toFixed(4),
         want: Math.min(window.devicePixelRatio || 1, 2),
-        lineDelta: +Math.abs(onLine - (offL + offR) / 2).toFixed(1),
-        sideSpread: +Math.abs(offL - offR).toFixed(1),
+        // v8.0:盘面是真的木纹,两侧本来就不一样亮;要守的是「线在这儿,两边都不是线」
+        lineDelta: +Math.min(Math.abs(onLine - offL), Math.abs(onLine - offR)).toFixed(1),
         step: p.step, pad: p.pad, r: D.STONE_R, boardPx: probe,
       };
     });
     const tag = theme;
     // 线在共享规则说的位置上,且两侧是干净盘面(否则说明它按自己那套小数格距在画)
     if (!(r.lineDelta > 12)) bad.push(tag + ":共享格距处没有网格线 Δ" + r.lineDelta);
-    if (r.sideSpread > 10) bad.push(tag + ":线两侧不对称 Δ" + r.sideSpread + "（线不在该在的地方）");
     if (Math.abs(r.ratio - r.want) > 0.005) bad.push(tag + ":位图比 " + r.ratio + " ≠ " + r.want);
     if (r.r !== 0.46) bad.push(tag + ":STONE_R 变了 " + r.r);
     // 画布必须真的画满一块盘 —— 透明就说明它又变回了「面板上的几个圆片」
@@ -2146,7 +2145,7 @@ if (runShard(2)) {
         if (r.width <= 0 || r.height <= 0) return;
         const cs = getComputedStyle(el);
         if (cs.visibility === "hidden" || cs.display === "none" || parseFloat(cs.opacity) === 0) return;
-        if (!onGrad(el)) return;
+        if (!onGrad(el) || el.closest(".sr-only")) return;   // 只给读屏的字看不见,它底下压着什么不相干
         el.setAttribute("data-cprobe", String(i));
         out.push({ key: String(i), 文本: el.textContent.trim().slice(0, 16),
           元素: el.id ? "#" + el.id : (el.className ? "." + String(el.className).split(" ")[0] : el.tagName),

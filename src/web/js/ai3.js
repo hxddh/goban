@@ -1270,7 +1270,38 @@
 
   function aiMove(opts) {
     // 出口闸统一由 GobanAiUtil 承接:对称变化只在最外层做一次,禁手合法性在最后验
-    return finishMove(opts, aiMoveCore(opts));
+    const mv = aiMoveCore(opts);
+    return finishMove(opts, opts.avoid && opts.avoid.length ? elsewhere(opts, mv) : mv);
+  }
+
+  /**
+   * 「相当」不下重样的棋(v8.0):这一手以前在同一局面下过,就在差不多好的几手里挑最少下过的;
+   * 重复得越多,越肯退一步换(「相当」跟着输赢调级,强弱自己会找回来)。
+   * 只在没有战术压力时换(挡、赢、连杀、漏看都不动);opts.avoid = [{r, c, n}] 由 GobanSession.seenMoves 给。
+   * 只给「相当」用:固定四档试过,多搜这一步会让「普通」明显变强(REVIEW-v7.0)。
+   */
+  const ELSE_MARGIN = 250, ELSE_NODES = 3000;
+  function elsewhere(opts, mv) {
+    const used = (m) => { const a = opts.avoid.find((x) => x.r === m.r && x.c === m.c); return a ? a.n : 0; };
+    if (!mv || !used(mv) || !/^(search|slip|book)$/.test(lastStage)) return mv;
+    const stage = lastStage, info = lastInfo, me = opts.side === "b" || opts.side === "w" ? opts.side : Core.opp(opts.humanColor || "b");
+    const b = opts.board.map((row) => row.slice()), o = { renju: !!opts.renju, toMove: Core.opp(me), nodeBudget: ELSE_NODES };
+    const list = [];
+    for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) {
+      if (b[r][c]) continue;
+      let near = false;
+      for (let i = -2; i <= 2 && !near; i++) for (let j = -2; j <= 2; j++) if (b[r + i] && b[r + i][c + j]) { near = true; break; }
+      if (!near || (o.renju && me === "b" && Core.renjuForbidden(b, r, c))) continue;
+      b[r][c] = me; list.push({ r: r, c: c, e: evaluateBoard(b, me, o) }); b[r][c] = "";
+    }
+    list.sort((x, y) => y.e - x.e);
+    const top = list.slice(0, 8);
+    let own = top.find((x) => x.r === mv.r && x.c === mv.c);
+    if (!own) top.push((own = { r: mv.r, c: mv.c, e: 0 }));
+    for (const x of top) { b[x.r][x.c] = me; x.s = searchScore(b, me, o); b[x.r][x.c] = ""; }
+    const good = top.filter((x) => x.s >= own.s - ELSE_MARGIN * used(mv)).sort((x, y) => used(x) - used(y) || y.s - x.s);
+    lastStage = stage; lastInfo = info;
+    return { r: good[0].r, c: good[0].c };
   }
 
   /*

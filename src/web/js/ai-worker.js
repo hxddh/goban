@@ -62,6 +62,7 @@ self.onmessage = function (ev) {
       side: data.side,
       difficulty: difficulty,
       level: data.level,
+      avoid: data.avoid,
       timeMs: timeMs,
       think: think,
       renju: !!data.renju,
