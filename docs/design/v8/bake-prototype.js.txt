@@ -1,0 +1,145 @@
+/** v8 原型:逐像素算出来的盘、子、桌。一盏大窗在左上。 */
+(function (G) {
+  const L = norm([-0.46, -0.58, 0.67]);            // 窗的方向(x 右 y 下 z 朝眼)
+  function norm(v) { const k = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / k, v[1] / k, v[2] / k]; }
+  const mix = (a, b, t) => a + (b - a) * t, cl = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const ss = (a, b, x) => { const t = cl((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+  // 值噪声
+  const P = new Float32Array(65536); { let a = 12345; for (let i = 0; i < 65536; i++) { a = Math.imul(a ^ (a >>> 15), 2246822519) + 0x9e3779b9 | 0; P[i] = ((a ^ (a >>> 13)) >>> 0) / 4294967296; } }
+  function n2(x, y) { const xi = Math.floor(x), yi = Math.floor(y); let u = x - xi, v = y - yi; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+    const h = (a, b) => P[((a & 255) << 8 | (b & 255))]; return mix(mix(h(xi, yi), h(xi + 1, yi), u), mix(h(xi, yi + 1), h(xi + 1, yi + 1), u), v); }
+  const fbm = (x, y, o) => { let s = 0, a = .5; for (let i = 0; i < o; i++) { s += a * n2(x, y); x = x * 2.03 + 17; y = y * 2.03 + 31; a *= .5; } return s; };
+  const lin = (h) => [1, 3, 5].map((i) => Math.pow(parseInt(h.substr(i, 2), 16) / 255, 2.2));
+  const enc = (x) => 255 * Math.pow(cl(x), 1 / 2.2);
+  function cv(w, h) { const c = document.createElement("canvas"); c.width = w; c.height = h || w; return c; }
+
+  // ---- 木 ----
+  const WOOD = {
+    wood: { early: "#e2bb80", late: "#c08b49", deep: "#c4904f", ring: 74, con: .4, ray: .02, pore: .03, vary: .2, gloss: .12, fib: .06 },
+    day: { early: "#ecdcbc", late: "#d3b98c", deep: "#d9c096", ring: 60, con: .36, ray: .025, pore: .02, vary: .12, gloss: .08, fib: .045 },
+    night: { early: "#80604a", late: "#513a2c", deep: "#5e4537", ring: 44, con: .72, ray: .012, pore: .1, vary: .34, gloss: .13, fib: .1 },
+  };
+  function wood(id, w) {
+    const T = WOOD[id], c = cv(w), g = c.getContext("2d"), im = g.createImageData(w, w), d = im.data;
+    const E = lin(T.early), A = lin(T.late), D = lin(T.deep), off = id === "day" ? 40 : id === "night" ? 90 : 0;
+    // 年轮:每一圈宽窄、深浅都不同;先把一维的圈表算好
+    const N = 260, edge = new Float32Array(N + 1), dark = new Float32Array(N); { let x = 0; for (let i = 0; i < N; i++) { edge[i] = x; const slow = n2(i * .11 + off, 3); x += (.45 + 1.1 * P[i * 7 + off] ) * (.55 + slow); dark[i] = .35 + .65 * P[i * 13 + off + 5] * (.6 + .8 * n2(i * .2, off)); } edge[N] = x; }
+    const span = edge[N], scale = T.ring / (N / span);
+    for (let y = 0; y < w; y++) {
+      const v = y / w; let k = 0;
+      for (let x = 0; x < w; x++) {
+        const u = x / w;
+        // 树心在板外的左边很远处,竖向微弯:近左密、往右渐疏
+        const warp = (n2(u * 2.1 + off, v * .9) - .5) * .028 + (n2(u * 9 + off, v * 2.3 + 7) - .5) * .0045 + (v - .42) * (v - .42) * .05 + v * .02;
+        let q = (u * (1.12 - .24 * u) + warp + .05) * scale; if (q < 0) q = 0;
+        while (k > 0 && edge[k] > q) k--; while (k < N - 1 && edge[k + 1] <= q) k++;
+        const f = (q - edge[k]) / (edge[k + 1] - edge[k]);
+        const late = (ss(.25, .93, f) ** 1.7) * (1 - ss(.8, 1, f)) * dark[k] * 1.35;              // 春材慢慢转深,到秋材陡然收
+        const fib = n2(x * .55, y * .012 + off) * .6 + n2(x * .23, y * .02 + 50) * .4 - .5; // 纤维
+        const pore = Math.max(0, n2(x * .8 + 9, y * .035 + off) - .74) * 3.2;
+        const ray = Math.max(0, n2(x * .02 + off, y * .11) - .66) * 2.4 * n2(u * 5, v * 5);// 银光(髓线)
+        const big = fbm(u * 1.4 + off, v * .7, 3) - .45;
+        const t = cl(late * T.con + big * T.vary * 1.4);
+        const lum = 1 + fib * T.fib + big * T.vary * -.55 - pore * T.pore * 2 + ray * T.ray * 2.2;
+        // 光:左上一扇大窗,漆面上一层极淡的反光
+        const lx = 1.09 - .25 * (u * .45 + v * .75) - .05 * u * v, sheen = T.gloss * Math.exp(-(((u - .2) * 1.1 + (v - .02) * 1.5) ** 2) * 5) * .22;
+        const i = (y * w + x) * 4;
+        for (let j = 0; j < 3; j++) { let b = mix(mix(E[j], A[j], t), D[j], cl(big * T.vary * 1.8)); d[i + j] = enc(b * lum * lx + sheen * (j === 2 ? .85 : 1)) + (P[(x * 7 + y * 131) & 65535] - .5) * 1.6; }
+        d[i + 3] = 255;
+      }
+    }
+    g.putImageData(im, 0, 0); return c;
+  }
+
+  function front(id, w, h) {
+    const T = WOOD[id] , c = cv(w, h), g = c.getContext("2d"), im = g.createImageData(w, h), d = im.data;
+    const E = T ? lin(T.early) : lin("#e9e6da"), A = T ? lin(T.late) : lin("#cfcbbb");
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = y / h, u = x / w, i = (y * w + x) * 4;
+      const q = y * .34 + n2(x * .01, y) * .5, f = q - Math.floor(q);
+      const t = T ? .45 + (n2(u * T.ring * 2.2, v * .8) - .5) * .5 + (n2(x * .8, y * .25) - .5) * .22 : ss(.35, .5, f) * .8;
+      const lv = v < .12 ? mix(1.12, .6, v / .12) : mix(.56, .36, (v - .12) / .88);
+      for (let j = 0; j < 3; j++) d[i + j] = enc(mix(E[j], A[j], t) * lv * (1.06 - .22 * u)); d[i + 3] = 255;
+    }
+    g.putImageData(im, 0, 0); return c;
+  }
+  function paper(w) { const c = cv(w), g = c.getContext("2d"), im = g.createImageData(w, w), d = im.data;
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4, u = x / w, v = y / w, t = (n2(x * .5, y * .5) - .5) * 5 + (fbm(x * .02, y * .02, 3) - .45) * 7 - 13 * (u * .4 + v * .6) + 3; d[i] = 251 + t; d[i + 1] = 250 + t; d[i + 2] = 244 + t * 1.15; d[i + 3] = 255; } g.putImageData(im, 0, 0); return c; }
+  function tooth(c, seed) { const g = c.getContext("2d"), w = c.width, im = g.getImageData(0, 0, w, w), d = im.data;
+    for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; if (!d[i + 3]) continue; const dark = 1 - (d[i] + d[i + 1] + d[i + 2]) / 765; if (dark < .1) continue;
+      const k = cl((n2(x * .62 + seed * 9, y * .62) * .6 + P[(x * 7 + y * 263 + seed) & 65535] * .4 - .5) * .75 + .06, 0, .26) * ss(.1, .5, dark); for (let j = 0; j < 3; j++) d[i + j] = mix(d[i + j], [250, 249, 243][j], Math.max(0, k)); }
+    g.putImageData(im, 0, 0); return c; }
+  // ---- 子:双凸透镜,3×3 超采样 ----
+  const ROOM = { wood: { amb: 1, bounce: "#d3a363", key: 1 }, day: { amb: 1.12, bounce: "#e6d3ac", key: 1.02 }, night: { amb: .72, bounce: "#4c382c", key: 1.02 } };
+  function stone(s, variant, rr, id) {
+    const half = Math.ceil(rr * 1.9) + 2, W = half * 2, c = cv(W), g = c.getContext("2d"), im = g.createImageData(W, W), d = im.data, R = ROOM[id], B = lin(R.bounce);
+    const rot = P[variant * 31 + 3] * 6.28, cs = Math.cos(rot), sn = Math.sin(rot), hv = norm([L[0], L[1], L[2] + 1]), kH = s === "w" ? .56 : .52;
+    const curve = .5 + P[variant * 17 + 9], tone = 1 + (P[variant * 23 + 1] - .5) * (s === "w" ? .035 : .16), ox = P[variant * 5 + 2] * 60;
+    const SS = 3;
+    for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) {
+      let r0 = 0, g0 = 0, b0 = 0, a0 = 0;
+      for (let q = 0; q < SS * SS; q++) {
+        const x = (px + (q % SS + .5) / SS - half) / rr, y = (py + ((q / SS | 0) + .5) / SS - half) / rr, r2 = x * x + y * y; if (r2 >= 1) continue;
+        const r = Math.sqrt(r2);
+        // 透镜:中间平缓,最后一成陡然圆下去
+        const tl = kH * r + 1.15 * Math.pow(r, 9) * (1 + .6 * Math.pow(r, 14)), inv = 1 / Math.sqrt(1 + tl * tl);
+        let nx = r ? x / r * tl * inv : 0, ny = r ? y / r * tl * inv : 0, nz = inv;
+        const mic = s === "b" ? .035 : .006, m1 = P[((px * 3 + q * 7) * 37 + py * 911) & 65535] - .5, m2 = P[((py * 5 + q) * 53 + px * 577) & 65535] - .5;
+        nx += m1 * mic; ny += m2 * mic;
+        const nl = nx * L[0] + ny * L[1] + nz * L[2], wrap = s === "w" ? .34 : .12, dif = Math.max(0, (nl + wrap) / (1 + wrap));
+        const down = 1 - nz, sky = .5 + .5 * nz, nh = Math.max(0, nx * hv[0] + ny * hv[1] + nz * hv[2]);
+        const fre = .04 + .96 * Math.pow(1 - nz, 5);
+        // 反射:把视线翻过去,看落在窗框里没有(大窗,边缘化开)
+        const rx = 2 * nz * nx, ry = 2 * nz * ny, rz = 2 * nz * nz - 1, wx = rx / Math.max(.15, rz + .35), wy = ry / Math.max(.15, rz + .35);
+        const soft = s === "b" ? .2 : .1;
+        const win = ss(-1.02 - soft, -1.02 + soft, wx) * (1 - ss(-.3 - soft, -.3 + soft, wx)) * ss(-1.2 - soft, -1.2 + soft, wy) * (1 - ss(-.42 - soft, -.42 + soft, wy));
+        let col;
+        if (s === "w") {
+          // 蛤碁石:生长线只在一侧看得清,弧形,疏密不匀;光透进边缘,暖
+          const gx = x * cs + y * sn, gy = -x * sn + y * cs, bow = gy + gx * gx * .16 * curve + .02 * n2(gx * 3 + ox, gy * 3);
+          const l1 = n2(bow * 15 + ox, gx * .35 + ox), l2 = n2(bow * 34 + ox, gx * .5);
+          const grain = (ss(.52, .74, l1) * .055 + (l2 - .5) * .028) * ss(-1.1, .8, gy * (variant % 2 ? 1 : -1)) * (variant % 4 === 3 ? .35 : 1);
+          const e = Math.pow(r, 6);
+          const al = [.93 * tone * (1 - grain * .8), .905 * tone * (1 - grain), .84 * tone * (1 - grain * 1.5)];
+          const li = .66 * dif * R.key + .38 * sky * R.amb;
+          col = al.map((a, j) => a * li * 1.05 + B[j] * down * .42 * (1 - dif * .5) + e * [.03, .022, .012][j] + win * .12 + Math.pow(nh, 60) * .06);
+        } else {
+          // 那智黑:细砂磨过,窗的反光是一片灰雾,边上接一点桌面的暖
+          const gr = (n2(px * .9 + ox * 9, py * .9) - .5) * .008;
+          const li = .7 * dif * R.key + .3 * sky * R.amb, sp = Math.pow(nh, 14) * .055 + win * .034;
+          col = [.0105, .0112, .0125].map((a, j) => (a * tone + gr * .35) * li * 1.25 + sp * [.96, 1, 1.05][j] + B[j] * fre * .22 * (1.2 - dif) + .0012);
+        }
+        r0 += col[0]; g0 += col[1]; b0 += col[2]; a0++;
+      }
+      if (!a0) continue; const i = (py * W + px) * 4; d[i] = enc(r0 / a0); d[i + 1] = enc(g0 / a0); d[i + 2] = enc(b0 / a0); d[i + 3] = 255 * a0 / (SS * SS);
+    }
+    g.putImageData(im, 0, 0); return c;
+  }
+  // 影:大窗下的半影 —— 贴着脚的紧、往外越远越散
+  function shadow(rr, id) {
+    const half = Math.ceil(rr * 1.9) + 2, W = half * 2, c = cv(W), g = c.getContext("2d"), im = g.createImageData(W, W), d = im.data, k = id === "night" ? 1.25 : id === "day" ? .8 : 1;
+    for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) {
+      const x = (px + .5 - half) / rr, y = (py + .5 - half) / rr; let a = 1;
+      for (let i = 0; i < 7; i++) { const h = i / 6, ex = x - (.05 + .25 * h), ey = y - (.07 + .33 * h), r = Math.hypot(ex, ey), pen = .05 + .34 * h, R = 1 - .2 * h * h; a *= 1 - (1 - ss(R - pen, R + pen, r)) * (.17 - .075 * h); }
+      const r = Math.hypot(x - .01, y - .025); a *= 1 - Math.exp(-Math.max(0, r - .96) * 13) * .42 * (r < .8 ? 0 : 1);
+      const i = (py * W + px) * 4; d[i] = 30; d[i + 1] = 14; d[i + 2] = 4; d[i + 3] = 255 * cl((1 - a) * k, 0, .82);
+    }
+    g.putImageData(im, 0, 0); return c;
+  }
+  // ---- 桌:织物 / 漆 / 纸,带一扇窗的光 ----
+  const TABLE = { wood: ["#343b36", .5, 1], day: ["#cfd2cb", .22, 1], night: ["#1b1d20", .55, .8], notebook: ["#aab3bf", .2, 1] };
+  function table(id, w, h) {
+    const [hex, fall, k] = TABLE[id], C = lin(hex), c = cv(w, h), g = c.getContext("2d"), im = g.createImageData(w, h), d = im.data;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const u = x / w, v = y / h;
+      let t; const m = id === 'day' || id === 'notebook' ? .5 : 1;
+      { // 细麻:经纬各一道,粗细随机
+        const a = Math.sin(x * 1.57 + n2(x * .5, y * .03) * 2.4), b = Math.sin(y * 1.57 + n2(x * .03, y * .5) * 2.4), over = ((x >> 1) + (y >> 1)) & 1;
+        t = 1 + ((over ? a : b) * .055 + (n2(x * .35, y * .012) - .5) * .11 + (n2(x * .012, y * .35) - .5) * .11) * m + (fbm(u * 3, v * 3, 3) - .45) * .12; }
+      const dist = Math.hypot((u - .16) * 1.15, v - .02), light = mix(1.32, 1.32 - fall * 1.55, ss(0, 1.15, dist)) * k;
+      const i = (y * w + x) * 4; for (let j = 0; j < 3; j++) d[i + j] = enc(C[j] * t * light) + (P[(x * 13 + y * 197) & 65535] - .5) * 1.5; d[i + 3] = 255;
+    }
+    g.putImageData(im, 0, 0); return c;
+  }
+  G.GobanBake = { wood, front, paper, tooth, stone, shadow, table };
+})(window);
