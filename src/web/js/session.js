@@ -97,6 +97,53 @@
     return { l: Math.max(1, Math.min(max, e.l + won * s)), s: s, d: won };
   }
 
+  /**
+   * 「相当」不下重样的棋(v8.0):记住以前每一局里电脑在某个局面下了哪儿,再遇到同一局面就换一手差不多的。
+   * 局面按八种对称归成一种。存 { 局面: { 落点: 次数 } },只记前 SEEN_STONES 手,超过 SEEN_MAX 条丢最久没碰的。
+   * 存储键 goban.v12.seen。
+   */
+  const SEEN_STONES = 13, SEEN_MAX = 600;
+  const TURNS = [(r, c) => [r, c], (r, c) => [c, 14 - r], (r, c) => [14 - r, 14 - c], (r, c) => [14 - c, r],
+    (r, c) => [r, 14 - c], (r, c) => [14 - r, c], (r, c) => [c, r], (r, c) => [14 - c, 14 - r]];
+  /** 局面的名字,以及能把它转成这个名字的那几种转法(对称的局面不止一种) */
+  function seenKey(stones, renju) {
+    let key = "", turns = [];
+    for (const f of TURNS) {
+      const k = stones.map((m) => { const p = f(m.r, m.c); return (p[0] * 15 + p[1]).toString(36).padStart(2, "0") + m.s; }).sort().join("");
+      if (!key || k < key) { key = k; turns = [f]; } else if (k === key) turns.push(f);
+    }
+    return { key: (renju ? "r" : "f") + key, turns: turns };
+  }
+  function stonesOf(history, n) {
+    return history.slice(0, n).map((m, i) => ({ r: m.r, c: m.c, s: i % 2 ? "w" : "b" }));
+  }
+  /** 这个局面上电脑以前下过的点:[{r, c, n}] */
+  function seenMoves(store, history, renju) {
+    if (!history.length || history.length > SEEN_STONES) return [];
+    const k = seenKey(stonesOf(history, history.length), renju), had = store && store[k.key];
+    if (!had || typeof had !== "object") return [];
+    const out = [];
+    for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) {
+      const n = Math.max(...k.turns.map((f) => { const p = f(r, c); return Number(had[p[0] * 15 + p[1]]) || 0; }));
+      if (n > 0) out.push({ r: r, c: c, n: n });
+    }
+    return out;
+  }
+  /** 一局下完,把电脑(color)的每一手记进去。返回新的 store。 */
+  function seenAdd(store, history, color, renju) {
+    const out = Object.assign({}, store);
+    for (let i = color === "b" ? 0 : 1; i < history.length && i <= SEEN_STONES; i += 2) {
+      if (!i) continue;                                  // 空盘第一手总是天元
+      const k = seenKey(stonesOf(history, i), renju), p = k.turns[0](history[i].r, history[i].c), at = p[0] * 15 + p[1];
+      const had = Object.assign({}, out[k.key]);
+      had[at] = (Number(had[at]) || 0) + 1;
+      delete out[k.key]; out[k.key] = had;               // 挪到最后:最近碰过的
+    }
+    const keys = Object.keys(out);
+    for (const k of keys.slice(0, Math.max(0, keys.length - SEEN_MAX))) delete out[k];
+    return out;
+  }
+
   /** 侧栏那一格 → 两个内部字段(swap2 的协议与禁手的判定是两套代码)。 */
   function ruleFields(rule) {
     return { ruleSet: rule === "renju" ? "renju" : "free", openingRule: rule === "swap2" ? "swap2" : "standard" };
@@ -148,7 +195,7 @@
   function undoFloor(st) { return policy(st).undoFloor(st); }
 
   global.GobanSession = {
-    DEFAULT_PREFS, readPrefs, prefsToStore, ruleFields, ruleOf, gameFromPrefs, colorFor, colorChoice, alternates, matchEntry, matchNext,
+    DEFAULT_PREFS, readPrefs, prefsToStore, ruleFields, ruleOf, gameFromPrefs, colorFor, colorChoice, alternates, matchEntry, matchNext, seenMoves, seenAdd, SEEN_STONES, SEEN_MAX,
     kindOf, policy, undoFloor, POLICY,
   };
 })(typeof window !== "undefined" ? window : globalThis);

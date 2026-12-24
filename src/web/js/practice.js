@@ -1352,13 +1352,17 @@
       pad: pad, step: step, dpr: dpr, coords: showCoords,
     });
 
-    if (!answered && hoverCell && !(vcfPlay && vcfPlay.busy) && !activeBoard()[hoverCell.r][hoverCell.c] && D.paintHover) {
-      D.paintHover(g, pad + hoverCell.c * step, pad + hoverCell.r * step, step, cur.side, themeId, dpr);
+    if (!answered && liftedCell && !activeBoard()[liftedCell.r][liftedCell.c]) {
+      const p = D.spot(liftedCell.r, liftedCell.c, pad, step);
+      D.paintLifted(g, p.x, p.y, step * D.STONE_R, cur.side, { themeId: themeId, dpr: dpr }, 1);
+    } else if (!answered && hoverCell && !(vcfPlay && vcfPlay.busy) && !activeBoard()[hoverCell.r][hoverCell.c] && D.paintHover) {
+      const p = D.spot(hoverCell.r, hoverCell.c, pad, step);
+      D.paintHover(g, p.x, p.y, step, cur.side, themeId, dpr);
     }
 
     const all = (marks || []).concat(dots || []);
     for (const m of all) {
-      const x = pad + m.c * step, y = pad + m.r * step;
+      const { x, y } = D.spot(m.r, m.c, pad, step);
       if (m.stone) {
         // 推演序列的一手:静音棋子 + 手数。虚影与主棋盘同一套 —— v1.37 把
         // 「半透明」换成「拉向中性灰、不透明」,理由是半透明的黑子叠在木色盘上
@@ -1855,7 +1859,12 @@
     return { r, c };
   }
 
+  /** 拿起、放下:与主盘同一套(draw.js pressable) */
+  let press = null, liftedCell = null;
+  function cancelPress() { return !!press && press.cancel(); }
+
   function onBoardClick(ev) {
+    if (press && !press.take()) return;
     if (!cur || answered) return;
     const cv = document.getElementById("practice-board");
     // 命中判定必须走渲染用的同一套几何(与 drawBoard 共用 pitchFor)。
@@ -2123,6 +2132,11 @@
   function wire() {
     const cv = document.getElementById("practice-board");
     if (cv) {
+      press = global.GobanDraw.pressable(cv, {
+        cell: (ev) => pointerCell(cv, ev),
+        can: (p) => !!cur && !answered && !(vcfPlay && vcfPlay.busy) && !activeBoard()[p.r][p.c],
+        show: (p) => { liftedCell = p; redraw(); },
+      });
       cv.addEventListener("click", onBoardClick);
       cv.addEventListener("mousemove", onBoardMove);
       cv.addEventListener("mouseleave", onBoardLeave);
@@ -2166,7 +2180,7 @@
   }
 
   global.GobanPractice = {
-    init, wire, open, openDaily, close, isOpen, redraw, relabel, dailySummary, practiceSummary, dueCount,
+    init, wire, open, openDaily, close, isOpen, cancelPress, redraw, relabel, dailySummary, practiceSummary, dueCount,
     // pure daily helpers, exposed for unit tests
     daily: { pickForDate, pickDaily, advanceDaily, prevDayStr, seededRng },
     // pure puzzle predicates + the curated bank, exposed for unit tests

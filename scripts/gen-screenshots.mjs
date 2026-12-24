@@ -30,6 +30,9 @@ import { execFileSync } from "child_process";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webRoot = path.join(root, "src/web");
 const OUT = path.join(root, "docs/screenshots");
+/** 盘与子的精图在后台线程里算(v8.0),到齐了再拍 */
+const baked = async (page) => { await page.waitForFunction(() => window.GobanBake.pending() === 0); await page.waitForTimeout(300); };
+
 fs.mkdirSync(OUT, { recursive: true });
 
 const { chromium } = await import(
@@ -137,6 +140,7 @@ for (let attempt = 0; attempt < 8; attempt++) {
   await page.mouse.move(5, 5);            // 移开指针，否则会画出悬停预览
   // 万一还是下完了:等「赢的那一刻」演完(约 1 秒的底色),别截到半透明的棋子
   await page.waitForTimeout(/胜|Win|平局|Draw/.test((await state(page)).status) ? 1600 : 500);
+  await baked(page);
   await page.screenshot({ path: path.join(OUT, "board.png") });
   console.log("✓ board.png");
 
@@ -145,6 +149,7 @@ for (let attempt = 0; attempt < 8; attempt++) {
     await page.click(`#theme-seg button[data-theme="${th}"]`); await page.waitForTimeout(300);
     await page.keyboard.press("Escape"); await page.waitForTimeout(500);
     await page.mouse.move(5, 5); await page.waitForTimeout(300);
+    await baked(page);
     await page.locator("#board").screenshot({
       path: path.join(OUT, `theme-${th}.png`), scale: "css",
     });
@@ -179,6 +184,7 @@ for (let attempt = 0; attempt < 8; attempt++) {
   // 停在第一处失着上:虚子、红圈、解释都在场,这张图才说明得了复盘
   await page.evaluate(() => { const c = document.querySelector("#review-side-chips .review-chip"); if (c) c.click(); });
   await page.mouse.move(5, 5); await page.waitForTimeout(500);
+  await baked(page);
   await page.screenshot({ path: path.join(OUT, "review.png") });
   console.log("✓ review.png（黑失着 " + (blunders ? blunders[1] : "?") + "）");
   await page.close();

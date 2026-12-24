@@ -31,8 +31,8 @@
       <!-- v2.0:顶栏左边是两个座位 —— 轮到谁,谁的座位亮;电脑想的时候,它的座位里三个点在动;
            下完了,赢的一方写「胜」。状态那句话与「你执黑 · 普通」不再显示,只留给读屏(下面两个 sr-only) -->
       <div class="seats" id="seats" aria-hidden="true">
-        <span class="seat" id="seat-b"><span class="seat-stone b"></span><span class="seat-name" id="seat-b-name"></span><span class="seat-sub" id="seat-b-sub"></span><span class="seat-tag" id="seat-b-tag" hidden></span></span>
-        <span class="seat" id="seat-w"><span class="seat-stone w"></span><span class="seat-name" id="seat-w-name"></span><span class="seat-sub" id="seat-w-sub"></span><span class="seat-tag" id="seat-w-tag" hidden></span></span>
+        <span class="seat" id="seat-b"><canvas class="seat-stone b" width="72" height="72" aria-hidden="true"></canvas><span class="seat-name" id="seat-b-name"></span><span class="seat-sub" id="seat-b-sub"></span><span class="seat-tag" id="seat-b-tag" hidden></span></span>
+        <span class="seat" id="seat-w"><canvas class="seat-stone w" width="72" height="72" aria-hidden="true"></canvas><span class="seat-name" id="seat-w-name"></span><span class="seat-sub" id="seat-w-sub"></span><span class="seat-tag" id="seat-w-tag" hidden></span></span>
         <span class="rule-tag" id="rule-tag" hidden></span>
       </div>
       <span class="chrome-label" id="chrome-label" hidden></span>
@@ -55,6 +55,7 @@
          窄窗口放在棋盘下方。侧栏整个退役。 -->
     <div class="stage" id="stage">
       <div id="board-wrap">
+        <canvas id="board-front" width="1024" height="24" aria-hidden="true"></canvas>
         <!-- v1.63:棋盘可聚焦。方向键移动交叉点、Enter 落子、Esc 离开;下面的 live
              region 播报坐标、占用与禁手原因 —— 此前 AX 树里棋盘只是一张图。 -->
         <canvas id="board" width="900" height="900" tabindex="0" role="application" aria-label="棋盘" data-i18n-aria="aria.board" aria-describedby="board-announce"></canvas>
@@ -332,6 +333,7 @@
   <script src="js/host.js"></script>
   <script src="js/state.js"></script>
   <script src="js/session.js"></script>
+  <script src="js/bake.js"></script>
   <script src="js/draw.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/sgfio.js"></script>

@@ -10,7 +10,7 @@
 
   /** Rendered board luminance per theme, measured off the painted base.
    *  Drives how much edge a stone needs to keep its silhouette. */
-  const BOARD_LUM = { wood: 188, night: 66, day: 207 };
+  const BOARD_LUM = { wood: 172, night: 95, day: 205 };
 
   /** Stone radius as a fraction of the grid pitch. THE radius — see paintStone. */
   const STONE_R = 0.46;
@@ -18,6 +18,10 @@
    *  Not made transparent: see paintStone. */
   const GHOST_GREY = "#8a8a8a";
   const GHOST_MIX = 0.42;
+  /** 材质(bake.js)。Node 里没有画布,测试只用几何,这里就是空的 */
+  const Bake = typeof document !== "undefined" ? global.GobanBake : null;
+  /** 烘好的子与影那一张图的半边长 ÷ 子的半径(四周留给影子) */
+  const REACH = 1.9 + 2 / 60;
 
   const STARS = [
     [3, 3], [3, 7], [3, 11],
@@ -27,7 +31,7 @@
 
   const THEMES = {
     wood: {
-      boardTop: "#debb86", boardMid: "#d3ad75", boardBot: "#c59c62",
+      boardMid: "#d3ad75",
       line: "#2b1d0e", star: "#2b1d0e",
       style: "stone",
       lastB: "#e2603f",
@@ -37,20 +41,18 @@
       reviewMark: "#8f2811",
     },
     night: {
-      // v3.3:夜盘往「深而静」调 —— 饱和度降一档(色度 21 → 16)、上下的明暗差收窄
-      // (亮度 46→25 改为 40→30)。旧的右下角只有 25,黑子在那里几乎化进盘里;
-      // 现在整盘更均匀,黑子在哪个角都立得住。线和星位跟着收一点,不再是亮薄荷色
-      boardTop: "#3d4b55", boardMid: "#36434c", boardBot: "#2f3a43",
-      line: "#8ba0ab", star: "#a9bcc6",
+      // v8.0:胡桃木配黄铜色的线。此前是蓝灰的板,黑子对盘面的亮度对比只有 1.14,靠一圈描边才看得见;现在 ≥ 2
+      boardMid: "#755745",
+      line: "#c2a071", star: "#dcbb86",
       style: "stone",
       lastB: "#e87456",
       lastW: "#c23f22",
-      hint: "rgba(206, 222, 230, 0.85)",
-      forbid: "rgba(240, 138, 122, 0.95)",
-      reviewMark: "#e8776a",
+      hint: "rgba(240, 226, 200, 0.88)",
+      forbid: "rgba(255, 164, 148, 0.95)",
+      reviewMark: "#ffa190",
     },
     day: {
-      boardTop: "#eed9b0", boardMid: "#e6cd9f", boardBot: "#d9bd8a",
+      boardMid: "#e6cd9f",
       line: "#6b5344", star: "#6b5344",
       style: "stone",
       lastB: "#e2603f",
@@ -97,6 +99,60 @@
     _ctx = ctx;
     _model = modelFn;
     observeSize(canvas);
+    if (!Bake) return;
+    // 精图从后台线程一张张到:攒一攒再整盘重画一次,画面只是变清楚
+    let t = 0;
+    Bake.onReady(() => {
+      if (t) return;
+      t = setTimeout(() => {
+        t = 0; _stamps.clear(); _bareKey = ""; baseSig = "";
+        draw();
+        if (_onMaterial) _onMaterial();
+      }, 90);
+    });
+  }
+  let _onMaterial = null;
+
+  /** 盘以外、同一种材质的东西:顶栏两个座位的棋子、棋盘的正面。换主题、精图到了时叫一次。 */
+  function paintFittings(themeId) {
+    if (!Bake) return;
+    const pencil = (THEMES[themeId] || THEMES.wood).style === "pencil";
+    document.querySelectorAll("canvas.seat-stone").forEach((cv) => {
+      const px = 72, g = cv.getContext("2d");
+      cv.width = cv.height = px;
+      paintStone(g, px / 2, px / 2, 21, cv.classList.contains("b") ? "b" : "w", themeId, { dpr: pencil ? 1.4 : 2 });
+    });
+    const front = document.getElementById("board-front");
+    if (front) {
+      const im = Bake.front(themeId, 1024, 24);
+      front.width = im.width; front.height = im.height;
+      front.getContext("2d").drawImage(im, 0, 0);
+    }
+  }
+
+  /**
+   * 拿起、放下(v8.0):按下时子悬在那一点上,松手才落;拖出这一格或按 Esc 就收回去,松手什么也不发生。
+   * 主盘与练习盘共用。落子仍由各自的 click 处理:先问 take(),false 就是「刚才收回了」。
+   *   o.cell(ev) → {r,c}|null    o.can(cell) → 能不能下    o.show(cell|null) → 画出 / 收起手里的子
+   */
+  function pressable(cv, o) {
+    let rec = null;
+    const show = (on) => { if (rec && rec.on !== on) { rec.on = on; o.show(on ? rec.cell : null); } };
+    cv.addEventListener("mousedown", (ev) => {
+      if (ev.button) return;
+      const cell = o.cell(ev);
+      rec = cell && o.can(cell) ? { cell: cell, on: false, gone: false } : null;
+      show(true);
+    });
+    global.addEventListener("mousemove", (ev) => {
+      if (!rec || rec.gone) return;
+      const c = o.cell(ev);
+      show(!!c && c.r === rec.cell.r && c.c === rec.cell.c);
+    });
+    global.addEventListener("mouseup", () => { if (rec) setTimeout(() => { show(false); rec = null; }, 0); }); // click 在 mouseup 之后才来
+    const cancel = () => { if (!rec || rec.gone) return false; show(false); rec.gone = true; return true; };
+    global.addEventListener("blur", cancel);
+    return { cancel: cancel, take: () => { if (!rec) return true; const ok = rec.on; show(false); rec = null; return ok; } };
   }
 
   /**
@@ -225,49 +281,12 @@
   }
 
   /**
-   * 盘面的木纹(v6):柾目 —— 竖直的年轮,从一边的密到另一边的疏,整块板只画一次,不平铺,所以不重复。
-   * v1.66 撤掉木纹是因为图案和格线抢眼;这里每一道都淡(alpha ≤ 0.1),又和竖线同向,格线仍是最重的。
-   * 种子固定:同一套主题每次画出来一样。
+   * 子落在哪:交叉点旁边一点点,像手放的(最多偏格距的 2%)。同一个点每次都一样,
+   * 所以虚子、真子、朱点、圈、手数都从这里取位置,对得齐。
    */
-  const _planks = {};
-  function plank(id) {
-    if (_planks[id]) return _planks[id];
-    const N = 1200, rnd = mulberry32(id === "day" ? 77 : 41);
-    const cv = sheet(N), g = cv.getContext("2d");
-    const tone = id === "day" ? "150,104,44" : id === "night" ? "8,14,20" : "104,62,20";
-    const k0 = id === "night" ? 0.9 : id === "day" ? 0.8 : 1;
-    for (let x = -10; x < N + 10;) {
-      const k = Math.max(0, x / N), amp = 1 + 4 * k, ph = rnd();
-      g.strokeStyle = "rgba(" + tone + "," + ((0.03 + rnd() * 0.075) * k0).toFixed(3) + ")";
-      g.lineWidth = 0.9 + rnd() * (1.8 + 3 * k);
-      g.beginPath();
-      for (let y = 0; y <= N; y += 30) {
-        const xx = x + Math.sin(y / 520 + ph) * amp + Math.sin(y / 190 + x / 300) * amp * 0.25;
-        if (y) g.lineTo(xx, y); else g.moveTo(xx, y);
-      }
-      g.stroke();
-      x += 4 + 13 * k + rnd() * (4 + 7 * k);
-    }
-    g.lineWidth = 0.7;                       // 导管:细短的竖丝
-    for (let i = 0; i < 5200; i++) {
-      g.strokeStyle = "rgba(" + tone + "," + (0.02 + rnd() * 0.045).toFixed(3) + ")";
-      const a = rnd() * N, b = rnd() * N;
-      g.beginPath(); g.moveTo(a, b); g.lineTo(a + rnd() - 0.5, b + 8 + rnd() * 34); g.stroke();
-    }
-    return (_planks[id] = cv);
-  }
-
-  /** 灯在左上:盘面从左上亮到右下沉,上沿一道倒角的光。 */
-  function paintLight(ctx, themeId, w, dpr) {
-    const night = themeId === "night";
-    const lg = ctx.createLinearGradient(w * 0.1, 0, w * 0.75, w);
-    lg.addColorStop(0, "rgba(255,246,222," + (night ? 0.07 : 0.19) + ")");
-    lg.addColorStop(0.5, "rgba(255,246,222,0)");
-    lg.addColorStop(0.5, "rgba(30,14,0,0)");
-    lg.addColorStop(1, "rgba(30,14,0,0.13)");
-    ctx.fillStyle = lg; ctx.fillRect(0, 0, w, w);
-    ctx.fillStyle = "rgba(255,248,230," + (night ? 0.16 : 0.42) + ")";
-    ctx.fillRect(0, 0, w, Math.max(1, dpr));
+  function spot(r, c, pad, step) {
+    const j = (k) => { const q = Math.sin(r * 91.7 + c * 47.3 + k * 13.1) * 43758.5453; return (q - Math.floor(q) - 0.5) * 0.04; };
+    return { x: pad + (c + j(1)) * step, y: pad + (r + j(2)) * step };
   }
 
   function easeOutCubic(t) {
@@ -330,8 +349,8 @@
     const layer = (opts && opts.layer) || "all";       // "shadow" / "disc":整盘先铺影子再摆子
     const progress = opts && opts.progress != null ? opts.progress : 1;
     const th = THEMES[themeId] || THEMES.wood;
-    const seed = Math.abs(Math.sin(Math.round(x / rr) * 12.9898 + Math.round(y / rr) * 78.233) * 43758.5453) % 1;
-    const variant = Math.floor(seed * 6);              // 贝纹 / 笔触的方向,六种轮着用
+    const seed = Math.abs(Math.sin(Math.floor(x / rr / 2.17) * 12.9898 + Math.floor(y / rr / 2.17) * 78.233) * 43758.5453) % 1;
+    const variant = Math.floor(seed * (Bake ? Bake.KINDS : 6)); // 哪一颗:纹理、笔触的方向各不相同
 
     const paintPencil = (g, cx, cy) => {
       const r0 = rr * 0.86, rnd = mulberry32(911 + variant * 97 + (s === "b" ? 7 : 0));
@@ -370,82 +389,40 @@
       g.restore();
     };
 
-    const paintShadow = (g, cx, cy) => {
-      // 两层影:贴着子脚的一圈(接触),和顺着光往右下拖的一片(投影)
-      g.save();
-      g.fillStyle = "#222";
-      g.beginPath(); g.arc(cx, cy, rr * 0.97, 0, Math.PI * 2);
-      g.shadowColor = "rgba(20,10,0," + (themeId === "night" ? 0.5 : 0.36) + ")";
-      g.shadowBlur = rr * 0.5; g.shadowOffsetX = rr * 0.12; g.shadowOffsetY = rr * 0.24;
-      g.fill();
-      g.shadowColor = "rgba(20,10,0,0.5)";
-      g.shadowBlur = rr * 0.12; g.shadowOffsetX = rr * 0.02; g.shadowOffsetY = rr * 0.06;
-      g.fill();
-      g.restore();
+    /** 把算好的那一张(居中,四周留了影子的地方)缩到这颗子的大小 */
+    const place = (g, im, cx, cy) => {
+      const h = rr * REACH;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+      g.drawImage(im, cx - h, cy - h, h * 2, h * 2);
     };
+    const held = !!(opts && opts.held);                // 拿在手里:影子散开、离得远
+    const paintShadow = (g, cx, cy) => { if (Bake) place(g, Bake.shadow(themeId, held), cx, cy); };
 
     const paintDisc = (g, cx, cy) => {
-      // 夜盘的黑虚子要再浅一档:按同一个比例混出来,正好和盘面一样亮(闸门 S)
-      const mix = themeId === "night" && s === "b" ? 0.56 : GHOST_MIX;
-      const mute = ghost ? (c) => mixHex(c, GHOST_GREY, mix) : (c) => c;
       const disc = () => { g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); };
-      // 黑子是哑光的那智黑石,从亮到暗一片慢坡;白子是蛤碁石,暖白,边缘厚处发灰
-      const body = g.createRadialGradient(cx - rr * 0.34, cy - rr * 0.42, rr * 0.05, cx - rr * 0.05, cy - rr * 0.06, rr * 1.12);
-      const stops = s === "b"
-        ? [[0, "#565a5b"], [0.32, "#3a3d3f"], [0.66, "#222426"], [0.9, "#141516"], [1, "#0c0d0e"]]
-        : [[0, "#fffefa"], [0.45, "#f7f4ec"], [0.78, "#e9e5da"], [0.95, "#d3cec0"], [1, "#c2bcac"]];
-      for (const [k, c] of stops) body.addColorStop(k, mute(c));
-      disc(); g.fillStyle = body; g.fill();
-      if (!ghost && s === "w" && rr > 9) {
-        // 贝纹:每颗方向不同,近看才有
-        g.save(); disc(); g.clip(); g.translate(cx, cy); g.rotate((variant / 6) * Math.PI);
-        g.strokeStyle = "rgba(150,128,88,0.085)"; g.lineWidth = Math.max(0.6, rr * 0.028);
-        for (let k = -5; k <= 5; k++) {
-          const yy = k * rr * 0.19;
-          g.beginPath(); g.moveTo(-rr, yy + rr * 0.1); g.quadraticCurveTo(0, yy - rr * 0.1, rr, yy + rr * 0.1); g.stroke();
-        }
-        g.restore();
-      }
-      // 轮廓:子与盘的亮度越接近,边越要自己立住(闸门 S8)。白子靠一丝暗线,黑子靠绕满一圈的反光。
-      const boardLum = BOARD_LUM[themeId] != null ? BOARD_LUM[themeId] : 188;
-      const raw = s === "b" ? 24 : 244;
-      const stoneLum = ghost ? raw + mix * (138 - raw) : raw;
-      const need = Math.max(0, 1 - Math.abs(stoneLum - boardLum) / 255 / 0.62);
-      if (s === "w") {
-        g.beginPath(); g.arc(cx, cy, rr - 0.25 * dpr, 0, Math.PI * 2);
-        g.strokeStyle = "rgba(60,48,30," + (0.05 + 0.34 * need).toFixed(3) + ")";
-        g.lineWidth = Math.max(1, dpr * 0.6); g.stroke();
-      } else if (need > 0.02) {
-        const rim = g.createLinearGradient(cx - rr, cy - rr, cx + rr, cy + rr);
-        rim.addColorStop(0, "rgba(206,222,230," + (0.72 * need).toFixed(3) + ")");
-        rim.addColorStop(0.5, "rgba(206,222,230," + (0.5 * need).toFixed(3) + ")");
-        rim.addColorStop(1, "rgba(206,222,230," + (0.44 * need).toFixed(3) + ")");
-        g.beginPath(); g.arc(cx, cy, rr - 0.75, 0, Math.PI * 2);
-        g.strokeStyle = rim; g.lineWidth = Math.max(1.5, 1.25 * dpr); g.stroke();
-      }
-      if (ghost) {
-        // 虚影没有影子托着,靠一圈线收边:浅的用暗线,深的用亮线
-        g.beginPath(); g.arc(cx, cy, rr - dpr * 0.5, 0, Math.PI * 2);
-        g.strokeStyle = stoneLum > boardLum ? "rgba(0,0,0,0.34)" : "rgba(255,255,255,0.26)";
-        g.lineWidth = Math.max(1, dpr); g.stroke();
-      } else {
-        const hl = g.createRadialGradient(cx - rr * 0.36, cy - rr * 0.46, 0, cx - rr * 0.36, cy - rr * 0.46, rr * 0.62);
-        hl.addColorStop(0, s === "b" ? "rgba(235,240,240,0.13)" : "rgba(255,255,255,0.75)");
-        hl.addColorStop(1, "rgba(255,255,255,0)");
-        disc(); g.fillStyle = hl; g.fill();
-      }
+      if (Bake) place(g, Bake.stone(s, variant, themeId), cx, cy);
+      else { disc(); g.fillStyle = s === "b" ? "#26282a" : "#f4f1e9"; g.fill(); }
+      if (!ghost) return;
+      // 虚子:同一颗子往中性灰压一档,没有影子,一圈线收边:浅的用暗线,深的用亮线
+      const mix = themeId === "night" && s === "b" ? 0.22 : GHOST_MIX;
+      g.save(); g.globalAlpha = mix; disc(); g.fillStyle = GHOST_GREY; g.fill(); g.restore();
+      const boardLum = BOARD_LUM[themeId] != null ? BOARD_LUM[themeId] : 188, raw = s === "b" ? 40 : 240;
+      g.beginPath(); g.arc(cx, cy, rr - dpr * 0.5, 0, Math.PI * 2);
+      g.strokeStyle = raw + mix * (138 - raw) > boardLum ? "rgba(0,0,0,0.34)" : "rgba(255,255,255,0.26)";
+      g.lineWidth = Math.max(1, dpr); g.stroke();
     };
 
     // 每种子只画一次,之后是贴图:渐变、模糊影、贝纹都不便宜,而一盘上同样的子有几十颗
     const stamp = (kind, paint) => {
       const cx = Math.round(x), cy = Math.round(y);
       if (typeof document === "undefined" || progress < 1) { paint(ctx, x, y); return; }
-      const key = [kind, themeId, s, ghost ? 1 : 0, kind === "shadow" ? 0 : variant, rr.toFixed(2), dpr].join("|");
+      const key = [kind, themeId, kind === "shadow" ? (held ? 1 : 0) : s, ghost ? 1 : 0, kind === "shadow" ? 0 : variant, rr.toFixed(2), dpr].join("|");
       let cv = _stamps.get(key);
       const half = Math.ceil(rr * 1.9) + 2;
       if (!cv) {
         cv = sheet(half * 2);
         paint(cv.getContext("2d"), half, half);
+        if (kind === "pencil") graphite(cv, variant);
         if (_stamps.size > 160) _stamps.clear();        // 拖窗口时半径一直在变,别攒着
         _stamps.set(key, cv);
       }
@@ -454,6 +431,18 @@
     if (th.style === "pencil") { if (layer !== "shadow") stamp("pencil", paintPencil); return; }
     if (!ghost && layer !== "disc") stamp("shadow", paintShadow);
     if (layer !== "shadow") stamp("disc", paintDisc);
+  }
+
+  /** 铅笔涂过的地方露一点纸纹:石墨挂不住纸的低处。 */
+  function graphite(cv, seed) {
+    const g = cv.getContext("2d"), w = cv.width, im = g.getImageData(0, 0, w, w), d = im.data, rnd = mulberry32(seed + 1);
+    for (let i = 0; i < d.length; i += 4) {
+      const grain = rnd();
+      if (!d[i + 3] || d[i] > 200) continue;
+      const k = grain * grain * 0.24;
+      d[i] += (250 - d[i]) * k; d[i + 1] += (249 - d[i + 1]) * k; d[i + 2] += (243 - d[i + 2]) * k;
+    }
+    g.putImageData(im, 0, 0);
   }
 
   function ensureAnimLoop() {
@@ -505,23 +494,32 @@
    */
   /** 一个点上的一颗子。整盘与标记共用。 */
   function paintCellStone(ctx, r, c, s, o) {
-    paintStone(ctx, o.pad + c * o.step, o.pad + r * o.step, o.step * STONE_R, s, o.themeId, { dpr: o.dpr || 1, layer: o.layer });
+    const p = spot(r, c, o.pad, o.step);
+    paintStone(ctx, p.x, p.y, o.step * STONE_R, s, o.themeId, { dpr: o.dpr || 1, layer: o.layer });
   }
 
   /** 正在落下的那一颗:影子在原位,子从上方落下来。练习本上是一笔一笔画出来。 */
   function paintFallingStone(ctx, a, s, o) {
     const e = placeProgress(a), lift = 1 - e;
-    const x = o.pad + a.c * o.step, y = o.pad + a.r * o.step, rr = o.step * STONE_R;
+    const p = spot(a.r, a.c, o.pad, o.step), x = p.x, y = p.y, rr = o.step * STONE_R;
     if ((THEMES[o.themeId] || THEMES.wood).style === "pencil") {
       paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr, progress: e });
       return;
     }
+    paintLifted(ctx, x, y, rr, s, o, lift);
+  }
+
+  /** 离开盘面 lift(0–1)的一颗子:子往上浮、大一点,影子散开留在原处。1 = 按住时拿在手里的样子。 */
+  function paintLifted(ctx, x, y, rr, s, o, lift) {
+    if ((THEMES[o.themeId] || THEMES.wood).style === "pencil") { paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr }); return; }
     ctx.save();
-    ctx.globalAlpha = 0.55 + 0.45 * e;
-    paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr, layer: "shadow" });
+    for (const held of [true, false]) {
+      ctx.globalAlpha = held ? lift : 1 - lift;
+      if (ctx.globalAlpha > 0.01) paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr, layer: "shadow", held: held });
+    }
     ctx.globalAlpha = 1;
     const k = 1 + 0.09 * lift;
-    ctx.translate(x - lift * rr * 0.16, y - lift * rr * 0.55); ctx.scale(k, k); ctx.translate(-x, -y);
+    ctx.translate(x - lift * rr * 0.16, y - lift * rr * 0.4); ctx.scale(k, k); ctx.translate(-x, -y);
     paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr, layer: "disc" });
     ctx.restore();
   }
@@ -557,15 +555,15 @@
     };
     if (th.style === "pencil") {
       ctx.fillStyle = th.paper; ctx.fillRect(0, 0, w, w);
+      if (Bake) ctx.drawImage(Bake.board(themeId), 0, 0, w, w);
       rule(th.grid, 1, inkW(dpr), 0, w, -1, SIZE);            // 方格纸:印好的格子一直到纸边
       ctx.fillStyle = th.margin; ctx.fillRect(Math.round(pad * 0.34), 0, inkW(dpr), w);
       rule(th.line, 0.55, inkW(dpr), pad, end, 0, SIZE - 1);  // 描过的十五路
     } else {
-      const g = ctx.createLinearGradient(0, 0, w, w);
-      g.addColorStop(0, th.boardTop); g.addColorStop(0.5, th.boardMid); g.addColorStop(1, th.boardBot);
-      ctx.fillStyle = g; ctx.fillRect(0, 0, w, w);
-      if (typeof document !== "undefined") ctx.drawImage(plank(themeId), 0, 0, w, w);
-      paintLight(ctx, themeId, w, dpr);
+      ctx.fillStyle = th.boardMid; ctx.fillRect(0, 0, w, w);
+      if (Bake) { ctx.imageSmoothingQuality = "high"; ctx.drawImage(Bake.board(themeId), 0, 0, w, w); }
+      ctx.fillStyle = "rgba(255,248,230," + (themeId === "night" ? 0.16 : 0.4) + ")";
+      ctx.fillRect(0, 0, w, Math.max(1, dpr));                // 上沿倒角的光
       rule(th.line, dpr >= 2 ? 0.85 : 0.72, hair, pad, end, 0, SIZE - 1);
     }
     ctx.strokeStyle = th.line; ctx.lineWidth = edgeW;
@@ -647,6 +645,7 @@
     const ctx = _ctx;
     const { pad, step, w } = geometry();
     const th = THEMES[themeId] || THEMES.wood;
+    const at = (p) => spot(p.r, p.c, pad, step);
 
     if (!baseCanvas) {
       baseCanvas = document.createElement("canvas");
@@ -741,13 +740,19 @@
     // Hover ghost (next stone preview)
     const hover = m.hover;
     const sbHit = (r, c) => !!(sb && sb.moves.some((x) => x.r === r && x.c === c));
-    if (hover && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c] && !sbHit(hover.r, hover.c)) {
-      paintHover(ctx, pad + hover.c * step, pad + hover.r * step, step, hover.color, themeId, _dpr);
+    const lifted = m.lifted;
+    if (lifted && !board[lifted.r][lifted.c] && !sbHit(lifted.r, lifted.c)) {
+      const p = at(lifted);
+      paintLifted(ctx, p.x, p.y, step * STONE_R, lifted.color, { themeId: themeId, dpr: _dpr }, 1);
+    } else if (hover && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c] && !sbHit(hover.r, hover.c)) {
+      const p = at(hover);
+      paintHover(ctx, p.x, p.y, step, hover.color, themeId, _dpr);
     }
 
     if (!m.moveNums && !sb && viewIndex > 0 && history[viewIndex - 1]) {
       const last = history[viewIndex - 1];
-      paintDot(ctx, pad + last.c * step, pad + last.r * step, step, board[last.r][last.c], themeId);
+      const p = at(last);
+      paintDot(ctx, p.x, p.y, step, board[last.r][last.c], themeId);
     }
 
     // v4.0:盘上试下分支 —— 实体棋子 + 细提示色外环 + 1,2,3… 编号,一眼区分原谱与试下
@@ -760,8 +765,7 @@
         const mv = sb.moves[k];
         if (board[mv.r] && board[mv.r][mv.c]) continue;
         paintCellStone(ctx, mv.r, mv.c, mv.color, { themeId, pad, step, dpr: _dpr });
-        const x = pad + mv.c * step;
-        const y = pad + mv.r * step;
+        const { x, y } = at(mv);
         const isLast = k === sb.moves.length - 1;
         ctx.beginPath();
         ctx.arc(x, y, rr + ringW * 0.45, 0, Math.PI * 2);
@@ -793,7 +797,7 @@
     if (hint && hint.r >= 0 && hint.c >= 0 && !board[hint.r][hint.c]) {
       // v6:提示就是一颗带朱点的虚子 —— 「这里可以下这一颗」,不再是虚线圈加十字
       const col = viewIndex % 2 === 0 ? "b" : "w";
-      const x = pad + hint.c * step, y = pad + hint.r * step;
+      const { x, y } = at(hint);
       paintHover(ctx, x, y, step, col, themeId, _dpr);
       paintDot(ctx, x, y, step, col, themeId);
     }
@@ -805,7 +809,7 @@
     const rm = m.reviewMarks;
     if (rm) {
       const vermilion = th.reviewMark || "#8b2514";
-      const px = (p) => pad + p.c * step, py = (p) => pad + p.r * step;
+      const px = (p) => at(p).x, py = (p) => at(p).y;
       ctx.save();
       if (rm.line && rm.line.length === 2) {
         ctx.globalAlpha = 0.42;
@@ -848,8 +852,7 @@
         const mv = history[i];
         const s = board[mv.r] && board[mv.r][mv.c];
         if (!s) continue;
-        const x = pad + mv.c * step;
-        const y = pad + mv.r * step;
+        const { x, y } = at(mv);
         const num = i + 1;
         const fs = Math.max(9, Math.round(step * (num >= 100 ? 0.27 : num >= 10 ? 0.31 : 0.35)));
         const isLast = !sb && i === lastIdx;
@@ -868,8 +871,7 @@
       const fontPx = Math.round(step * 0.34);
       for (const v of variation) {
         if (board[v.r] && board[v.r][v.c]) continue; // occupied — skip
-        const x = pad + v.c * step;
-        const y = pad + v.r * step;
+        const { x, y } = at(v);
         ctx.globalAlpha = 1;
         paintStone(ctx, x, y, rr, v.color, themeId, { ghost: true, dpr: _dpr });
         // move number
@@ -908,7 +910,7 @@
       }
       winLine.forEach((p, i) => {
         const k = Math.max(0, Math.min(1, (el - 150 - i * 90) / 160));
-        const x = pad + p.c * step, y = pad + p.r * step;
+        const { x, y } = at(p);
         if (veil > 0 && board[p.r][p.c]) {
           ctx.globalAlpha = Math.max(k, 1 - veil);
           paintCellStone(ctx, p.r, p.c, board[p.r][p.c], { themeId: themeId, pad: pad, step: step, dpr: _dpr });
@@ -943,6 +945,12 @@
     /** 整数格距:同一条规则给两块棋盘用,否则又会各算各的。 */
     pitchFor: pitchFor,
     attach: attach,
+    /** 子的实际落点(见 spot):标记要跟着子走,别自己按格距算 */
+    spot: spot,
+    paintFittings: paintFittings,
+    onMaterial: (fn) => { _onMaterial = fn; },
+    pressable: pressable,
+    paintLifted: paintLifted,
     geometry: geometry,
     resizeCanvas: resizeCanvas,
     hold: hold,

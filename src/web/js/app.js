@@ -84,9 +84,15 @@
     return matchGame;
   }
   function matchLevel() { const g = matchOf(); return g ? g.l : undefined; }
+  /** 「相当」以前在各个局面下过哪儿(v8.0),见 GobanSession.seenAdd */
+  const SEEN_KEY = "goban.v12.seen";
+  function loadSeen() {
+    try { const o = JSON.parse(Host.storageGet(SEEN_KEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (_) { return {}; }
+  }
   function settleMatch() {
     matchPrev = null;
     const g = matchOf();
+    if (g) Host.storageSet(SEEN_KEY, JSON.stringify(Session.seenAdd(loadSeen(), history, opp(humanColor), isRenju())));
     if (!g || assisted) return;
     const st = loadMatch();
     const had = st[g.rule] && st[g.rule][g.color];
@@ -470,6 +476,7 @@
     if (Host.setWindowColorScheme) Host.setWindowColorScheme(id === "night" ? "dark" : "light");
     saveSettings();
     syncSettingsUI();
+    Draw.paintFittings(id);
     draw();
     Practice.redraw(); // v1.76(B16):练习时题目那块棋盘也当场换色
   }
@@ -1741,6 +1748,7 @@
     winFlashUntil: inSandbox() ? 0 : winFlashUntil,
     winTone: mode === "ai" && result !== "play" && result !== "draw" && result !== humanColor ? "loss" : "win",
     hover: hoverCell,
+    lifted: liftedCell,
     hoverForbid: hoverForbid,
     hint: hintCell,
     // v3.3:复盘面板开着、看的是一处失着时,把「更好的一手 / 对手的落点 / 威胁线」画在盘上
@@ -1883,6 +1891,7 @@
       difficulty: difficulty,
       think: thinkLevel,
       timeMs: budgetForDiff(difficulty),
+      avoid: difficulty === "match" ? Session.seenMoves(loadSeen(), history, isRenju()) : undefined,
       isStale: () => gen !== gameGen,
     }).then((m) => {
       if (gen !== gameGen) return;
@@ -2507,9 +2516,18 @@
     };
   }
 
+  const cellOf = (ev) => { const { x, y } = canvasPoint(ev); return cellAt(x, y); };
+  /** 拿在手里、还没放下的那一颗(v8.0) */
+  let liftedCell = null;
+  const press = Draw.pressable(canvas, {
+    cell: cellOf,
+    can: (p) => canHoverPlace() && !(inSandbox() ? sandboxBoard() : board)[p.r][p.c] &&
+      !forbiddenReason(inSandbox() ? sandboxBoard() : board, p.r, p.c, nextPlaceColor(p)),
+    show: (p) => { liftedCell = p ? { r: p.r, c: p.c, color: nextPlaceColor(p) } : null; draw(); },
+  });
   canvas.addEventListener("click", (ev) => {
-    const { x, y } = canvasPoint(ev);
-    const cell = cellAt(x, y);
+    if (!press.take()) return;          // 拖开了或按过 Esc:收回,不落子
+    const cell = cellOf(ev);
     if (!cell) return;
     place(cell.r, cell.c, false);
   });
@@ -2845,6 +2863,7 @@
     const slotsModal = document.getElementById("slots-modal");
     const practiceModal = document.getElementById("practice-modal");
     if (ev.key === "Escape") {
+      if (press.cancel() || Practice.cancelPress()) return;
       if (confirmModal.classList.contains("show")) { finishConfirm(false); return; }
       if (slotsModal && slotsModal.classList.contains("show")) { closeSlots(); return; }
       if (settingsModal.classList.contains("show")) { closeSettings(); return; }
@@ -2982,6 +3001,9 @@
   initAiWorker();
 
   resizeCanvas();
+  Draw.paintFittings(themeId);
+  Draw.onMaterial(() => { Draw.paintFittings(themeId); Practice.redraw(); });
+  if (window.GobanBake) window.GobanBake.weave((url) => document.documentElement.style.setProperty("--weave", "url(" + url + ")"));
   sync();
   layoutDock();
   saveSettings();

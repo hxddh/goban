@@ -74,16 +74,18 @@ function game(G, P, human, ai, rnd, o) {
   let s = "b";
   for (let i = 0; i < 160; i++) {
     let m;
+    if (o.hist && s !== human) o.avoid = G.GobanSession.seenMoves(o.seen, o.hist, o.renju);
     if (s === human) m = player(C, b, s, P, rnd, o.renju);
     else {
       if (ai.difficulty === "match" || ai.difficulty === "easy") o.before = G.GobanAi3.threatHide(b, human);
-      m = G.GobanAi3.aiMove(Object.assign({ board: b, side: s, renju: o.renju, rng: rnd }, ai,
+      m = G.GobanAi3.aiMove(Object.assign({ board: b, side: s, renju: o.renju, rng: rnd, avoid: o.avoid }, ai,
         o.ms ? {} : { nodeBudget: { easy: 6000, normal: 9000 }[ai.difficulty] || 9000 }));
       // 「一眼可见」= 横竖、三颗连着、周围空旷。最弱两级本来就什么都漏,不计
       if (G.GobanAi3.lastStage() === "easy-miss3" && o.before && !(ai.level <= 2)) { o.missLog.all++; if (o.before < 0.2) o.missLog.plain++; }
     }
     if (!m) return "d";
     b[m.r][m.c] = s;
+    if (o.hist) o.hist.push(m);
     if (C.findWinRule(b, m.r, m.c, s, o.renju)) return s === human ? "w" : "l";
     s = C.opp(s);
   }
@@ -98,15 +100,17 @@ function run(job) {
     return { ...job, w, l, d, miss: o.missLog };
   }
   // 跟随:与应用里同一个函数算下一级
-  const S = G.GobanSession; let e = S.matchEntry(null, job.color), warm = 0, sum = 0, run0 = 0, maxLoss = 0;
+  const S = G.GobanSession; let e = S.matchEntry(null, job.color), warm = 0, sum = 0, run0 = 0, maxLoss = 0; const shapes = new Set();
   for (let i = 0; i < job.games + 15; i++) {
+    o.hist = [];                             // 与应用一样:记住以前下过的,不下重样的棋(v8.0)
     const lvl = e.l, x = game(G, P, job.color, { difficulty: "match", level: lvl }, rnd, o);
+    o.seen = S.seenAdd(o.seen || {}, o.hist, G.GobanCore.opp(job.color), o.renju); shapes.add(o.hist.map((m) => m.r * 15 + m.c).join());
     e = S.matchNext(e, x === "w" ? 1 : x === "l" ? -1 : 0, G.GobanAi3.MATCH_MAX);
     run0 = x === "l" ? run0 + 1 : 0; maxLoss = Math.max(maxLoss, run0);
     if (i < 15) { warm++; continue; }
     sum += lvl; x === "w" ? w++ : x === "l" ? l++ : d++;
   }
-  return { ...job, w, l, d, level: sum / job.games, maxLoss, miss: o.missLog };
+  return { ...job, w, l, d, level: sum / job.games, maxLoss, shapes: shapes.size, all: job.games + 15, miss: o.missLog };
 }
 
 if (!isMainThread) parentPort.on("message", (job) => parentPort.postMessage(run(job)));
@@ -135,13 +139,13 @@ async function main() {
   const res = await pool(jobs), fails = [], rows = {};
   for (const r of res) {
     const key = r.player + " " + (r.color === "b" ? "执黑" : "执白") + (r.ai && r.ai.level ? " L" + r.ai.level : "");
-    const g = rows[key] || (rows[key] = { player: r.player, color: r.color, w: 0, l: 0, d: 0, lv: 0, k: 0, maxLoss: 0, all: 0, plain: 0 });
-    g.w += r.w; g.l += r.l; g.d += r.d; g.lv += r.level || 0; g.k++; g.maxLoss = Math.max(g.maxLoss, r.maxLoss || 0); g.all += r.miss.all; g.plain += r.miss.plain;
+    const g = rows[key] || (rows[key] = { player: r.player, color: r.color, w: 0, l: 0, d: 0, lv: 0, k: 0, maxLoss: 0, all: 0, plain: 0, uniq: 0, of: 0 });
+    g.w += r.w; g.l += r.l; g.d += r.d; g.lv += r.level || 0; g.k++; g.maxLoss = Math.max(g.maxLoss, r.maxLoss || 0); g.all += r.miss.all; g.plain += r.miss.plain; g.uniq += r.shapes || 0; g.of += r.all || 0;
   }
   for (const player of Object.keys(PLAYERS)) for (const [key, g] of Object.entries(rows).filter(([, g]) => g.player === player)) {
     const n = g.w + g.l + g.d, p = Math.round((100 * g.w) / n);
     g.p = p; g.level = g.lv / g.k;
-    console.log(key.padEnd(10), String(p).padStart(3) + "%", `(${g.w}/${n})`, ais[0] ? (g.all ? `漏看里一眼可见 ${g.plain}/${g.all}` : "") : `平均 ${g.level.toFixed(1)} 级 · 最长连败 ${g.maxLoss} · 漏看里一眼可见 ${g.plain}/${g.all}`);
+    console.log(key.padEnd(10), String(p).padStart(3) + "%", `(${g.w}/${n})`, ais[0] ? (g.all ? `漏看里一眼可见 ${g.plain}/${g.all}` : "") : `平均 ${g.level.toFixed(1)} 级 · 最长连败 ${g.maxLoss} · 漏看里一眼可见 ${g.plain}/${g.all} · 不重样 ${g.uniq}/${g.of}`);
     if (!ais[0] && (p < 40 || p > 60)) fails.push(`${key} 胜率 ${p}%,不在 40–60%`);
   }
   if (!ais[0]) {
