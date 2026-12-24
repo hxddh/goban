@@ -1371,7 +1371,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 }
 
 // ---- S23. v7.0 棋逢对手 ----
-// 新用户默认「相当」;终局按输赢改执黑那一条、悔棋放回去、用过提示的局不算;界面上不出现级数、没有「试试下一档」;
+// 新用户默认「相当」;终局按输赢改执黑那一条、悔棋放回去、用过提示的赢不算;界面上不出现级数、没有「试试下一档」;
 // 默认窗口(app.zon)里对局 ↔ 终局棋盘不缩;棋盘缩放途中不重画,停下只画一次(B32)。
 {
   const out = {};
@@ -1417,6 +1417,24 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await setup(page, { diff: "match", color: "b" });
   await winOne(true); await page.waitForTimeout(300);
   out.hinted = await entry();
+  // v9.0:输就是输 —— 电脑连五,人乱下;输了再悔棋那次输还在,接着再输不多记一次
+  const loseOne = async (stop) => {
+    await page.evaluate(() => { const E = window.GobanEngine; let i = 0; E.moveAsync = async (o) => (o && o.side ? window.__real(o) : { r: 14, c: 3 + i++ }); });
+    for (let i = 0; i < stop; i++) { await click([0, 2, 0, 2, 0][i], i * 3); await page.waitForFunction((n) => parseInt(document.getElementById("replay-pos").textContent) >= n, (i + 1) * 2, { timeout: 8000 }); await page.waitForTimeout(80); }
+  };
+  await page.evaluate(() => { delete window.__mem["goban.v12.match"]; });
+  await setup(page, { diff: "match", color: "b" });
+  await loseOne(5); await page.waitForTimeout(300); out.lost = await entry();
+  await page.keyboard.press("z"); await page.waitForTimeout(400); out.lostUndo = await entry();
+  await page.waitForTimeout(200);
+  // 挡不住了(电脑活四)开新局 = 输;才下几手就开新局 = 不算
+  await page.evaluate(() => { delete window.__mem["goban.v12.match"]; });
+  await setup(page, { diff: "match", color: "b" });
+  await loseOne(2); await setup(page, { diff: "match", color: "b" }); out.quitEarly = await entry();
+  await loseOne(4); await setup(page, { diff: "match", color: "b" }); out.quitLost = await entry();
+  // 接着给 B32 备一局下完的
+  await page.evaluate(() => { let i = 0; const far = [[0, 0], [0, 4], [0, 8], [0, 12], [2, 0], [2, 4], [2, 8]]; window.__far = () => { i = 0; }; window.GobanEngine.moveAsync = async (o) => (o && o.side ? window.__real(o) : { r: far[i % 7][0], c: far[i++ % 7][1] }); });
+  await winOne(false); await page.waitForTimeout(300);
   // B32:小窗口里收起终局卡,棋盘要长大 —— 途中不重画
   await page.setViewportSize({ width: 960, height: 900 }); await page.waitForTimeout(2200); // 等终局卡进来、棋盘缩定
   out.b32 = await page.evaluate(async () => {
@@ -1431,9 +1449,10 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   });
   const L = (o) => (o.free && o.free.b ? o.free.b.l : null);
   const ok = out.fresh === "match" && out.firstSeat === "相当" && out.play === out.end && L(out.won) === 7 && L(out.undone) === null && L(out.rewon) === null && L(out.hinted) === null &&
+    L(out.lost) === 3 && L(out.lostUndo) === 3 && L(out.quitEarly) === null && L(out.quitLost) === 3 &&
     !out.card.next && !/级|Lv|level/i.test(out.card.text) && out.card.seat.trim() === "相当" &&
     out.b32.cssSteps > 2 && out.b32.bitmapDuring === 1 && out.b32.mid <= 1 && out.b32.grew && out.b32.crisp && page.__errors.length === 0;
-  report("S23 v7.0 棋逢对手:新用户默认「相当」· 赢了升级、悔棋放回、提示过的不算 · 界面无级数 · 默认窗口终局棋盘不缩 · 缩放途中不重画", ok,
+  report("S23 v7.0 棋逢对手:新用户默认「相当」· 赢了升级、悔棋放回、提示过的赢不算 · 输了悔棋、挡不住弃局照记(v9.0) · 界面无级数 · 默认窗口终局棋盘不缩 · 缩放途中不重画", ok,
     JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }

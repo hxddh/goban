@@ -970,29 +970,32 @@
   // --- 「相当」(v7.0)----------------------------------------------------------
   /**
    * 跟着玩家升降的对手:从 1 到 MATCH_MAX 级,界面上从不显示。每一级是
-   *   base  从哪一档的搜索起(搜得多深、多宽、多久)
-   *   miss  漏看活三的倾向(再乘「这条线有多难看见」,见 hideOf),0 = 从不漏
-   *   slip  平静局面里不挑最好的一手、在前几名里随便下的概率
-   *   d/vcf 覆盖 base 的搜索层数 / 防对手连冲的深度(低级别看不远)
-   *   ms    覆盖 base 的每手时间
+   *   base   从哪一档的搜索起(搜得多深、多宽、多久)
+   *   plain  这一手只「一条线一条线地看」的概率(v9.0,见 plainMove);其余的手照 base 搜索
+   *   own    一条条看时自己的进攻占多大分量(小 = 只顾着挡)
+   *   guard  一条条看时提前破坏对手布局的分量(小 = 对手容易做出双三、四三)
+   *   noise  一条条看时选点有多不准
+   *   miss   漏看活三的倾向(再乘「这条线有多难看见」,见 hideOf),0 = 从不漏
+   *   ms     覆盖 base 的每手时间
    * 对手已经成四,任何一级都会挡;自己能成五,任何一级都会下。
+   * v7–v8 是「平时搜得很深,偶尔当没看见活三」:模拟棋手赢的局 98% 靠它送(REVIEW-v8.0)。
    * 数值由模拟棋手的对局尺定(scripts/bench-novice.mjs)。
    */
   const MATCH = [null,
-    { base: "easy", miss: 2.60, slip: 0.75, d: 1, vcf: 0 },
-    { base: "easy", miss: 2.00, slip: 0.55, d: 1, vcf: 0 },
-    { base: "easy", miss: 1.55, slip: 0.35, d: 2, vcf: 0 },
-    { base: "easy", miss: 1.25, slip: 0.20, d: 2, vcf: 0 },
-    { base: "easy", miss: 1.00, slip: 0.10, d: 4, vcf: 4 },
-    { base: "easy", miss: 0.80, slip: 0.05, d: 6 },
-    { base: "normal", miss: 0.62, slip: 0 },
-    { base: "normal", miss: 0.44, slip: 0 },
-    { base: "normal", miss: 0.29, slip: 0 },
-    { base: "normal", miss: 0.16, slip: 0 },
-    { base: "normal", miss: 0, slip: 0 },
-    { base: "hard", miss: 0, slip: 0, ms: 600 },
-    { base: "hard", miss: 0, slip: 0 },
-    { base: "extreme", miss: 0, slip: 0 },
+    { base: "easy", plain: 1, own: 0.12, guard: 0.12, noise: 1.98, miss: 3.00 },
+    { base: "easy", plain: 1, own: 0.20, guard: 0.12, noise: 1.98, miss: 0.85 },
+    { base: "easy", plain: 1, own: 0.25, guard: 0.12, noise: 1.98, miss: 0.18 },
+    { base: "easy", plain: 1, own: 0.30, guard: 0.15, noise: 1.90, miss: 0.09 },
+    { base: "easy", plain: 1, own: 0.40, guard: 0.20, noise: 1.80, miss: 0.06 },
+    { base: "easy", plain: 1, own: 0.60, guard: 0.35, noise: 1.50, miss: 0.05 },
+    { base: "normal", plain: 1, own: 0.90, guard: 0.55, noise: 1.05, miss: 0.03 },
+    { base: "normal", plain: 0.85, own: 1.00, guard: 0.70, noise: 0.70, miss: 0.02 },
+    { base: "normal", plain: 0.60, own: 1.00, guard: 0.80, noise: 0.50, miss: 0.01 },
+    { base: "normal", plain: 0.30, own: 1.00, guard: 0.80, noise: 0.40, miss: 0 },
+    { base: "normal", plain: 0 },
+    { base: "hard", plain: 0, ms: 600 },
+    { base: "hard", plain: 0 },
+    { base: "extreme", plain: 0 },
   ];
   const MATCH_MAX = MATCH.length - 1;
   function matchLevel(l) {
@@ -1054,6 +1057,41 @@
     return best;
   }
 
+  /** 一条线上的棋型值多少(PLAIN[棋型])。两条线凑在一起的好处不加分 —— 这正是它的弱处 */
+  const PLAIN = [0, 2, 8, 15, 100, 130, 1200, 1500, 50000, 1000000];
+  /**
+   * 一条线一条线地看(v9.0):活三、冲四都认得、都会挡,但看不出两条线会在哪里会合,也不往后算。
+   * 赢它要靠自己做出双三、四三,而不是等它漏。看漏活三只剩很少几回,且只漏难看见的。
+   */
+  function plainMove(side, lv, rnd) {
+    const op = 1 - side;
+    const blind = has(op, P_F4) && rnd() < Math.min(0.97, lv.miss * threatHide(op));
+    let best = -1, bestSc = -Infinity;
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell] || (renjuB && side === 0 && forb[cell])) continue;
+      const deny = !(renjuB && op === 0 && forb[cell]); // 对手下不了的点不用抢
+      let v = 0, must = 0, any = false; // must:冲四以上,不抖 —— 看见了就会挡,不准只在安静的地方
+      for (let d = 0; d < 4; d++) {
+        const a = pat[(side * N + cell) * 4 + d], b = pat[(op * N + cell) * 4 + d];
+        if (a > B1 || b > B1) any = true;
+        if (a >= F4) must += PLAIN[a]; else v += PLAIN[a] * (a >= B4 ? 1 : lv.own);
+        if (!deny || (blind && b >= F4)) continue;
+        if (b >= F4) must += PLAIN[b] * 0.8; else v += PLAIN[b] * lv.guard;
+      }
+      if (!any) continue;
+      v = must + v * (1 + (rnd() - 0.5) * lv.noise) + rnd() * 2;
+      if (v > bestSc) { bestSc = v; best = cell; }
+    }
+    if (best >= 0) lastStage = blind && p4[op * N + best] !== P_F4 ? "plain-miss3" : "plain";
+    return best;
+  }
+
+  /** 摆上这一盘,对 s 这一方问一句 */
+  function onBoard(b, s, renju, ask) {
+    const save = renjuB;
+    try { renjuB = !!renju; resetFrom(b); return ask(s === "b" ? 0 : 1); } finally { renjuB = save; }
+  }
+
   /**
    * 电脑这一手面前的局面有多紧(v7.0,只给落子节奏用):0 该挡 / 该赢,不用想;2 有活三以上的牵扯;1 其余。
    */
@@ -1074,8 +1112,6 @@
     if (difficulty === "match") {
       const L = matchLevel(opts && opts.level);
       const p = profileFor(L.base, L.ms && typeof opts.timeMs !== "number" ? Object.assign({}, opts, { timeMs: L.ms }) : opts);
-      if (L.d) p.maxDepth = L.d;
-      if (typeof L.vcf === "number") p.vcfDepth = L.vcf;
       return p;
     }
     const extreme = difficulty === "extreme";
@@ -1164,16 +1200,22 @@
     // 1b) 入门的失误只在活三这一层:成五、挡冲四上面已经做完,永远做对;
     //     对手的活三按概率不挡,自己能走成活四时按概率错过。概率由对「普通」的对局尺定:
     //     普胜约七成,入门也要赢下至少一成(REVIEW-v1.65 §3 E2)。
-    const lv = difficulty === "match" ? matchLevel(opts.level) : null;
-    if (difficulty === "easy" || (lv && lv.miss > 0)) {
-      const rnd = typeof opts.rng === "function" ? opts.rng : Math.random;
-      // 入门是固定的一半;「相当」看这条线有多难看见(v7.0)
-      const missP = (s, k) => lv ? Math.min(0.97, lv.miss * k * threatHide(s)) : EASY_MISS;
-      if (has(op, P_F4) && rnd() < missP(op, 1)) {
+    const rnd = typeof opts.rng === "function" ? opts.rng : Math.random;
+    if (difficulty === "easy") {
+      if (has(op, P_F4) && rnd() < EASY_MISS) {
         const own = ownPlan(side);
         if (own >= 0) { lastStage = "easy-miss3"; return toRC(own); }
       }
-      if (has(side, P_F4) && rnd() < missP(side, 0.7)) easySkipOwnF4 = true;
+      if (has(side, P_F4) && rnd() < EASY_MISS) easySkipOwnF4 = true;
+    }
+    // 1c)「相当」的弱处(v9.0):这一手只一条线一条线地看
+    if (difficulty === "match") {
+      const lv = matchLevel(opts.level);
+      // 只会挡的两方会僵住(禁手下三成的局 160 手不分胜负):60 手以后逐渐认真,到 100 手全靠搜索
+      if (lv.plain > 0 && rnd() < lv.plain * Math.min(1, Math.max(0, (100 - stones) / 40))) {
+        const cell = plainMove(side, lv, rnd);
+        if (cell >= 0) return toRC(cell);
+      }
     }
 
     // 2) 自己的冲四连杀
@@ -1235,11 +1277,6 @@
       const rest = cands.filter((c) => p4[side * N + c] < P_F4);
       if (rest.length) { cands = rest; lastStage = "easy-miss4"; }
     }
-    // 「相当」低级别:局面平静时不总挑最好的一手,在前几名里随便下
-    if (lv && lv.slip > 0 && !lastStage && cands.length > 3 && !has(op, P_F4) && !has(side, P_F4)) {
-      const rnd = typeof opts.rng === "function" ? opts.rng : Math.random;
-      if (rnd() < lv.slip) { lastStage = "slip"; return toRC(cands[1 + ((rnd() * Math.min(6, cands.length - 1)) | 0)]); }
-    }
     if (cands.length === 1) { lastStage = lastStage || "forced"; return toRC(cands[0]); }
     // 4) 搜索
     const res = searchRoot(side, prof.maxDepth, cands);
@@ -1283,7 +1320,7 @@
   const ELSE_MARGIN = 250, ELSE_NODES = 3000;
   function elsewhere(opts, mv) {
     const used = (m) => { const a = opts.avoid.find((x) => x.r === m.r && x.c === m.c); return a ? a.n : 0; };
-    if (!mv || !used(mv) || !/^(search|slip|book)$/.test(lastStage)) return mv;
+    if (!mv || !used(mv) || !/^(search|book)$/.test(lastStage)) return mv;
     const stage = lastStage, info = lastInfo, me = opts.side === "b" || opts.side === "w" ? opts.side : Core.opp(opts.humanColor || "b");
     const b = opts.board.map((row) => row.slice()), o = { renju: !!opts.renju, toMove: Core.opp(me), nodeBudget: ELSE_NODES };
     const list = [];
@@ -1728,7 +1765,8 @@
     lastStage: () => lastStage,
     lastInfo: () => lastInfo,
     profileFor,
-    MATCH_MAX, matchBudget, tension, threatHide: (b, s) => { resetFrom(b); return threatHide(s === "b" ? 0 : 1); },
+    MATCH_MAX, matchBudget, tension, threatHide: (b, s, renju) => onBoard(b, s, renju, threatHide),
+    fivePoints: (b, s, renju) => onBoard(b, s, renju, (side) => count(side, P_FIVE)),
     _debug: { sane, fbAt, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, resetVcfTT, vct, resetVctTT, evaluate, evaluateClean, EMPTY_SUM, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },
   };
 })(typeof window !== "undefined" ? window : globalThis);

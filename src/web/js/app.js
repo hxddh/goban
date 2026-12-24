@@ -58,13 +58,15 @@
 
   /**
    * 「相当」(v7.0):这一局的对手是哪一级。开局时从存储里取(执黑执白各一条、规则分开),整局不变,
-   * 随存档走;终局时按输赢改存储里的那一条。assisted = 这一局用过提示 / 悔过棋 / 是导入或从库里接着下的,
-   * 不算数。级别从不显示。
+   * 随存档走;终局时按输赢改存储里的那一条。assisted = 这一局用过提示 / 悔过棋,
+   * 赢了不算、输了照算;matchDone = 不再改级别:已经记过一次结果,或是导入、从库里接着下的(v9.0)。
+   * 级别从不显示。
    * @type {{l:number, rule:string, color:'b'|'w'}|null}
    */
   let matchGame = null;
   let matchPrev = null; // 终局改级之前的那一条,终局后悔棋时放回去
   let assisted = false;
+  let matchDone = false;
   const MATCH_KEY = "goban.v12.match";
   function loadMatch() {
     try { const o = JSON.parse(Host.storageGet(MATCH_KEY) || "{}"); return o && typeof o === "object" ? o : {}; } catch (_) { return {}; }
@@ -93,14 +95,24 @@
     matchPrev = null;
     const g = matchOf();
     if (g) Host.storageSet(SEEN_KEY, JSON.stringify(Session.seenAdd(loadSeen(), history, opp(humanColor), isRenju())));
-    if (!g || assisted) return;
-    const st = loadMatch();
-    const had = st[g.rule] && st[g.rule][g.color];
-    const next = Session.matchNext(Session.matchEntry(st, g.color, g.rule),
-      result === "draw" ? 0 : result === humanColor ? 1 : -1, window.GobanAi3.MATCH_MAX);
-    matchPrev = { rule: g.rule, color: g.color, entry: had || null };
-    putMatch(g.rule, g.color, next);
+    if (g && !matchDone) scoreMatch(g, Session.matchScore(result === "draw" ? 0 : result === humanColor ? 1 : -1, assisted));
   }
+  function scoreMatch(g, won) {
+    matchDone = true;
+    if (!won) return;
+    const st = loadMatch(), had = st[g.rule] && st[g.rule][g.color];
+    if (won > 0) matchPrev = { rule: g.rule, color: g.color, entry: had || null };
+    putMatch(g.rule, g.color, Session.matchNext(Session.matchEntry(st, g.color, g.rule), won, window.GobanAi3.MATCH_MAX));
+  }
+  /** 挡不住了才开新局,算输(v9.0):对手有两个成五点(或轮到它、有一个),自己没有。其余没下完的局不算 */
+  function settleQuit() {
+    const g = matchGame;
+    if (!g || matchDone || retry || importPaused || result !== "play" || Swap2.isActive()) return;
+    const b = boardAfter(history.length), mine = history.length % 2 === (g.color === "b" ? 0 : 1);
+    const five = (c) => window.GobanAi3.fivePoints(b, c, isRenju());
+    if (five(opp(g.color)) >= (mine ? 2 : 1) && !(mine && five(g.color))) scoreMatch(g, -1);
+  }
+  /** 赢了再悔棋:那次赢放回去。输了再悔棋:输照记(matchPrev 只在赢时留着) */
   function unsettleMatch() {
     if (matchPrev) putMatch(matchPrev.rule, matchPrev.color, matchPrev.entry);
     matchPrev = null;
@@ -190,7 +202,7 @@
     startedAt = s.startedAt;
     originalStartedAt = s.originalStartedAt;
     gameGen = s.gameGen;
-    matchGame = null; matchPrev = null; assisted = true; // 导入的局不算进「相当」
+    matchGame = null; matchPrev = null; matchDone = true; // 导入的局不算进「相当」
     placeAnim = null;
     resetSessionContext();
     importPaused = !!s.importPaused;
@@ -872,7 +884,7 @@
       // 重下关键一手时原局整个存在这里,回来时原样恢复(v1.63)
       retry: retry ? { ply: retry.ply, gameId: retry.gameId, source: retry.source } : null,
       archiveId: lastArchiveId,
-      matchGame: matchGame, matchPrev: matchPrev, assisted: assisted,
+      matchGame: matchGame, matchPrev: matchPrev, assisted: assisted, matchDone: matchDone,
       savedAt: Date.now(),
     };
   }
@@ -932,6 +944,7 @@
     const mp = s.matchPrev;
     matchPrev = mp && typeof mp.rule === "string" && (mp.color === "b" || mp.color === "w") ? mp : null;
     assisted = !!s.assisted;
+    matchDone = typeof s.matchDone === "boolean" ? s.matchDone : assisted; // v8 的存档分不清为什么不算,照旧不算
     viewIndex = history.length;
     board = boardAfter(history.length);
     turn = history.length % 2 === 0 ? "b" : "w";
@@ -1359,9 +1372,9 @@
     history = base;
     mode = "ai";
     humanColor = color;
-    // 重下要能被惩罚:入门、「相当」都会漏看,换成不漏的一档
-    if (difficulty === "match") difficulty = matchLevel() >= 12 ? "hard" : "normal";
-    if (difficulty === "easy") difficulty = "normal";
+    // 对手还是原来那一个(v9.0)。以前「相当」「入门」换成「普通」,模拟棋手重下只赢 1–12%,对原来的对手是 16–62%。
+    // 「相当」黑白各一级:换了边就按那一边的级别
+    if (matchGame && matchGame.color !== color) matchGame = null;
     board = boardAfter(history.length);
     turn = history.length % 2 === 0 ? "b" : "w";
     result = "play";
@@ -1591,7 +1604,7 @@
       // 不带 statsEndedAt:那是「这次会话记下的终局」的凭据,悔棋拿它去撤统计、删对局库。
       // 库里的旧局早已记过,打开来看、悔棋接着下,都不该把它从库里抹掉。
       originalStartedAt: g.startedAt, importPaused: false, archiveId: g.id,
-      assisted: true, // 隔了不知多久接着下的,不算进「相当」
+      matchDone: true, // 隔了不知多久接着下的,不算进「相当」
     };
     if (!applySnapshot(snap)) { toast(t("games.missing")); return; }
     hideEndCard(); // 终局卡属于刚下完的那一局;打开旧局是复盘,侧栏复盘面板接手
@@ -1891,7 +1904,7 @@
       difficulty: difficulty,
       think: thinkLevel,
       timeMs: budgetForDiff(difficulty),
-      avoid: difficulty === "match" ? Session.seenMoves(loadSeen(), history, isRenju()) : undefined,
+      avoid: difficulty === "match" && !retry ? Session.seenMoves(loadSeen(), history, isRenju()) : undefined,
       isStale: () => gen !== gameGen,
     }).then((m) => {
       if (gen !== gameGen) return;
@@ -2217,6 +2230,7 @@
   function sessionState() { return { retry: retry, importPaused: importPaused }; }
 
   function reset(opts) {
+    settleQuit(); // 要在这一局的任何状态被换掉之前
     gameGen += 1;
     // 新局从偏好开;上一局是导入的、旧局、重下还是 swap2 定的执子,都只属于上一局。
     // 轮流执子:上一局玩家下过子才换色(见 gameFromPrefs)。数的是人的子 ——
@@ -2241,7 +2255,7 @@
     statsRecordedGen = -1;
     lastStatsEndedAt = null;
     lastArchiveId = null;
-    matchGame = null; matchPrev = null; assisted = false;
+    matchGame = null; matchPrev = null; assisted = false; matchDone = false;
     retry = null;
     resetSessionContext();
     Review.setSideOpen(false);

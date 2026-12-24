@@ -1,6 +1,18 @@
-# Goban 路线图 — v8.0.0(本版) · 历史版本
+# Goban 路线图 — v9.0.0(本版) · 历史版本
 
-## v8.0.0 · 本版内容 —— 一副真的棋
+## v9.0.0 · 本版内容 —— 赢得明白
+
+依据、量法与落地结果见 [REVIEW-v8.0](REVIEW-v8.0.md),改动见 [release-notes/v9.0.0](../.github/release-notes/v9.0.0.md)。
+
+| 项 | 做了什么 | 闸门 |
+|---|---|---|
+| 「相当」换一种弱法 | 一条线一条线地看:活三会挡,看不出两线会合;拖长了逐渐认真 | `bench-novice --gate`(送的 ≤ 50%、手数 ≤ 45、会做杀的级别更高);`test-game` |
+| 记账 | 输了照记,悔过棋、用过提示的赢不算;挡不住了弃局算输 | `bench-novice --habit=undo / quit`;`test-surface` S23 |
+| 重下 | 对手不换 | `test-loop` |
+
+不做:改版式、动画面、动固定四档、新模式、积分、自动更新。
+
+## v8.0.0 —— 一副真的棋
 
 依据、量法与落地结果见 [REVIEW-v7.0](REVIEW-v7.0.md),改动见 [release-notes/v8.0.0](../.github/release-notes/v8.0.0.md)。
 

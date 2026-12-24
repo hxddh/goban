@@ -3171,10 +3171,15 @@ const Practice = ctx.GobanPractice;
   assert(JSON.stringify(path1) === JSON.stringify([7, 9, 8, 9, 9, 8]), "相当:转向之前一步两级,之后一级,和棋不动 (" + path1 + ")");
   let lo = b0, hi = b0; for (let i = 0; i < 40; i++) { lo = S.matchNext(lo, -1, MAX); hi = S.matchNext(hi, 1, MAX); }
   assert(lo.l === 1 && hi.l === MAX, "相当:两头封住 (" + lo.l + "/" + hi.l + ")");
-  const st = { free: { b: { l: 9, s: 1, d: 1 } }, renju: { b: { l: 4, s: 1, d: -1 } } };
+  const st = { free: { b: { l: 9, s: 1, d: 1, v: 9 } }, renju: { b: { l: 4, s: 1, d: -1, v: 9 } } };
   assert(S.matchEntry(st, "b", "renju").l === 4 && S.matchEntry(st, "b", "swap2").l === 9 && S.matchEntry(st, "w", "free").l === w0.l
     && S.matchEntry({ free: { b: { l: "x" } } }, "b", "free").l === b0.l && S.matchEntry("坏", "w", "free").l === w0.l,
     "相当:规则与执子各记各的,没下过的规则从自由起,坏值回到起点");
+  const old = (l) => S.matchEntry({ free: { b: { l, s: 1, d: 1 } } }, "b", "free");
+  assert(old(7).l === 5 && old(7).s === 2 && old(1).l === 1 && old(13).l === 13 && S.matchNext(old(7), 1, MAX).v === 9 && S.matchEntry({ free: { b: S.matchNext(old(7), 1, MAX) } }, "b", "free").l === 7,
+    "相当:v8 的级别换算一次(退两级、步长回到两级),11 级以上不动,换过的不再换");
+  assert(S.matchScore(1, false) === 1 && S.matchScore(1, true) === 0 && S.matchScore(-1, true) === -1 && S.matchScore(-1, false) === -1 && S.matchScore(0, true) === 0,
+    "相当:用过提示 / 悔过棋,赢了不算,输了照算");
   // 任何一级:对手成四必挡,自己能成五必下 —— 掷骰子永远掷到「漏看」也一样
   const mk = (bs, ws) => { const b = C.emptyBoard(); for (const [r, c] of bs) b[r][c] = "b"; for (const [r, c] of ws) b[r][c] = "w"; return b; };
   const four = mk([[7, 3], [7, 4], [7, 5], [7, 6]], [[7, 2], [3, 3], [11, 9]]);
@@ -3194,6 +3199,18 @@ const Practice = ctx.GobanPractice;
   const seen3 = mk([[7, 5], [7, 6], [7, 7]], [[1, 1], [13, 13]]);
   const mv = A.aiMove({ board: seen3, side: "w", difficulty: "match", level: MAX - 3, nodeBudget: 3000, rng: () => 0 });
   assert(mv.r === 7 && (mv.c === 4 || mv.c === 8 || mv.c === 3 || mv.c === 9), "高级别从不漏看活三 (" + mv.r + "," + mv.c + ")");
+  // v9.0 换的弱法:横连三就算最弱两级以外也必挡,但看不出两条线会在哪里会合
+  const blk = (l, seed) => { let k = seed; const m = A.aiMove({ board: seen3, side: "w", difficulty: "match", level: l, nodeBudget: 800, rng: () => (k = (k * 16807) % 2147483647) / 2147483647 }); return m.r === 7 && m.c >= 3 && m.c <= 9; };
+  let missed = 0; for (let l = 5; l <= 10; l++) for (let i = 1; i <= 40; i++) if (!blk(l, i * 7919)) missed++;
+  assert(missed <= 12, "相当 5–10 级:一眼可见的活三几乎都挡 (漏 " + missed + " / 240)");
+  const fork = mk([[7, 5], [7, 6], [5, 8], [6, 8]], [[1, 1], [13, 13], [1, 13]]); // (7,7)(7,8) 一带两条活二会合
+  // 白走完,黑还做得成杀吗
+  const open33 = (m) => { const b = fork.map((row) => row.slice()); b[m.r][m.c] = "w"; return A.listForkMoves(b, "b", false).length > 0; };
+  let left = 0, normalLeft = 0;
+  for (let i = 1; i <= 30; i++) { let k = i * 104729; const rng = () => (k = (k * 16807) % 2147483647) / 2147483647;
+    if (open33(A.aiMove({ board: fork, side: "w", difficulty: "match", level: 4, nodeBudget: 3000, rng }))) left++;
+    if (open33(A.aiMove({ board: fork, side: "w", difficulty: "normal", nodeBudget: 3000, rng }))) normalLeft++; }
+  assert(left >= 4 && normalLeft === 0, "相当 4 级常看不出两线会合,「普通」每次都防住 (还做得成杀 " + left + " / " + normalLeft + ",各 30 次)");
   assert(A.tension(four, "w", false) === 0 && A.tension(seen3, "w", false) === 2 && A.tension(mk([[7, 7]], [[6, 6]]), "b", false) === 1,
     "落子节奏:该挡 0 · 有活三 2 · 平静 1");
   assert(A.matchBudget(MAX) === 2500 && A.matchBudget(1) === 240 && A.profileFor("match", { level: 12 }).budgetMs === 600, "相当:时间预算随级别");

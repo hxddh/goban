@@ -1,11 +1,11 @@
 /**
- * 新手尺子:三个模拟棋手对各档 / 对「相当」的胜率(v7.0)。
+ * 新手尺子:四个模拟棋手对各档 / 对「相当」的胜率,以及赢是送的还是自己做出来的(v7.0,v9.0)。
  *
- *   node scripts/bench-novice.mjs                 # 全部:三个棋手 × 执黑执白对「相当」
+ *   node scripts/bench-novice.mjs                 # 全部:四个棋手 × 执黑执白对「相当」
  *   node scripts/bench-novice.mjs --gate          # 同上,不合格则退出码 1(发布前必跑,CI 在 main 上跑)
- *   node scripts/bench-novice.mjs --tier=normal   # 三个棋手对固定一档
- *   node scripts/bench-novice.mjs --levels=1,5,9  # 三个棋手对「相当」的固定级别(标定用)
- *   可加 --games=200 --rule=renju --ms(用真实时限,默认按节点数,结果可复现)
+ *   node scripts/bench-novice.mjs --tier=normal   # 四个棋手对固定一档
+ *   node scripts/bench-novice.mjs --levels=1,5,9  # 四个棋手对「相当」的固定级别(标定用)
+ *   可加 --games=200 --rule=renju|swap2 --habit=undo|quit --seed=N --ms(用真实时限,默认按节点数,结果可复现)
  *
  * 棋手与引擎无关:只数连子和两头空不空,按各自的概率漏看对手的四和三。它们不会学、不会做陷阱,
  * 所以这些百分比只用来比较各档,不是真人胜率。发布说明里写难度,必须附这把尺子的数
@@ -23,14 +23,17 @@ export const PLAYERS = {
   新手: { see4: 0.85, see3: 0.4, noise: 0.6 },
   会玩: { see4: 0.98, see3: 0.85, noise: 0.25 },
   熟手: { see4: 1, see3: 1, noise: 0.05 },
+  会做杀: { see4: 1, see3: 1, noise: 0.05, fork: 0.8 }, // 熟手 + 八成的时候看得见双三、四三和三步内的连冲(v9.0)
 };
+/** 习惯(v9.0):输了七成会悔棋 / 看着挡不住七成会开新局 */
+const HABITS = { undo: { undo: 0.7 }, quit: { quit: 0.7 } };
 const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
 function load() {
   const ctx = { console, performance, Math, Date };
   ctx.globalThis = ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
-  for (const f of ["core.js", "ai-util.js", "ai3.js", "session.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
+  for (const f of ["core.js", "ai-util.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
   return ctx;
 }
 function rngOf(seed) {
@@ -68,49 +71,98 @@ function player(C, b, s, P, rnd, renju) {
   return best || (b[7][7] ? null : { r: 7, c: 7 });
 }
 
-/** 一局;返回 'w' 棋手胜 / 'l' 负 / 'd' 和 */
-function game(G, P, human, ai, rnd, o) {
-  const C = G.GobanCore, b = C.emptyBoard();
-  let s = "b";
-  for (let i = 0; i < 160; i++) {
+/** 会做杀的棋手先找杀;对手已有威胁时老实应 */
+function human(G, b, s, P, rnd, renju) {
+  const C = G.GobanCore, A = G.GobanAi3, o = C.opp(s);
+  if (P.fork && rnd() < P.fork && !A.fivePoints(b, o, renju)) {
+    const v = A.findVCF(b, s, 3, renju);
+    if (v) return v;
+    if (!A.threatHide(b, o, renju)) { const f = A.listForkMoves(b, s, renju)[0]; if (f) return f; }
+  }
+  return player(C, b, s, P, rnd, renju);
+}
+
+/** 三手交换的开局:轮流由人、由电脑布子;返回人执哪色。人挑边时七成挑黑 */
+function swap2(G, b, h, rnd, lead) {
+  const put = (m) => { b[m.r][m.c] = h.length % 2 ? "w" : "b"; h.push({ r: m.r, c: m.c }); }, pick = () => (rnd() < 0.7 ? "b" : "w");
+  if (lead === "ai") { G.GobanSwap2.openingCells([]).forEach(put); return pick(); }
+  put({ r: 7, c: 7 });
+  while (h.length < 3) { const m = { r: 7 + Math.round((rnd() - 0.5) * 6), c: 7 + Math.round((rnd() - 0.5) * 6) }; if (!b[m.r][m.c]) put(m); }
+  const d = G.GobanSwap2.aiSwap2Decision(b, false);
+  if (d !== "add2") return d === "black" ? "w" : "b";
+  G.GobanAi3.swap2Add2(b, { renju: false }).forEach(put);
+  return pick();
+}
+
+/**
+ * 人赢的这一局,是电脑送的还是自己做出来的(v9.0):从终局往回找「从此一路必胜」的那一手,
+ * 看电脑在它前面那一手是不是面对活三却没管。
+ */
+function gifted(G, h, me, renju) {
+  const C = G.GobanCore, A = G.GobanAi3, at = (n) => C.boardAfter(h, n);
+  let n = h.length;
+  for (let k = n - 2; k > 0; k -= 2) { if (A.searchScore(at(k), me, { renju, toMove: C.opp(me), nodeBudget: 1000 }) < 9e5) break; n = k; }
+  return n >= 3 && A.threatHide(at(n - 2), me, renju) > 0 && A.threatHide(at(n - 1), me, renju) > 0;
+}
+
+/** 一局;x: 'w' 人胜 / 'l' 负 / 'd' 和 / 'q' 弃局;first:第一次的结果(悔棋之前;弃局算负) */
+function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoard(), h = []) {
+  const C = G.GobanCore, A = G.GobanAi3;
+  let undone = 0, first = null;
+  const end = (x) => ({ x, first: first || (x === "q" ? "l" : x), undone, h });
+  while (h.length < 160) {
+    const s = h.length % 2 ? "w" : "b";
     let m;
-    if (o.hist && s !== human) o.avoid = G.GobanSession.seenMoves(o.seen, o.hist, o.renju);
-    if (s === human) m = player(C, b, s, P, rnd, o.renju);
-    else {
-      if (ai.difficulty === "match" || ai.difficulty === "easy") o.before = G.GobanAi3.threatHide(b, human);
-      m = G.GobanAi3.aiMove(Object.assign({ board: b, side: s, renju: o.renju, rng: rnd, avoid: o.avoid }, ai,
+    if (s === me) {
+      if (habit.quit && !undone && A.fivePoints(b, C.opp(me), o.renju) >= 2 && !A.fivePoints(b, me, o.renju) && rnd() < habit.quit) return end("q");
+      m = human(G, b, s, P, rnd, o.renju);
+    } else {
+      const before = A.threatHide(b, me, o.renju);
+      m = A.aiMove(Object.assign({ board: b, side: s, renju: o.renju, rng: rnd, avoid: o.seen ? G.GobanSession.seenMoves(o.seen, h, o.renju) : undefined }, ai,
         o.ms ? {} : { nodeBudget: { easy: 6000, normal: 9000 }[ai.difficulty] || 9000 }));
       // 「一眼可见」= 横竖、三颗连着、周围空旷。最弱两级本来就什么都漏,不计
-      if (G.GobanAi3.lastStage() === "easy-miss3" && o.before && !(ai.level <= 2)) { o.missLog.all++; if (o.before < 0.2) o.missLog.plain++; }
+      if (/miss3$/.test(A.lastStage()) && before && !(ai.level <= 2)) { o.missLog.all++; if (before < 0.2) o.missLog.plain++; }
     }
-    if (!m) return "d";
-    b[m.r][m.c] = s;
-    if (o.hist) o.hist.push(m);
-    if (C.findWinRule(b, m.r, m.c, s, o.renju)) return s === human ? "w" : "l";
-    s = C.opp(s);
+    if (!m) return end("d");
+    b[m.r][m.c] = s; h.push({ r: m.r, c: m.c });
+    if (!C.findWinRule(b, m.r, m.c, s, o.renju)) continue;
+    const x = s === me ? "w" : "l";
+    if (!first) first = x;
+    if (x === "l" && habit.undo && undone < 3 && rnd() < habit.undo) { // 退两三个回合再下
+      undone++;
+      for (let k = 2 * (2 + ((rnd() * 2) | 0)); h.length && (k > 0 || (h.length % 2 ? "w" : "b") !== me); k--) { const u = h.pop(); b[u.r][u.c] = ""; }
+      continue;
+    }
+    return end(x);
   }
-  return "d";
+  return end("d");
 }
 
 function run(job) {
   const G = load(), P = PLAYERS[job.player], rnd = rngOf(job.seed), o = { renju: job.rule === "renju", ms: job.ms, missLog: { all: 0, plain: 0 } };
-  let w = 0, l = 0, d = 0;
+  const out = { ...job, w: 0, l: 0, d: 0, gift: 0, made: 0, plies: [], miss: o.missLog };
+  const count = (g, me) => {
+    if (g.first === "w") out.w++; else if (g.first === "l") out.l++; else out.d++;
+    out.plies.push(g.h.length);
+    if (g.x === "w" && !g.undone) { if (gifted(G, g.h, me, o.renju)) out.gift++; else out.made++; }
+  };
   if (!job.follow) {
-    for (let i = 0; i < job.games; i++) { const x = game(G, P, job.color, job.ai, rnd, o); x === "w" ? w++ : x === "l" ? l++ : d++; }
-    return { ...job, w, l, d, miss: o.missLog };
+    for (let i = 0; i < job.games; i++) count(game(G, P, job.color, job.ai, rnd, o), job.color);
+    return out;
   }
-  // 跟随:与应用里同一个函数算下一级
-  const S = G.GobanSession; let e = S.matchEntry(null, job.color), warm = 0, sum = 0, run0 = 0, maxLoss = 0; const shapes = new Set();
+  // 跟随:与应用里同一套函数算下一级。三手交换的执色是挑出来的,黑白各跟各的
+  const S = G.GobanSession, C = G.GobanCore, st = {}, shapes = new Set();
+  let sum = 0, run0 = 0, maxLoss = 0;
   for (let i = 0; i < job.games + 15; i++) {
-    o.hist = [];                             // 与应用一样:记住以前下过的,不下重样的棋(v8.0)
-    const lvl = e.l, x = game(G, P, job.color, { difficulty: "match", level: lvl }, rnd, o);
-    o.seen = S.seenAdd(o.seen || {}, o.hist, G.GobanCore.opp(job.color), o.renju); shapes.add(o.hist.map((m) => m.r * 15 + m.c).join());
-    e = S.matchNext(e, x === "w" ? 1 : x === "l" ? -1 : 0, G.GobanAi3.MATCH_MAX);
-    run0 = x === "l" ? run0 + 1 : 0; maxLoss = Math.max(maxLoss, run0);
-    if (i < 15) { warm++; continue; }
-    sum += lvl; x === "w" ? w++ : x === "l" ? l++ : d++;
+    const b = C.emptyBoard(), h = [], me = job.rule === "swap2" ? swap2(G, b, h, rnd, i % 2 ? "ai" : "human") : job.color;
+    const e = S.matchEntry(st, me, job.rule), g = game(G, P, me, { difficulty: "match", level: e.l }, rnd, o, HABITS[job.habit], b, h);
+    o.seen = S.seenAdd(o.seen || {}, g.h, C.opp(me), o.renju); shapes.add(g.h.map((m) => m.r * 15 + m.c).join());
+    (st[job.rule] = st[job.rule] || {})[me] = S.matchNext(e, S.matchScore(g.first === "w" ? 1 : g.first === "l" ? -1 : 0, false), G.GobanAi3.MATCH_MAX);
+    run0 = g.first === "l" ? run0 + 1 : 0; maxLoss = Math.max(maxLoss, run0);
+    if (i < 15) continue;
+    sum += e.l; count(g, me);
   }
-  return { ...job, w, l, d, level: sum / job.games, maxLoss, shapes: shapes.size, all: job.games + 15, miss: o.missLog };
+  return Object.assign(out, { level: sum / job.games, maxLoss, shapes: shapes.size, all: job.games + 15 });
 }
 
 if (!isMainThread) parentPort.on("message", (job) => parentPort.postMessage(run(job)));
@@ -130,33 +182,36 @@ function pool(jobs) {
 
 async function main() {
   const arg = (k, d) => { const a = process.argv.find((x) => x === "--" + k || x.startsWith("--" + k + "=")); return a ? (a.includes("=") ? a.split("=")[1] : true) : d; };
-  const gate = !!arg("gate", false), tier = arg("tier", ""), levels = arg("levels", ""), rule = arg("rule", "free"), ms = !!arg("ms", false);
+  const gate = !!arg("gate", false), tier = arg("tier", ""), levels = arg("levels", ""), rule = arg("rule", "free"), ms = !!arg("ms", false), habit = arg("habit", "");
   const games = Number(arg("games", 160)), CH = 4, t0 = Date.now(), jobs = [];
   let seed = Number(arg("seed", 7000));
   const ais = tier ? [{ difficulty: tier }] : levels ? String(levels).split(",").map((l) => ({ difficulty: "match", level: Number(l) })) : [null];
-  for (const player of Object.keys(PLAYERS)) for (const color of ["b", "w"]) for (const ai of ais) for (let k = 0; k < CH; k++)
-    jobs.push({ player, color, ai, follow: !ai, games: Math.ceil(games / CH), seed: seed++, rule, ms });
-  const res = await pool(jobs), fails = [], rows = {};
-  for (const r of res) {
-    const key = r.player + " " + (r.color === "b" ? "执黑" : "执白") + (r.ai && r.ai.level ? " L" + r.ai.level : "");
-    const g = rows[key] || (rows[key] = { player: r.player, color: r.color, w: 0, l: 0, d: 0, lv: 0, k: 0, maxLoss: 0, all: 0, plain: 0, uniq: 0, of: 0 });
-    g.w += r.w; g.l += r.l; g.d += r.d; g.lv += r.level || 0; g.k++; g.maxLoss = Math.max(g.maxLoss, r.maxLoss || 0); g.all += r.miss.all; g.plain += r.miss.plain; g.uniq += r.shapes || 0; g.of += r.all || 0;
+  const colors = rule === "swap2" ? ["swap2"] : ["b", "w"], name = { b: "执黑", w: "执白", swap2: "" };
+  for (const player of Object.keys(PLAYERS)) for (const color of colors) for (const ai of ais) for (let k = 0; k < CH; k++)
+    jobs.push({ player, color, ai, follow: !ai, games: Math.ceil(games / CH), seed: seed++, rule, ms, habit });
+  const res = await pool(jobs), fails = [], rows = {}, follow = !ais[0];
+  const sum = (a, f) => a.reduce((t, r) => t + f(r), 0), med = (a) => a.sort((x, y) => x - y)[a.length >> 1], pct = (a, b) => Math.round((100 * a) / Math.max(1, b));
+  const all = { gift: 0, wins: 0, plies: [], miss: 0, plain: 0 };
+  for (const player of Object.keys(PLAYERS)) for (const color of colors) for (const ai of ais) {
+    const g = res.filter((r) => r.player === player && r.color === color && (!ai || r.ai.level === ai.level));
+    const w = sum(g, (r) => r.w), n = sum(g, (r) => r.w + r.l + r.d), gift = sum(g, (r) => r.gift), wins = gift + sum(g, (r) => r.made), plies = g.flatMap((r) => r.plies);
+    const row = (rows[player + color] = { p: pct(w, n), level: follow ? sum(g, (r) => r.level) / g.length : 0 });
+    all.gift += gift; all.wins += wins; all.plies.push(...plies); all.miss += sum(g, (r) => r.miss.all); all.plain += sum(g, (r) => r.miss.plain);
+    console.log((player + " " + name[color] + (ai && ai.level ? " L" + ai.level : "")).padEnd(11), String(row.p).padStart(3) + "%", `(${w}/${n}，未分 ${sum(g, (r) => r.d)}) · 送 ${gift}/${wins} · 手数 ${med(plies)}`,
+      follow ? `· 平均 ${row.level.toFixed(1)} 级 · 最长连败 ${Math.max(...g.map((r) => r.maxLoss))} · 不重样 ${sum(g, (r) => r.shapes)}/${sum(g, (r) => r.all)}` : "");
+    if (follow && (row.p < 40 || row.p > 60)) fails.push(`${player}${name[color]} 胜率 ${row.p}%,不在 40–60%`);
   }
-  for (const player of Object.keys(PLAYERS)) for (const [key, g] of Object.entries(rows).filter(([, g]) => g.player === player)) {
-    const n = g.w + g.l + g.d, p = Math.round((100 * g.w) / n);
-    g.p = p; g.level = g.lv / g.k;
-    console.log(key.padEnd(10), String(p).padStart(3) + "%", `(${g.w}/${n})`, ais[0] ? (g.all ? `漏看里一眼可见 ${g.plain}/${g.all}` : "") : `平均 ${g.level.toFixed(1)} 级 · 最长连败 ${g.maxLoss} · 漏看里一眼可见 ${g.plain}/${g.all} · 不重样 ${g.uniq}/${g.of}`);
-    if (!ais[0] && (p < 40 || p > 60)) fails.push(`${key} 胜率 ${p}%,不在 40–60%`);
-  }
-  if (!ais[0]) {
-    for (const color of ["b", "w"]) {
-      const [a, b, c] = Object.keys(PLAYERS).map((x) => Object.values(rows).find((g) => g.player === x && g.color === color).level);
-      // 相邻两级的水平接近时会并列(禁手规则下会玩与熟手执白只差 0–0.5 级),所以只要求不倒挂、首尾拉开
-      if (!(b >= a - 0.5 && c >= b - 0.5 && c - a >= 0.5)) fails.push(`${color} 级别没有按强弱排开: ${a.toFixed(1)} / ${b.toFixed(1)} / ${c.toFixed(1)}`);
+  const gift = pct(all.gift, all.wins), len = med(all.plies), seen = pct(all.plain, all.miss);
+  console.log(`赢的局里电脑送的占 ${gift}% · 手数中位 ${len} · 漏看的活三里一眼可见的占 ${seen}% · ${rule}${habit ? " · " + habit : ""} · ${ms ? "真实时限" : "节点数"} · ${Math.round((Date.now() - t0) / 1000)}s`);
+  if (follow) {
+    for (const color of colors) {
+      const lv = Object.keys(PLAYERS).map((x) => rows[x + color].level);
+      // 相邻两级的水平接近时会并列,所以只要求不倒挂、首尾拉开
+      if (lv.some((v, i) => i && v < lv[i - 1] - 0.5) || lv[3] - lv[0] < 0.5) fails.push(`${name[color]} 级别没有按强弱排开: ${lv.map((v) => v.toFixed(1)).join(" / ")}`);
     }
+    if (seen > 15) fails.push(`一眼可见的漏看占 ${seen}%,超过 15%`);
+    if (gift > 50) fails.push(`赢的局里电脑送的占 ${gift}%,超过 50%`);
+    if (len > 45) fails.push(`手数中位 ${len},超过 45`);
   }
-  const all = Object.values(rows).reduce((a, g) => [a[0] + g.plain, a[1] + g.all], [0, 0]);
-  if (!ais[0]) { const q = Math.round((100 * all[0]) / Math.max(1, all[1])); console.log("漏看的活三里一眼可见的占 " + q + "%"); if (q > 15) fails.push("一眼可见的漏看占 " + q + "%,超过 15%"); }
-  console.log(`${rule} · ${ms ? "真实时限" : "节点数"} · ${Math.round((Date.now() - t0) / 1000)}s`);
-  if (fails.length) { console.log("✗ " + fails.join("\n✗ ")); if (gate) process.exit(1); } else if (!ais[0]) console.log("✓ 三个棋手执黑执白都有输有赢");
+  if (fails.length) { console.log("✗ " + fails.join("\n✗ ")); if (gate) process.exit(1); } else if (follow) console.log("✓ 都有输有赢,赢得靠自己");
 }

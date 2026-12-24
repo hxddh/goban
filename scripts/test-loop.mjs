@@ -162,7 +162,8 @@ const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], 
   const barMsg = await text(page, "retry-msg");
   // 人执白(第 8 手是白),电脑执黑;局面回到第 7 手之后
   const inRetry = !barHidden && /第 8 手/.test(barMsg) && s1 && s1.history.length === 7 && s1.mode === "ai" && s1.humanColor === "w"
-    && s1.retry && s1.retry.ply === 8 && s1.retry.source && s1.retry.source.history.length === 9;
+    && s1.retry && s1.retry.ply === 8 && s1.difficulty === "match" && s1.retry.source.difficulty === "match" && // v9.0:对手不换
+    s1.retry.source && s1.retry.source.history.length === 9;
   // 这次挡住:白落 L8 (7,11)
   await click(7, 11);
   await page.waitForTimeout(1500); // 电脑应一手
