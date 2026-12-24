@@ -7,7 +7,7 @@
  *   board(id)          → canvas  木 / 纸的盘面(没有格线)
  *   stone(s, v, id)    → canvas  一颗子,半径 STONE_PX,居中;v 是第几颗(纹理不同)
  *   shadow(id)         → canvas  子的影,同一套尺寸
- *   front(id, w, h)    → canvas  板的正面(横断面)
+ *   front(id, w, h)    → canvas  板的正面
  *   weave(cb)          → 桌布的贴图(可平铺、半透明)的 URL
  *   onReady(fn)        精图到了,叫画家重画
  *
@@ -38,11 +38,11 @@
     const enc = (x) => ENC[x <= 0 ? 0 : x >= 1 ? 4096 : (x * 4096) | 0];
     const image = (w, h) => ({ w: w, h: h, d: new Uint8ClampedArray(w * h * 4) });
 
-    // 榧木、桧木、胡桃木。ring 一块板上几圈年轮;con 春秋材的反差;vary 整块板的浓淡;gloss 漆面
+    // 三种木色。v8.0 试过年轮和木丝,盘上全是竖条,抢格线和棋子,去掉了:只留颜色、光和细颗粒
     const WOOD = {
-      wood: { early: "#d3a968", late: "#b07c3d", deep: "#b5813f", ring: 74, con: 0.4, vary: 0.2, gloss: 0.12, fib: 0.06, pore: 0.03, off: 0 },
-      day: { early: "#e0cca4", late: "#c7ab7b", deep: "#cdb487", ring: 60, con: 0.36, vary: 0.12, gloss: 0.08, fib: 0.045, pore: 0.02, off: 40 },
-      night: { early: "#87664f", late: "#5a4131", deep: "#674c3d", ring: 56, con: 0.52, vary: 0.3, gloss: 0.13, fib: 0.1, pore: 0.1, off: 90 },
+      wood: { base: "#d2a765", deep: "#b5813f", gloss: 0.12, off: 0 },
+      day: { base: "#dbc59b", deep: "#cdb487", gloss: 0.08, off: 40 },
+      night: { base: "#7f5f4a", deep: "#674c3d", gloss: 0.13, off: 90 },
     };
     const ROOM = { wood: { amb: 1, bounce: "#d3a363" }, day: { amb: 1.1, bounce: "#e6d3ac" }, night: { amb: 0.8, bounce: "#6b4f3e" } };
 
@@ -51,39 +51,17 @@
     }
 
     function wood(id, w) {
-      const T = WOOD[id] || WOOD.wood, im = image(w, w), d = im.d, off = T.off;
-      const E = lin(T.early), A = lin(T.late), D = lin(T.deep);
-      // 先排好每一圈年轮的宽窄与深浅
-      const N = 260, edge = new Float32Array(N + 1), dark = new Float32Array(N);
-      let at = 0;
-      for (let i = 0; i < N; i++) {
-        edge[i] = at;
-        at += (0.45 + 1.1 * P[i * 7 + off]) * (0.55 + n2(i * 0.11 + off, 3));
-        dark[i] = 0.35 + 0.65 * P[i * 13 + off + 5] * (0.6 + 0.8 * n2(i * 0.2, off));
-      }
-      edge[N] = at;
-      const scale = (T.ring * at) / N, Q = 1524 / w;   // 噪声按 1524 的板算,小样和精图是同一块木头
-      for (let y = 0; y < w; y++) {
-        const v = y / w, sy = y * Q, bow = (v - 0.42) * (v - 0.42) * 0.05 + v * 0.02;
-        let k = 0;
-        for (let x = 0; x < w; x++) {
-          const u = x / w, sx = x * Q;
-          const warp = (n2(u * 2.1 + off, v * 0.9) - 0.5) * 0.028 + (n2(u * 9 + off, v * 2.3 + 7) - 0.5) * 0.0045 + bow;
-          const q = Math.max(0, (u * (1.12 - 0.24 * u) + warp + 0.05) * scale);
-          while (k > 0 && edge[k] > q) k--;
-          while (k < N - 1 && edge[k + 1] <= q) k++;
-          const f = (q - edge[k]) / (edge[k + 1] - edge[k]);
-          const late = Math.pow(ss(0.25, 0.93, f), 1.7) * (1 - ss(0.8, 1, f)) * dark[k] * 1.35;   // 春材慢慢转深,秋材收住
-          const fib = n2(sx * 0.55, sy * 0.012 + off) * 0.6 + n2(sx * 0.23, sy * 0.02 + 50) * 0.4 - 0.5;
-          const pore = Math.max(0, n2(sx * 0.8 + 9, sy * 0.035 + off) - 0.74) * 3.2;
-          const big = fbm(u * 1.4 + off, v * 0.7) - 0.5;
-          const t = cl(late * T.con + big * T.vary * 1.4, 0, 1), dp = cl(big * T.vary * 1.8, 0, 1);
-          const lum = (1 + fib * T.fib - big * T.vary * 0.55 - pore * T.pore * 2) * (1.09 - 0.25 * (u * 0.45 + v * 0.75) - 0.05 * u * v);
-          const s1 = (u - 0.2) * 1.1 + (v - 0.02) * 1.5, sheen = T.gloss * Math.exp(-s1 * s1 * 5) * 0.22;
-          const i = (y * w + x) * 4, dither = (P[(x * 7 + y * 131) & 65535] - 0.5) * 1.6;
-          for (let j = 0; j < 3; j++) d[i + j] = enc(mix(mix(E[j], A[j], t), D[j], dp) * lum + sheen * (j === 2 ? 0.85 : 1)) + dither;
-          d[i + 3] = 255;
-        }
+      const T = WOOD[id] || WOOD.wood, im = image(w, w), d = im.d, off = T.off, E = lin(T.base), D = lin(T.deep);
+      const Q = 1524 / w;                              // 噪声按 1524 的板算,小样和精图是同一块木头
+      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
+        const u = x / w, v = y / w, sx = x * Q, sy = y * Q;
+        const dp = cl((fbm(u * 1.4 + off, v * 1.4) - 0.5) * 0.35, 0, 1);                    // 大片的浓淡,很缓
+        const grain = (n2(sx * 0.45 + off, sy * 0.45) - 0.5) * 0.022;                       // 不分方向的细颗粒
+        const lum = (1 + grain) * (1.09 - 0.25 * (u * 0.45 + v * 0.75) - 0.05 * u * v);
+        const s1 = (u - 0.2) * 1.1 + (v - 0.02) * 1.5, sheen = T.gloss * Math.exp(-s1 * s1 * 5) * 0.22;
+        const i = (y * w + x) * 4, dither = (P[(x * 7 + y * 131) & 65535] - 0.5) * 1.6;
+        for (let j = 0; j < 3; j++) d[i + j] = enc(mix(E[j], D[j], dp) * lum + sheen * (j === 2 ? 0.85 : 1)) + dither;
+        d[i + 3] = 255;
       }
       return im;
     }
@@ -166,10 +144,10 @@
 
     /** 板的正面:上沿一道倒角的光,往下暗;练习本是一叠纸边。 */
     function front(id, w, h) {
-      const T = WOOD[id], im = image(w, h), d = im.d, E = lin(T ? T.early : "#e9e6da"), A = lin(T ? T.late : "#cfcbbb");
+      const T = WOOD[id], im = image(w, h), d = im.d, E = lin(T ? T.base : "#e9e6da"), A = lin(T ? T.deep : "#cfcbbb");
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const v = y / h, u = x / w, i = (y * w + x) * 4, q = y * 0.34 + n2(x * 0.01, y) * 0.5;
-        const t = T ? 0.45 + ((n2(u * T.ring * 2.2, 0) - 0.5) * 0.5 + (n2(x * 0.8, y * 0.25) - 0.5) * 0.22) * ss(0.05, 0.3, v) : ss(0.35, 0.5, q - Math.floor(q)) * 0.8;
+        const t = T ? 0.5 : ss(0.35, 0.5, q - Math.floor(q)) * 0.8;
         const lv = (v < 0.14 ? mix(1.12, 0.6, v / 0.14) : mix(0.56, 0.36, (v - 0.14) / 0.86)) * (1.06 - 0.22 * u);
         for (let j = 0; j < 3; j++) d[i + j] = enc(mix(E[j], A[j], t) * lv);
         d[i + 3] = 255;
