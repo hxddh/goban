@@ -210,10 +210,14 @@
     global.addEventListener("resize", later);
     sync();
 
-    const chrome = document.querySelector(".chrome");
-    if (!chrome) return;
-    chrome.addEventListener("mousedown", (e) => {
+    const app = document.getElementById("app");
+    if (!app) return;
+    app.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || !root.classList.contains("mac-inset")) return;
+      // v9.0.1:顶栏可能在棋盘右边那一列,窗口顶上一条空桌面也要拖得动;棋盘上永远是下棋
+      const top = parseFloat(root.style.getPropertyValue("--inset-top")) || 0;
+      if (!e.target.closest(".chrome") && !(e.target.closest("#stage, #dock") && e.clientY <= top)) return;
+      if (e.target.closest("#board-wrap, #timeline-row")) return;
       if (e.target.closest("button, a, input, select, textarea, [role=button]")) return;
       e.preventDefault();
       global.zero.invoke("goban.windowDrag", {}).catch(() => {});

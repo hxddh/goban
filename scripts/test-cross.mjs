@@ -1086,7 +1086,7 @@ if (runShard(1)) {
         const left = [...document.querySelectorAll("#seats, #chrome-label, #clock")].filter((e) => e.offsetParent !== null)
           .map((e) => e.getBoundingClientRect());
         return { actsOut: acts.right > innerWidth + 0.5 || acts.left < 0,
-          overlap: left.some((b) => b.right > acts.left + 0.5),
+          overlap: left.some((b) => b.right > acts.left + 0.5 && b.left < acts.right - 0.5 && b.bottom > acts.top + 0.5 && b.top < acts.bottom - 0.5),
           match: document.getElementById("seats").textContent };
       });
       const tag = lang + "@" + w;
@@ -1192,7 +1192,7 @@ if (runShard(1)) {
         return {
           menuOut: [...document.querySelectorAll("#more-menu .menu-item")].filter((e) => !e.hidden && !inView(e.getBoundingClientRect())).map((e) => e.textContent.trim()),
           actsOut: !inView(acts),
-          overlap: left.some((b) => b.right > acts.left + 0.5),
+          overlap: left.some((b) => b.right > acts.left + 0.5 && b.left < acts.right - 0.5 && b.bottom > acts.top + 0.5 && b.top < acts.bottom - 0.5),
         };
       });
       const tag = Math.round(scale * 100) + "%" + lang;

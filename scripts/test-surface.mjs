@@ -339,7 +339,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       const px = (x, y) => ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
       const res = {};
       for (const [r, c] of [[7, 7], [3, 3], [11, 11], [7, 8], [3, 4], [11, 10]]) {
-        const x = g.pad + c * g.step, y = g.pad + r * g.step; let ok = 0;
+        const { x, y } = window.GobanDraw.spot(r, c, g.pad, g.step); let ok = 0; // 子的实际落点(v8.0 起略偏格点),不是格点
         for (let k = 0; k < 24; k++) {
           const a = (k / 24) * Math.PI * 2, cx = Math.cos(a), sy = Math.sin(a);
           const o = Y(px(x + cx * (rr + 3), y + sy * (rr + 3)));
@@ -1534,12 +1534,12 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       return { layers, tint: Math.max(...rgb) - Math.min(...rgb), table: Math.round(L(rgb) * 100) / 100, board: Math.round(L(g.getImageData(0, 0, 1, 1).data) * 100) / 100, blur };
     }, th);
   }
-  // 有效盘面:默认窗口里 14 格 ≥ 710px(1 倍屏格距取整:v9.0.0 是 700,现在 714),边线上的子仍完整落在盘内
+  // 有效盘面:默认窗口里 14 格 ≥ 770px(v9.0.0 是 693),边线上的子仍完整落在盘内
   await page.setViewportSize({ width: 1180, height: 860 }); await page.waitForTimeout(500);
   const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), s = c.getBoundingClientRect().width / c.width;
     return { grid: Math.round(14 * g.step * s), rim: Math.round(g.pad / g.step * 100) / 100 }; });
-  const ok = size.grid >= 710 && size.rim >= 0.52 && Object.values(out).every((o) => !o.layers.length && o.tint <= 8 && o.table < o.board && o.blur <= 24) && page.__errors.length === 0;
-  report("S25 v9.0.1 桌面不抢眼:一片素色,没有纹理和渐变 · 棋盘总比桌面亮 · 影子贴着盘脚 · 有效盘面 ≥ 710", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
+  const ok = size.grid >= 770 && size.rim >= 0.52 && Object.values(out).every((o) => !o.layers.length && o.tint <= 8 && o.table < o.board && o.blur <= 24) && page.__errors.length === 0;
+  report("S25 v9.0.1 桌面不抢眼:一片素色,没有纹理和渐变 · 棋盘总比桌面亮 · 影子贴着盘脚 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
   await page.close();
 }
 

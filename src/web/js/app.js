@@ -1788,6 +1788,8 @@
   // v3.0:DOCK_EDGE —— 坞放在棋盘旁边、棋盘不用让位时,离窗口边至少 20px。此前只留 --stage-pad(6px),
   // 1280×800 下终局卡离窗口右边 6px、1440×900 下 12px,左边却空着近 300px
   const DOCK_W = 292, DOCK_MIN = 236, DOCK_GAP = 24, DOCK_EDGE = 20, DOCK_SLIM = 236;
+  /** 右边那一列:离棋盘、离窗口边、离上下边;没有坞时最窄多少、有坞时最窄多少 */
+  const COL_GAP = 16, COL_EDGE = 12, COL_Y = 6, COL_MIN = 124, COL_DOCK = 220;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
@@ -1809,7 +1811,32 @@
     appEl.classList.toggle("dock-side", side);
     let board, shift = 0, dockH = 0, slim = dockW;
     const b0 = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * padY - tl));
-    if (side) {
+    // v9.0.1:棋盘用满窗口的高度。两侧容得下一列字时,顶栏和时间线不再各占一整行 ——
+    // 座位、按钮、坞、时间线都进棋盘右边那一列(见 styles.css #app.col);容不下(竖窗、小方窗)才照旧上下排
+    const bar = document.querySelector(".chrome");
+    const full = Math.floor(Math.min(H - 2 * COL_Y - px("--slab", 6), W - 2 * (COL_MIN + COL_GAP + COL_EDGE)));
+    const col = side && full >= b0;
+    appEl.classList.toggle("col", col);
+    if (col) {
+      board = full;
+      // 坞有内容时要宽一点:两侧够宽(默认窗口、1280×800 起)棋盘原地不动,不够才往左挪
+      const need = empty ? COL_MIN : COL_DOCK;
+      const left = parseFloat(css.getPropertyValue("--inset-left")) > 0 ? parseFloat(css.getPropertyValue("--inset-left")) + 6 : pad; // macOS 的红绿灯在左上角
+      if ((W - board) / 2 < need + COL_GAP + COL_EDGE) {
+        board = Math.min(board, W - left - COL_GAP - need - COL_EDGE);
+        const spare = W - left - board - COL_GAP - COL_EDGE;
+        shift = Math.round(W - COL_EDGE - Math.min(dockW, spare) - COL_GAP - board / 2 - W / 2);
+      }
+      const x = Math.round(W / 2 + shift + board / 2 + COL_GAP), w = Math.min(dockW, W - x - COL_EDGE);
+      const top = Math.round((H - px("--slab", 6) - board) / 2);
+      root.style.setProperty("--col-x", x + "px");
+      root.style.setProperty("--col-w", w + "px");
+      appEl.classList.toggle("narrow", w < 200); // 一行排不下四个按钮:两行两列
+      root.style.setProperty("--col-top", top + "px");
+      const under = top + bar.offsetHeight + 18;
+      dock.style.left = x + "px"; dock.style.top = under + "px"; dock.style.width = w + "px";
+      dock.style.maxHeight = Math.max(80, top + board - under - document.getElementById("timeline-row").offsetHeight - 12) + "px";
+    } else if (side) {
       board = b0;
       if (!empty) {
         // 两侧空白放得下一张不窄于 240 的卡片,棋盘就原地不动(1280×800 空 250);放不下才让棋盘让位
@@ -1858,12 +1885,14 @@
     requestAnimationFrame(tick);
   }
   if (typeof ResizeObserver !== "undefined") {
-    let lastDockH = -1;
-    new ResizeObserver(() => {
+    let lastDockH = "";
+    const watch = new ResizeObserver(() => {
       const d = document.getElementById("dock");
-      const h = d ? Math.ceil(d.getBoundingClientRect().height) : 0;
+      const h = (d ? Math.ceil(d.getBoundingClientRect().height) : 0) + "/" + document.querySelector(".chrome").offsetHeight;
       if (h !== lastDockH) { lastDockH = h; layoutDock(); }
-    }).observe(document.getElementById("dock"));
+    });
+    watch.observe(document.getElementById("dock"));
+    watch.observe(document.querySelector(".chrome")); // 按钮折成两行时,坞跟着往下让
   }
   function cellAt(x, y) { return Draw.cellAt(x, y); }
   function draw() { Draw.draw(); }

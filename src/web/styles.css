@@ -239,6 +239,28 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .review-curve { flex: 1; min-width: 0; height: 100%; cursor: ew-resize; touch-action: none; }
 #app:not(.reviewing) .review-curve, #app.reviewing #timeline { display: none; }
 
+/* ---- 棋盘用满高度时(v9.0.1):字都在棋盘右边一列 —— 座位、按钮、坞,时间线压底。位置由 layoutDock 给 ---- */
+#app.col .stage { padding: 0 var(--stage-pad) var(--slab); }
+#app.col .chrome {
+  inset: var(--col-top) auto auto calc(var(--col-x) - 10px); width: calc(var(--col-w) + 10px); height: auto;
+  flex-direction: column; align-items: stretch; gap: 14px; padding: 6px 0 0 10px;
+  transition: left var(--dur-panel) var(--ease);
+}
+#app.col .chrome .spacer { display: none; }
+#app.col .seats { flex-direction: column; align-items: flex-start; gap: 18px; padding-left: 2px; }
+#app.col .chrome-actions { flex-wrap: wrap; margin-left: -10px; }
+#app.col.narrow .chrome-actions { display: grid; grid-template-columns: max-content max-content; }
+#app.col.narrow .chrome-actions .icon-btn { justify-self: start; }
+#app.col .chrome .tool-btn { padding: 0 10px; }
+#app.col .timeline {
+  position: absolute; left: calc(var(--col-x) - var(--board-shift, 0px)); width: var(--col-w); height: auto;
+  bottom: calc(var(--col-top) + var(--slab)); padding: 0;
+  flex-direction: column-reverse; align-items: stretch; gap: 2px;
+  transition: left var(--dur-panel) var(--ease), opacity var(--dur-ui) var(--ease);
+}
+#app.col .timeline input[type="range"], #app.col .review-curve { flex: none; width: 100%; }
+#app.col .review-curve { height: 64px; }
+
 /* ---- 坞:写在棋盘旁边桌面上的字。五种内容一个版式 ---- */
 .dock {
   position: absolute; left: 50%; bottom: var(--stage-pad); z-index: 20;
