@@ -1013,7 +1013,7 @@ const Practice = ctx.GobanPractice;
     const bads = [...cssNo.matchAll(/--bad:\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => m[1]);
     assert(bads.length === 4, "四套主题都定义了 --bad(找到 " + bads.length + ")");
     // 曲线面板实测合成背景(浏览器里量的,见 v1.56 说明):
-    const panels = { wood: "#262a27", night: "#12161a", day: "#d3d8d4", notebook: "#c9ced6" }; // v6:朱点外有一圈桌面色(--bg)
+    const panels = { wood: "#272826", night: "#171614", day: "#b8bab5", notebook: "#c6c9c9" }; // v6:朱点外有一圈桌面色(--bg)
     const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lm = ([r, g, b]) => {
       const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };

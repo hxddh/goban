@@ -339,7 +339,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       const px = (x, y) => ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
       const res = {};
       for (const [r, c] of [[7, 7], [3, 3], [11, 11], [7, 8], [3, 4], [11, 10]]) {
-        const x = g.pad + c * g.step, y = g.pad + r * g.step; let ok = 0;
+        const { x, y } = window.GobanDraw.spot(r, c, g.pad, g.step); let ok = 0; // 子的实际落点(v8.0 起略偏格点),不是格点
         for (let k = 0; k < 24; k++) {
           const a = (k / 24) * Math.PI * 2, cx = Math.cos(a), sy = Math.sin(a);
           const o = Y(px(x + cx * (rr + 3), y + sy * (rr + 3)));
@@ -1512,6 +1512,34 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     out.shift.w >= 1000 && out.shift.mean < 4 && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
   report("S24 v8.0 一副真的棋:按下拿起、松手落下、拖开或 Esc 收回 · 黑白对盘面都立得住 · 小样换精图不变样 · 顶栏同款棋子", ok,
     JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  await page.close();
+}
+
+// ---- S25. v9.0.1 桌面不抢眼 ----
+// 棋盘外只有一片素色:没有纹理、没有渐变;棋盘始终是画面里更亮的那一块;盘的影子不往外铺。
+{
+  const page = await newPage();
+  await toPvp(page);
+  const out = {};
+  for (const th of ["wood", "night", "day", "notebook"]) {
+    await page.evaluate((t) => document.querySelector('#theme-seg [data-theme="' + t + '"]').click(), th);
+    await page.waitForTimeout(150);
+    out[th] = await page.evaluate((t) => {
+      const L = (d) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(d[0]) + 0.7152 * f(d[1]) + 0.0722 * f(d[2]); };
+      const cs = getComputedStyle(document.body), rgb = cs.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+      const c = document.createElement("canvas"); c.width = c.height = 1; const g = c.getContext("2d"); g.drawImage(window.GobanBake.draft(t), 0, 0, 1, 1);
+      // 桌面与棋盘之间的每一层都不许再铺东西
+      const layers = []; for (let e = document.getElementById("board"); e && e !== document.documentElement; e = e.parentElement) if (e.id !== "board" && getComputedStyle(e).backgroundImage !== "none") layers.push(e.id || e.tagName);
+      const blur = Math.max(...[...document.querySelectorAll("#app *")].filter((e) => e.contains(document.getElementById("board"))).flatMap((e) => (getComputedStyle(e).boxShadow.replace(/rgba?\([^)]*\)/g, "").split(",").map((x) => parseFloat(x.trim().split(/\s+/)[2]) || 0))), 0);
+      return { layers, tint: Math.max(...rgb) - Math.min(...rgb), table: Math.round(L(rgb) * 100) / 100, board: Math.round(L(g.getImageData(0, 0, 1, 1).data) * 100) / 100, blur };
+    }, th);
+  }
+  // 有效盘面:默认窗口里 14 格 ≥ 770px(v9.0.0 是 693),边线上的子仍完整落在盘内
+  await page.setViewportSize({ width: 1180, height: 860 }); await page.waitForTimeout(500);
+  const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), s = c.getBoundingClientRect().width / c.width;
+    return { grid: Math.round(14 * g.step * s), rim: Math.round(g.pad / g.step * 100) / 100 }; });
+  const ok = size.grid >= 770 && size.rim >= 0.52 && Object.values(out).every((o) => !o.layers.length && o.tint <= 8 && o.table < o.board && o.blur <= 24) && page.__errors.length === 0;
+  report("S25 v9.0.1 桌面不抢眼:一片素色,没有纹理和渐变 · 棋盘总比桌面亮 · 影子贴着盘脚 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
   await page.close();
 }
 
