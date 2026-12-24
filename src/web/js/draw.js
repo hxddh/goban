@@ -224,7 +224,7 @@
    * 30 条线全落在半像素上,正是 v1.35 在主棋盘上修掉的那个缺陷。
    */
   function pitchFor(w) {
-    const step = Math.max(1, Math.round((w - 2 * (w * 0.045)) / (SIZE - 1)));
+    const step = Math.max(1, Math.round((w - 2 * (w * 0.037)) / (SIZE - 1)));
     const pad = Math.round((w - step * (SIZE - 1)) / 2);
     return { pad, step, w };
   }

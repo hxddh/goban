@@ -1787,7 +1787,7 @@
    */
   // v3.0:DOCK_EDGE —— 坞放在棋盘旁边、棋盘不用让位时,离窗口边至少 20px。此前只留 --stage-pad(6px),
   // 1280×800 下终局卡离窗口右边 6px、1440×900 下 12px,左边却空着近 300px
-  const DOCK_W = 292, DOCK_MIN = 236, DOCK_GAP = 28, DOCK_EDGE = 20, DOCK_SLIM = 236;
+  const DOCK_W = 292, DOCK_MIN = 236, DOCK_GAP = 24, DOCK_EDGE = 20, DOCK_SLIM = 236;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
@@ -3017,7 +3017,6 @@
   resizeCanvas();
   Draw.paintFittings(themeId);
   Draw.onMaterial(() => { Draw.paintFittings(themeId); Practice.redraw(); });
-  if (window.GobanBake) window.GobanBake.weave((url) => document.documentElement.style.setProperty("--weave", "url(" + url + ")"));
   sync();
   layoutDock();
   saveSettings();

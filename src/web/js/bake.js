@@ -8,7 +8,6 @@
  *   stone(s, v, id)    → canvas  一颗子,半径 STONE_PX,居中;v 是第几颗(纹理不同)
  *   shadow(id)         → canvas  子的影,同一套尺寸
  *   front(id, w, h)    → canvas  板的正面
- *   weave(cb)          → 桌布的贴图(可平铺、半透明)的 URL
  *   onReady(fn)        精图到了,叫画家重画
  *
  * @module bake
@@ -155,19 +154,7 @@
       return im;
     }
 
-    /** 桌布:细麻的经纬,只有明暗(黑白半透明),铺在任何一套主题的桌色上;四边接得上。 */
-    function weave(w) {
-      const im = image(w, w), d = im.d, a = Math.round(w * 0.35), b = Math.round(w * 0.0156), t2 = Math.round(w * 0.5), t3 = Math.round(w * 0.03);
-      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
-        const u = x / w, v = y / w, over = ((x >> 1) + (y >> 1)) & 1;
-        const thread = over ? Math.sin(x * Math.PI / 2 + n2(u * t2, v * t3, t2, t3) * 2.4) : Math.sin(y * Math.PI / 2 + n2(u * t3, v * t2, t3, t2) * 2.4);
-        const t = thread * 0.05 + (n2(u * a, v * b, a, b) - 0.5) * 0.08 + (n2(u * b, v * a, b, a) - 0.5) * 0.08;
-        const i = (y * w + x) * 4, c = t > 0 ? 255 : 0;
-        d[i] = d[i + 1] = d[i + 2] = c; d[i + 3] = Math.min(255, Math.abs(t) * (t > 0 ? 70 : 170));
-      }
-      return im;
-    }
-    return { board: board, stone: stone, shadow: shadow, front: front, weave: weave };
+    return { board: board, stone: stone, shadow: shadow, front: front };
   };
 
   /** 每色几种纹理;盘上的点按坐标轮着用 */
@@ -266,14 +253,8 @@
     stone: stone,
     shadow: (id, lifted) => now("shadow|" + id + (lifted ? "|up" : ""), "shadow", [STONE_PX, id, lifted ? 1 : 0]),
     front: (id, w, h) => now(["front", id, w, h].join("|"), "front", [id, w, h]),
-    weave: (cb) => {
-      const key = "weave", hand = () => { cache.get(key).toBlob((b) => { if (b) cb(URL.createObjectURL(b)); }); };
-      if (cache.has(key)) { hand(); return; }
-      weaveCb = hand; ask(key, "weave", [512]);
-    },
-    onReady: (fn) => { ready = (key) => { if (key === "weave") { if (weaveCb) weaveCb(); } else fn(key); }; },
+    onReady: (fn) => { ready = fn; },
     /** 还有没有在路上的(闸门用) */
     pending: () => waiting.size + queue.length,
   };
-  let weaveCb = null;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1515,6 +1515,34 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.close();
 }
 
+// ---- S25. v9.0.1 桌面不抢眼 ----
+// 棋盘外只有一片素色:没有纹理、没有渐变;棋盘始终是画面里更亮的那一块;盘的影子不往外铺。
+{
+  const page = await newPage();
+  await toPvp(page);
+  const out = {};
+  for (const th of ["wood", "night", "day", "notebook"]) {
+    await page.evaluate((t) => document.querySelector('#theme-seg [data-theme="' + t + '"]').click(), th);
+    await page.waitForTimeout(150);
+    out[th] = await page.evaluate((t) => {
+      const L = (d) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(d[0]) + 0.7152 * f(d[1]) + 0.0722 * f(d[2]); };
+      const cs = getComputedStyle(document.body), rgb = cs.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+      const c = document.createElement("canvas"); c.width = c.height = 1; const g = c.getContext("2d"); g.drawImage(window.GobanBake.draft(t), 0, 0, 1, 1);
+      // 桌面与棋盘之间的每一层都不许再铺东西
+      const layers = []; for (let e = document.getElementById("board"); e && e !== document.documentElement; e = e.parentElement) if (e.id !== "board" && getComputedStyle(e).backgroundImage !== "none") layers.push(e.id || e.tagName);
+      const blur = Math.max(...[...document.querySelectorAll("#app *")].filter((e) => e.contains(document.getElementById("board"))).flatMap((e) => (getComputedStyle(e).boxShadow.replace(/rgba?\([^)]*\)/g, "").split(",").map((x) => parseFloat(x.trim().split(/\s+/)[2]) || 0))), 0);
+      return { layers, tint: Math.max(...rgb) - Math.min(...rgb), table: Math.round(L(rgb) * 100) / 100, board: Math.round(L(g.getImageData(0, 0, 1, 1).data) * 100) / 100, blur };
+    }, th);
+  }
+  // 有效盘面:默认窗口里 14 格 ≥ 710px(1 倍屏格距取整:v9.0.0 是 700,现在 714),边线上的子仍完整落在盘内
+  await page.setViewportSize({ width: 1180, height: 860 }); await page.waitForTimeout(500);
+  const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), s = c.getBoundingClientRect().width / c.width;
+    return { grid: Math.round(14 * g.step * s), rim: Math.round(g.pad / g.step * 100) / 100 }; });
+  const ok = size.grid >= 710 && size.rim >= 0.52 && Object.values(out).every((o) => !o.layers.length && o.tint <= 8 && o.table < o.board && o.blur <= 24) && page.__errors.length === 0;
+  report("S25 v9.0.1 桌面不抢眼:一片素色,没有纹理和渐变 · 棋盘总比桌面亮 · 影子贴着盘脚 · 有效盘面 ≥ 710", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
+  await page.close();
+}
+
 await browser.close();
 server.close();
 fs.rmSync(WORKER_SRC_DIR, { recursive: true, force: true });

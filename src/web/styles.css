@@ -5,7 +5,7 @@
  * 只有浮在桌面之上的东西 —— 菜单、新局、设置、确认、提示条 —— 才有「面」。
  *
  * 三层 token,颜色只许写在这里:
- *   桌面  --table-hi / --bg / --table-lo   灯从左上来
+ *   桌面  --bg   一整片素色:不要纹理、不要渐变,别跟棋盘抢眼(v9.0.1)
  *   面    --panel  --panel-border  --seg*
  *   墨    --text  --muted  --bad(朱)       朱是唯一的彩色:轮到谁、最后一手、失着
  * 主按钮是墨,不是彩色。
@@ -19,7 +19,7 @@
 }
 
 :root, [data-theme="wood"] {
-  --table-hi: #3b413c; --bg: #262a27; --table-lo: #191c1a;
+  --bg: #272826;
   --panel: #2c312d; --panel-border: rgba(236,234,222,.12);
   --seg: rgba(236,234,222,.08); --seg-on: #eceade; --seg-fg: #20241f;
   --text: #eceade; --muted: #aab0a6; --accent: #d9c29a; --accent-text: #d9c29a;
@@ -29,7 +29,7 @@
   --cast: 0,0,0; --cast-a: .42;
 }
 [data-theme="night"] {
-  --table-hi: #26231f; --bg: #171513; --table-lo: #0d0c0b;
+  --bg: #171614;
   --panel: #211e1a; --panel-border: rgba(232,224,210,.10);
   --seg: rgba(232,224,210,.07); --seg-on: #e8e0d3; --seg-fg: #191613;
   --text: #e8e0d3; --muted: #a89f92; --accent: #cfae7c; --accent-text: #cfae7c;
@@ -39,17 +39,17 @@
   --cast: 0,0,0; --cast-a: .5;
 }
 [data-theme="day"] {
-  --table-hi: #e6eae6; --bg: #d3d8d4; --table-lo: #bcc3be;
+  --bg: #b8bab5;
   --panel: #eef1ee; --panel-border: rgba(30,40,34,.12);
   --seg: rgba(30,40,34,.08); --seg-on: #1f2622; --seg-fg: #f3f5f2;
-  --text: #1f2622; --muted: #47524c; --accent: #6b4d22; --accent-text: #5c411b;
+  --text: #1f2622; --muted: #3c4640; --accent: #6b4d22; --accent-text: #5c411b;
   --win: #1f2622; --bad: #9c2f18; --good: #1d5b39;
   --hover: rgba(30,40,34,.08); --card-border: rgba(30,40,34,.24);
   --sw-board: #e6cd9f; --sw-line: rgba(107,83,68,.6);
   --cast: 44,54,48; --cast-a: .26;
 }
 [data-theme="notebook"] {
-  --table-hi: #dde1e8; --bg: #c9ced6; --table-lo: #b1b8c3;
+  --bg: #c6c9c9;
   --panel: #edf0f4; --panel-border: rgba(30,40,60,.12);
   --seg: rgba(30,40,60,.08); --seg-on: #222a38; --seg-fg: #fff;
   --text: #222a38; --muted: #434d5e; --accent: #2f5a8a; --accent-text: #274c76;
@@ -67,8 +67,8 @@
   --lh-tight: 1.2; --lh-ui: 1.35; --lh-text: 1.65;
 
   /* 尺寸 */
-  --chrome-h: 48px; --stage-pad: 12px; --stage-y: 3px; --tl-h: 44px; --dock-h: 0px;
-  --slab: 10px;           /* 棋盘露出来的厚度 */
+  --chrome-h: 40px; --stage-pad: 12px; --stage-y: 2px; --tl-h: 38px; --dock-h: 0px;
+  --slab: 6px;            /* 棋盘露出来的厚度 */
   --ctl-h: 34px; --btn-h: 38px;
   --radius-xs: 3px; --radius-sm: 7px; --radius-md: 9px; --radius-lg: 14px;
   --hair: 1px;
@@ -83,16 +83,15 @@
   /* 用到各主题自己的 --cast / --edge,所以跟着 [data-theme] 重新算一遍 */
   --shadow-1: 0 1px 2px rgba(var(--cast),.16), 0 8px 20px rgba(var(--cast),.18);
   --shadow-2: 0 2px 4px rgba(var(--cast),.14), 0 24px 60px rgba(var(--cast),calc(var(--cast-a) * 1.1));
-  /* 棋盘的正面是画出来的(#board-front);这里是它贴着桌面的一道暗 → 向右下拖开的影子 */
+  /* 棋盘的正面是画出来的(#board-front);这里是它贴着桌面的一道暗,再加一圈很近的影子;不往外铺(v9.0.1) */
   --board-shadow:
     0 calc(var(--slab) + 3px) 5px rgba(var(--cast),calc(var(--cast-a) * 1.1)),
-    6px calc(var(--slab) * 2.5) 34px rgba(var(--cast),var(--cast-a)),
-    14px calc(var(--slab) * 5) 90px rgba(var(--cast),calc(var(--cast-a) * .8));
+    2px calc(var(--slab) + 6px) 18px rgba(var(--cast),calc(var(--cast-a) * .7));
 }
 @media (min-resolution: 2dppx) { :root { --hair: .5px; } }
 /* 小窗口:留白和厚度还给棋盘 */
 @media (max-height: 700px), (max-width: 640px) {
-  :root { --chrome-h: 42px; --stage-pad: 8px; --stage-y: 2px; --tl-h: 38px; --slab: 7px; }
+  :root { --chrome-h: 38px; --stage-pad: 8px; --stage-y: 1px; --tl-h: 35px; --slab: 5px; }
 }
 
 /* ---- 底 ---- */
@@ -100,7 +99,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
 body {
-  background: var(--weave, none) 0 0 / 256px, var(--bg) radial-gradient(120% 95% at 22% 0%, var(--table-hi), var(--bg) 52%, var(--table-lo));
+  background: var(--bg);
   color: var(--text);
   font: 400 var(--fs-ui)/var(--lh-ui) -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
@@ -150,7 +149,7 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
   pointer-events: none;
 }
 .chrome > * { pointer-events: auto; }
-html.mac-inset { --chrome-h: max(48px, var(--inset-top, 0px)); }
+html.mac-inset { --chrome-h: max(40px, var(--inset-top, 0px)); }
 html.mac-inset .chrome { pointer-events: auto; cursor: default; padding-left: calc(var(--inset-left, 0px) + 12px); }
 .chrome-label { font-weight: 500; }
 .chrome-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
@@ -216,7 +215,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .practice-board { position: absolute; inset: 0; cursor: crosshair; }
 .timeline {
   flex-shrink: 0; width: var(--board-size, 100%); height: var(--tl-h);
-  padding-top: calc(var(--slab) + 2px); /* 让开棋盘的厚度 */
+  padding-top: calc(var(--slab) + 1px); /* 让开棋盘的厚度 */
   display: flex; align-items: center; gap: 14px;
   transition: width var(--dur-panel) var(--ease), opacity var(--dur-ui) var(--ease);
 }

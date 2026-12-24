@@ -2226,7 +2226,9 @@ if (runShard(2)) {
     // 坑四:覆盖数太少 = 闸门什么都没测
     // v6:桌面是一层渐变,写在桌面上的字改走取像素那一路 —— 覆盖数两路一起算
     if (c.checked + px.length < 80) bad.push(th + ": 只算了 " + (c.checked + px.length) + " 个文字元素，覆盖太少，这条闸门等于没测");
-    if (px.length < 3) bad.push(th + ": 渐变上只量到 " + px.length + " 个，取像素那一路没生效");
+    // v9.0.1:桌面是素色了,字都能直接算;哪天桌面又铺了东西,取像素那一路就必须生效
+    const laid = await page.evaluate(() => getComputedStyle(document.body).backgroundImage !== "none");
+    if (laid && px.length < 3) bad.push(th + ": 渐变上只量到 " + px.length + " 个，取像素那一路没生效");
     for (const x of c.out) bad.push(th + ": 「" + x.文本 + "」(" + x.元素 + ") 对比度 " + x.比值 + " < " + x.需要);
     for (const x of pxBad) bad.push(th + ": 渐变上「" + x.文本 + "」(" + x.元素 + ") 对比度 " + x.比值 + " < " + x.需要);
   }
