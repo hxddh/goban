@@ -1186,7 +1186,9 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     const page = await newPage();
     const click = clicker(page);
     await toPvp(page);
-    await click(7, 3); await page.waitForTimeout(400);
+    await click(7, 3);
+    // v8.0:精图到了会重画一次,那不是落子引起的;等它到齐再数
+    await page.waitForFunction(() => window.GobanBake.pending() === 0, null, { timeout: 60000 }); await page.waitForTimeout(400);
     out.repaints = await page.evaluate(async () => {
       // v6:底板有缓存,数渐变已经数不出整盘重画;改数静态层的重画次数
       const n0 = window.GobanDraw.basePaints();

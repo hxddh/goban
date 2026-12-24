@@ -100,12 +100,13 @@
     _model = modelFn;
     observeSize(canvas);
     if (!Bake) return;
-    // 精图从后台线程一张张到:攒一攒再整盘重画一次,画面只是变清楚
+    // 精图从后台线程一张张到:盘面到了重画一次,棋子等到齐了再重画一次 —— 慢机器上也不会一张一画
     let t = 0;
-    Bake.onReady(() => {
+    Bake.onReady((key) => {
+      if (/^board/.test(key)) _bareKey = ""; else if (Bake.pending()) return;
       if (t) return;
       t = setTimeout(() => {
-        t = 0; _stamps.clear(); _bareKey = ""; baseSig = "";
+        t = 0; _stamps.clear(); baseSig = "";
         draw();
         if (_onMaterial) _onMaterial();
       }, 90);
