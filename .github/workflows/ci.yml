@@ -116,3 +116,9 @@ jobs:
         run: node scripts/bench-novice.mjs --gate --games=120
       - name: novice ruler (renju)
         run: node scripts/bench-novice.mjs --gate --games=120 --rule=renju
+      # v9.0:三手交换补上;输了爱悔棋、看着要输就开新局的人也要五五开
+      - name: novice ruler (swap2, undo, quit)
+        run: |
+          node scripts/bench-novice.mjs --gate --games=320 --rule=swap2
+          node scripts/bench-novice.mjs --gate --games=80 --habit=undo
+          node scripts/bench-novice.mjs --gate --games=80 --habit=quit
