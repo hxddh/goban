@@ -1,7 +1,7 @@
 /**
  * Web Worker tail: C3 engine dispatch.
  *
- * Normally this file is CONCATENATED after core.js + ai-util.js + kernel.js + ai3.js into a
+ * Normally this file is CONCATENATED after core.js + ai-util.js + kernel.js + net.js + ai3.js into a
  * Blob worker (see engine.js initWorker) — WKWebView cannot load worker
  * scripts through the zero:// custom-scheme handler, so classic
  * `new Worker(url)` + importScripts never worked in the packaged app.
@@ -11,7 +11,7 @@
 /* global GobanAiUtil, GobanAi3, GobanTier */
 if (!self.GobanAi3 && typeof importScripts === "function") {
   try {
-    importScripts("core.js", "ai-util.js", "kernel.js", "ai3.js");
+    importScripts("core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js");
   } catch (e) {
     self.postMessage({ type: "error", error: String(e && e.message ? e.message : e) });
   }

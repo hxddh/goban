@@ -19,7 +19,7 @@ ctx.globalThis = ctx;
 ctx.window = ctx;
 vm.createContext(ctx);
 // C1(ai.js)与 C2(ai2.js)不随应用发布,放在 scripts/reference 里当参照对手
-for (const f of ["core.js", "ai-util.js", "ai.js", "ai2.js", "kernel.js", "ai3.js"]) {
+for (const f of ["core.js", "ai-util.js", "ai.js", "ai2.js", "kernel.js", "net.js", "ai3.js"]) {
   const dir = f === "ai.js" || f === "ai2.js" ? "scripts/reference" : "src/web/js";
   vm.runInContext(
     fs.readFileSync(path.join(root, dir, f), "utf8"),

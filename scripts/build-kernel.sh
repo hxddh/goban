@@ -10,6 +10,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ZIG="${ZIG:-zig}"
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-"$ZIG" cc -target wasm32-freestanding -mcpu=baseline -O2 -fwrapv -fno-sanitize=all -nostdlib \
-  -Wl,--no-entry -Wl,--strip-all -Wl,-z,stack-size=1048576 -o "$tmp/kernel.wasm" src/engine/kernel.c
-node scripts/gen-kernel.mjs "$tmp/kernel.wasm" "${1:-}"
+# 两份:带 SIMD 的(评估网络那一层用),和不带的(老系统)。整数运算,结果逐位相同
+for v in baseline baseline+simd128; do
+  "$ZIG" cc -target wasm32-freestanding -mcpu=$v -O2 -fno-vectorize -fno-slp-vectorize -fwrapv -fno-sanitize=all -nostdlib \
+    -Wl,--no-entry -Wl,--strip-all -Wl,-z,stack-size=1048576 -o "$tmp/$v.wasm" src/engine/kernel.c
+done
+node scripts/gen-kernel.mjs "$tmp/baseline+simd128.wasm" "$tmp/baseline.wasm" "${1:-}"

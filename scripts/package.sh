@@ -42,6 +42,7 @@ test ! -f frontend/dist/js/ai.js
 test ! -f frontend/dist/js/ai2.js
 test -f frontend/dist/js/ai-util.js
 test -f frontend/dist/js/kernel.js
+test -f frontend/dist/js/net.js
 test -f frontend/dist/js/ai3.js
 test -f frontend/dist/js/ai-worker.js
 test -f frontend/dist/js/worker-src.js

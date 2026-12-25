@@ -10,6 +10,9 @@
  *
  * 编译:scripts/build-kernel.sh(zig 0.16 自带的 clang),产物是 src/web/js/kernel.js。
  */
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+#endif
 #include <stdint.h>
 
 #define API(name) __attribute__((export_name(#name)))
@@ -39,12 +42,22 @@ static i32 score[2 * N], cnt[2 * NP4], sum[2], history[2 * N];
 static int16_t killers[MAX_PLY * 2];
 /* ---- 标量:每次调用前由 ai3.js 写入,调用后读回 ---- */
 static struct {
-  i32 renju, h1, h2, nodes, nodeCap, aborted, vcfNodes, vtGen, vctNodes, vctCap, vctGen, ttGen, sharp, stones, w0, w1, w2;
+  i32 renju, h1, h2, nodes, nodeCap, aborted, vcfNodes, vtGen, vctNodes, vctCap, vctGen, ttGen, sharp, stones, w0, w1, w2, net;
 } S;
 static double T[2]; /* deadline, vctDeadline */
 
+/* ---- 评估网络(见 docs/REVIEW-v11.0.md)----
+ * 每个空点按「四个方向的棋型组合」归成 715 类,有子的点算第 0 类,每类对轮到的一方 / 对方各有一个 16 维的向量;
+ * 全盘求和、截到 ±4,过一层 16 个单元,得到胜负的对数几率。权重由 ai3.js 从 net.js 填进来 */
+#define NK 16
+#define NCLS 716
+static struct { int16_t l[NK][2 * NK], o[NK]; i32 lb[NK], ob, scale, pad[6]; int16_t emb[NCLS][2][NK]; } W __attribute__((aligned(64)));
+
 static i32 MIX[10000]; /* 四个方向的棋型 → 分值 << 4 | 组合型 */
-static uint16_t key[2 * N]; /* 上表的下标:四个方向的棋型写成四位十进制 */
+#define NW 57 /* 一方的下标占几个 64 位字(228 格,末三格空着) */
+#define KS (NW * 4)
+static uint16_t key[2 * KS] __attribute__((aligned(8))); /* 上表的下标:四个方向的棋型写成四位十进制。最高位 = 有子 */
+#define K_STONE 0x8000
 static const i32 KW[4] = {1000, 100, 10, 1};
 static int16_t NB[N * 4 * 8];
 static uint16_t code[2 * N * 4];
@@ -52,7 +65,7 @@ static const i32 P3[8] = {1, 3, 9, 27, 81, 243, 729, 2187};
 static const int DR[4] = {0, 1, 1, 1}, DC[4] = {1, 0, 1, -1};
 
 API(ptr) void *ptr(int k) {
-  void *a[] = {PAT, P4OF, VAL, COMBO, zob, bd, pat, p4, forb, score, cnt, sum, history, killers, &S, T};
+  void *a[] = {PAT, P4OF, VAL, COMBO, zob, bd, pat, p4, forb, score, cnt, sum, history, killers, &S, T, &W};
   return a[k];
 }
 
@@ -182,13 +195,15 @@ static int blackForbidden(int cell, const u8 *a) {
   return v;
 }
 
+API(netSize) int netSize(void) { return sizeof W; }
+
 /* ---- 棋型的增减 ---- */
 static inline void cellOut(int c) {
   sum[0] -= score[c]; cnt[p4[c]]--;
   sum[1] -= score[N + c]; cnt[NP4 + p4[N + c]]--;
 }
 static inline void sideIn(int s, int c) {
-  const int i = s * N + c, x = MIX[key[i]], q = x & 15, v = x >> 4;
+  const int i = s * N + c, x = MIX[key[s * KS + c]], q = x & 15, v = x >> 4;
   p4[i] = (u8)q; score[i] = v; sum[s] += v; cnt[s * NP4 + q]++;
 }
 static void blackInRenju(int c) {
@@ -256,9 +271,9 @@ API(reset) void reset(void) {
       }
       code[(s * N + c) * 4 + d] = (uint16_t)v;
       if (!bd[c]) pat[(s * N + c) * 4 + d] = PAT[v];
-      sumk += pat[(s * N + c) * 4 + d] * KW[d]; key[s * N + c] = (uint16_t)sumk;
+      sumk += pat[(s * N + c) * 4 + d] * KW[d]; key[s * KS + c] = (uint16_t)sumk;
     }
-    if (bd[c]) { p4[c] = p4[N + c] = 0; score[c] = score[N + c] = 0; }
+    if (bd[c]) { key[c] |= K_STONE; key[KS + c] |= K_STONE; p4[c] = p4[N + c] = 0; score[c] = score[N + c] = 0; }
     else cellIn(c);
   }
 }
@@ -268,7 +283,7 @@ API(make) void make(int cell, int color) {
   save(cell, -1);
   cellOut(cell);
   p4[cell] = p4[N + cell] = 0; score[cell] = score[N + cell] = 0;
-  bd[cell] = (int8_t)color;
+  bd[cell] = (int8_t)color; key[cell] |= K_STONE; key[KS + cell] |= K_STONE;
   S.stones++; S.nodes++;
   const int renju = S.renju, w0 = color == 1 ? 1 : 2, w1 = 3 - w0;
   i32 st = 0;
@@ -285,7 +300,7 @@ API(make) void make(int cell, int color) {
       u = save(n, d);
       u->k = (u8)k; u->a = pat[i]; u->b = pat[j];
       cellOut(n);
-      key[n] += (uint16_t)((a - pat[i]) * KW[d]); key[N + n] += (uint16_t)((b - pat[j]) * KW[d]);
+      key[n] += (uint16_t)((a - pat[i]) * KW[d]); key[KS + n] += (uint16_t)((b - pat[j]) * KW[d]);
       pat[i] = a; pat[j] = b;
       cellIn(n);
       if (renju) seen[n] = st;
@@ -314,7 +329,7 @@ API(make) void make(int cell, int color) {
 API(unmake) void unmake(int cell) {
   const int color = bd[cell], w0 = color == 1 ? 1 : 2, w1 = 3 - w0, renju = S.renju;
   if (renju) fhXor(cell, color);
-  bd[cell] = 0;
+  bd[cell] = 0; key[cell] &= ~K_STONE; key[KS + cell] &= ~K_STONE;
   S.stones--;
   const int start = FR[--fsp].at;
   while (usp > start) {
@@ -325,7 +340,7 @@ API(unmake) void unmake(int cell) {
         const int i = c * 4 + d, j = i + N * 4, m = P3[7 - u->k];
         code[i] -= (uint16_t)(w0 * m); code[j] -= (uint16_t)(w1 * m);
         if (u->same) continue;
-        key[c] += (uint16_t)((u->a - pat[i]) * KW[d]); key[N + c] += (uint16_t)((u->b - pat[j]) * KW[d]);
+        key[c] += (uint16_t)((u->a - pat[i]) * KW[d]); key[KS + c] += (uint16_t)((u->b - pat[j]) * KW[d]);
         pat[i] = u->a; pat[j] = u->b;
       }
       cnt[p4[c]]--; cnt[NP4 + p4[N + c]]--;
@@ -516,7 +531,110 @@ API(vct) int vct(int me, int depth) {
 enum { EXACT, LOWER, UPPER };
 static struct { i32 k, v, s; } tt[1 << TT_BITS]; /* v: 深度 8 · 类别 2 · 手+1 9 · 代 8 */
 
-static inline i32 evaluate(int me) {
+static uint16_t clsOf[10000], snap[2 * KS] __attribute__((aligned(8))); /* 空点的下标 → 类;上次累加时每个点的下标 */
+static inline int cls(uint16_t x) { return x & K_STONE ? 0 : clsOf[x]; }
+/* acc[哪一方][当作轮到方 / 对方]:这一方所有空点的向量和 */
+#ifdef __wasm_simd128__
+static int16_t acc[2][2][NK] __attribute__((aligned(16)));
+#else
+static int64_t emb4[NCLS][2][NK / 4], acc[2][2][NK / 4]; /* 四个 16 位数当一个 64 位整数加减:和不溢出就能原样拆回来 */
+#endif
+API(loadNet) void loadNet(void) {
+  int n = 0;
+  for (int i = 0; i < 10000; i++) {
+    int d[4] = {i / 1000, i / 100 % 10, i / 10 % 10, i % 10};
+    for (int a = 0; a < 3; a++) for (int b = a + 1; b < 4; b++) if (d[b] < d[a]) { const int t = d[a]; d[a] = d[b]; d[b] = t; }
+    const int m = d[0] * 1000 + d[1] * 100 + d[2] * 10 + d[3];
+    clsOf[i] = (uint16_t)(m == i ? ++n : clsOf[m]);
+  }
+  for (int i = 0; i < 2 * KS; i++) snap[i] = i % KS < N ? K_STONE : 0;
+#ifdef __wasm_simd128__
+  for (int s = 0; s < 2; s++) for (int r = 0; r < 2; r++) for (int j = 0; j < NK; j++) acc[s][r][j] = (int16_t)(W.emb[0][r][j] * N);
+#else
+  for (int k = 0; k < NCLS; k++) for (int r = 0; r < 2; r++) for (int j = 0; j < NK / 4; j++) {
+    int64_t v = 0;
+    for (int b = 3; b >= 0; b--) v = v * 65536 + W.emb[k][r][j * 4 + b];
+    emb4[k][r][j] = v;
+  }
+  for (int s = 0; s < 2; s++) for (int r = 0; r < 2; r++) for (int j = 0; j < NK / 4; j++) acc[s][r][j] = emb4[0][r][j] * N;
+#endif
+}
+#ifdef __wasm_simd128__
+typedef int16_t Acc[2][2][NK];
+#else
+typedef int64_t Acc[2][2][NK / 4];
+#endif
+/* keep:把累加值推进到这个局面(里层节点);叶子只在副本上算 —— 兄弟叶子都从父节点出发,各改各的二十来个点 */
+static i32 netEval(int me, int keep) {
+  Acc tmp __attribute__((aligned(16)));
+  if (!keep) __builtin_memcpy(tmp, acc, sizeof acc);
+  void *at = keep ? (void *)acc : (void *)tmp;
+#ifdef __wasm_simd128__
+  int16_t (*A)[2][NK] = at;
+#else
+  int64_t (*A)[2][NK / 4] = at;
+#endif
+  const uint64_t *kw = (const uint64_t *)key; uint64_t *sw = (uint64_t *)snap;
+  for (int s = 0; s < 2; s++) {
+#ifdef __wasm_simd128__
+    int16_t *q = A[s][0];
+    v128_t a0 = wasm_v128_load(q), a1 = wasm_v128_load(q + 8), a2 = wasm_v128_load(q + 16), a3 = wasm_v128_load(q + 24);
+#endif
+    for (int w = s * NW; w < (s + 1) * NW; w++) { /* 一次比四个点 */
+      if (kw[w] == sw[w]) continue;
+      for (int i = w * 4, e = i + 4; i < e; i++) {
+        if (key[i] == snap[i]) continue;
+        const int a = cls(snap[i]), b = cls(key[i]);
+        if (keep) snap[i] = key[i];
+#ifdef __wasm_simd128__
+        const int16_t *x = W.emb[a][0], *y = W.emb[b][0];
+        a0 = wasm_i16x8_add(a0, wasm_i16x8_sub(wasm_v128_load(y), wasm_v128_load(x)));
+        a1 = wasm_i16x8_add(a1, wasm_i16x8_sub(wasm_v128_load(y + 8), wasm_v128_load(x + 8)));
+        a2 = wasm_i16x8_add(a2, wasm_i16x8_sub(wasm_v128_load(y + 16), wasm_v128_load(x + 16)));
+        a3 = wasm_i16x8_add(a3, wasm_i16x8_sub(wasm_v128_load(y + 24), wasm_v128_load(x + 24)));
+#else
+        for (int r = 0; r < 2; r++) for (int j = 0; j < NK / 4; j++) A[s][r][j] += emb4[b][r][j] - emb4[a][r][j];
+#endif
+      }
+    }
+#ifdef __wasm_simd128__
+    wasm_v128_store(q, a0); wasm_v128_store(q + 8, a1); wasm_v128_store(q + 16, a2); wasm_v128_store(q + 24, a3);
+#endif
+  }
+  int16_t in_[2 * NK] __attribute__((aligned(16)));
+#ifdef __wasm_simd128__
+  for (int r = 0; r < 2; r++) for (int j = 0; j < NK; j += 8)
+    wasm_v128_store(in_ + r * NK + j, wasm_i16x8_max(wasm_i16x8_splat(-1024), wasm_i16x8_min(wasm_i16x8_splat(1024), wasm_v128_load(A[r ? 1 - me : me][r] + j))));
+#else
+  for (int r = 0; r < 2; r++) for (int j = 0; j < NK / 4; j++) {
+    int64_t v = A[r ? 1 - me : me][r][j];
+    for (int b = 0; b < 4; b++) {
+      const int16_t lo = (int16_t)v;
+      v = (v - lo) >> 16;
+      in_[r * NK + j * 4 + b] = (int16_t)(lo > 1024 ? 1024 : lo < -1024 ? -1024 : lo);
+    }
+  }
+#endif
+  int64_t out = (int64_t)W.ob;
+  for (int h = 0; h < NK; h++) {
+    i32 v = W.lb[h];
+    const int16_t *w = W.l[h];
+#ifdef __wasm_simd128__
+    v128_t t = wasm_i32x4_const(0, 0, 0, 0);
+    for (int i = 0; i < 2 * NK; i += 8) t = wasm_i32x4_add(t, wasm_i32x4_dot_i16x8(wasm_v128_load(w + i), wasm_v128_load(in_ + i)));
+    t = wasm_i32x4_add(t, wasm_i32x4_shuffle(t, t, 2, 3, 0, 1));
+    t = wasm_i32x4_add(t, wasm_i32x4_shuffle(t, t, 1, 0, 3, 2));
+    v += wasm_i32x4_extract_lane(t, 0);
+#else
+    for (int i = 0; i < 2 * NK; i++) v += w[i] * in_[i];
+#endif
+    if (v > 0) out += (int64_t)v * W.o[h];
+  }
+  return (i32)(out * W.scale >> 28); /* 256 · 1024 · 1024 */
+}
+
+static inline i32 evaluate(int me, int keep) {
+  if (S.net) return netEval(me, keep);
   const double x = sum[me] * 1.15 - sum[1 - me];
   return (i32)__builtin_floor(x + 0.5);
 }
@@ -558,7 +676,7 @@ API(negamax) i32 negamax(int me, int depth, i32 alpha, i32 beta, int ply) {
   const int opFive = count(op, P_FIVE);
   if (opFive >= 2) return -(WIN - ply - 1);
   if (opFive == 0 && has(me, P_F4) && fourPoints(op) == 0) return WIN - ply - 3;
-  if (ply >= MAX_PLY - 1) return evaluate(me);
+  if (ply >= MAX_PLY - 1) return evaluate(me, 0);
 
   int ttMove = -1;
   {
@@ -573,14 +691,15 @@ API(negamax) i32 negamax(int me, int depth, i32 alpha, i32 beta, int ply) {
     }
   }
   const int forced = opFive == 1;
-  if (depth <= 0 && !forced) return evaluate(me);
+  if (depth <= 0 && !forced) return evaluate(me, 0);
   if (S.sharp && !forced && depth <= 5 && beta < WIN_MIN && beta > -WIN_MIN && !has(op, P_F4) && !has(op, P_43) && !has(op, P_33)) {
-    const i32 e = evaluate(me);
+    const i32 e = evaluate(me, 1);
     if (e - 400 * depth >= beta) return e;
   }
   int16_t moves[N];
   const int n = genMoves(me, ply, ply <= 2 ? S.w0 : ply <= 4 ? S.w1 : S.w2, ttMove, moves);
-  if (n == 0) return forced ? -(WIN - ply - 1) : evaluate(me);
+  if (n == 0) return forced ? -(WIN - ply - 1) : evaluate(me, 0);
+  if (S.net && depth == 1) netEval(me, 1);
   const int color = me + 1, inThreat = forced || has(op, P_F4), nd = forced ? depth : depth - 1;
   const i32 a0 = alpha;
   i32 best = -INF;

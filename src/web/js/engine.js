@@ -52,7 +52,7 @@
   let kernel = false;
   let pongResolve = null;
 
-  const WORKER_SRC = ["js/core.js", "js/ai-util.js", "js/kernel.js", "js/ai3.js", "js/ai-worker.js"];
+  const WORKER_SRC = ["js/core.js", "js/ai-util.js", "js/kernel.js", "js/net.js", "js/ai3.js", "js/ai-worker.js"];
 
   function withDefaults(opts) {
     const d = deps.defaults();

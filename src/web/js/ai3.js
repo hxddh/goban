@@ -202,6 +202,7 @@
     }
   }
   let stones = 0;
+  let net = 0, loadNet = null; // loadNet:第一次用到评估网络时把权重放进内核
   let resetFrom = resetFromJs, make = makeJs, unmake = unmakeJs, vcf = vcfJs, vct = vctJs, negamax = negamaxJs;
 
   function lineCode(cell, d, side) {
@@ -946,16 +947,20 @@
   if (KX) {
     view(0, Uint8Array, 6561).set(PAT); view(1, Uint8Array, 10000).set(P4OF);
     view(2, Int32Array, 10).set(VAL); view(3, Int32Array, NP4).set(COMBO); view(4, Int32Array, N * 4).set(zob);
-    const S = view(14, Int32Array, 17), T = view(15, Float64Array, 2);
+    const S = view(14, Int32Array, 18), T = view(15, Float64Array, 2);
     const call = (f, a, b, c, d, e) => {
       S[0] = renjuB ? 1 : 0; S[1] = h1; S[2] = h2; S[3] = nodes; S[4] = nodeCap; S[5] = aborted ? 1 : 0;
       S[6] = vcfNodes; S[7] = vtGen; S[8] = vctNodes; S[9] = vctCap; S[10] = vctGen; S[11] = ttGen; S[12] = sharp ? 1 : 0;
-      S[14] = inner[0]; S[15] = inner[1]; S[16] = inner[2];
+      S[14] = inner[0]; S[15] = inner[1]; S[16] = inner[2]; S[17] = net;
       T[0] = deadline; T[1] = vctDeadline;
       const v = f(a, b, c, d, e);
       h1 = S[1]; h2 = S[2]; nodes = S[3]; aborted = S[5] === 1; vcfNodes = S[6]; vctNodes = S[8]; stones = S[13];
       return v;
     };
+    if (typeof global.GobanNet === "function" && global.GobanNet().length === KX.netSize()) {
+      const raw = view(16, Uint8Array, global.GobanNet().length);
+      loadNet = () => { raw.set(global.GobanNet()); call(KX.loadNet); };
+    }
     const lim = (x) => (x > 1e9 ? 1e9 : x < -1e9 ? -1e9 : x);
     resetFrom = (b) => {
       for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) bd[r * SZ + c] = b[r][c] === "b" ? 1 : b[r][c] === "w" ? 2 : 0;
@@ -966,6 +971,16 @@
     vcf = (side, depth) => call(KX.vcf, side, depth);
     vct = (side, depth) => call(KX.vct, side, depth);
     negamax = (side, depth, alpha, beta, ply) => call(KX.negamax, side, depth, lim(alpha), lim(beta), ply);
+  }
+
+  let netReady = false;
+  /** 在 ask 期间叶子用评估网络。只在内核里有,只给自由规则的普通 / 困难 / 极限:入门、「相当」、复盘的评分不变,
+   *  禁手下试过没有变强(REVIEW-v11.0) */
+  function withNet(on, ask) {
+    if (!on || renjuB || !loadNet) return ask();
+    if (!netReady) { loadNet(); netReady = true; }
+    net = 1;
+    try { return ask(); } finally { net = 0; }
   }
 
   /** 根:逐层加深,每层按上一层的分数重排。返回 {cell, depth, score}。 */
@@ -1187,6 +1202,7 @@
       // v11.0:内核快了几倍,每一级的强弱不能跟着变 —— 按原来 JS 引擎在这段时间里算得完的量封顶,
       // 深度、宽度也停在 v10 的「普通」。记录里的级数因此继续有效
       if (L.base === "normal") { p.maxDepth = 8; p.inner = [10, 7, 6]; }
+      p.net = false;
       if (!p.nodeBudget) p.nodeBudget = Math.round(p.budgetMs * jsRate(opts));
       return p;
     }
@@ -1213,6 +1229,7 @@
       rootWidth: easy ? 16 : normal ? 16 : extreme ? 30 : 26,
       inner: easy ? [8, 6, 5] : normal ? [14, 10, 8] : extreme ? [20, 16, 12] : [18, 14, 11],
       sharp: !easy,
+      net: !easy,
       timeManaged: !easy && !normal && !extreme,
     };
   }
@@ -1361,7 +1378,7 @@
     }
     if (cands.length === 1) { lastStage = lastStage || "forced"; return toRC(cands[0]); }
     // 4) 搜索
-    const res = searchRoot(side, prof.maxDepth, cands);
+    const res = withNet(prof.net, () => searchRoot(side, prof.maxDepth, cands));
     lastStage = lastStage || "search";
     lastInfo = { depth: res.depth, score: res.score, nodes };
     return toRC(res.cell);

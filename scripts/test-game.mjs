@@ -3894,6 +3894,44 @@ const Practice = ctx.GobanPractice;
   assert(!bad && n > 150, "内核与 JS 版逐手相同(" + n + " 手,五档、两种规则)" + bad);
 }
 
+// --- 评估网络(v11.0):带不带 SIMD 的两份内核算得一样;只有普通 / 困难 / 极限用它,入门、「相当」、复盘的评分不变 ---
+{
+  const load = (files, patch) => {
+    const c = { console, Date, performance, atob, WebAssembly };
+    c.globalThis = c.window = c;
+    vm.createContext(c);
+    for (const f of files) {
+      let src = fs.readFileSync(path.join(root, "src/web/js", f), "utf8");
+      if (f === "kernel.js" && patch) src = src.replace(/const B64 = \[\s*"[^"]*",/, "const B64 = [");
+      vm.runInContext(src, c);
+    }
+    return c;
+  };
+  const files = ["core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js"];
+  const A = load(files), B = load(files, true), P = load(files.filter((f) => f !== "net.js"));
+  const Core = A.GobanCore, rng = A.GobanAiUtil && ((seed) => () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; });
+  let n = 0, simd = 0, weak = 0, strong = 0, score = 0;
+  for (const renju of [false, true]) for (const [diff, level] of [["normal"], ["hard"], ["easy"], ["match", 11], ["match", 13]]) {
+    const b = Core.emptyBoard();
+    let side = "b";
+    for (let i = 0; i < 26; i++) {
+      const o = () => ({ board: b, side, difficulty: diff, level, nodeBudget: 6000, vary: false, renju, rng: rng(i * 97 + 5) });
+      const m = A.GobanAi3.aiMove(o()), m2 = B.GobanAi3.aiMove(o()), m3 = P.GobanAi3.aiMove(o());
+      if (!m) break;
+      n++;
+      if (m.r !== m2.r || m.c !== m2.c) simd++;
+      if (m.r !== m3.r || m.c !== m3.c) { if (diff === "easy" || diff === "match") weak++; else strong++; }
+      const sc = [A, B, P].map((c) => c.GobanAi3.searchScore(b, side, { nodeBudget: 800, renju })); // 三份都问:它会清掉上一手留下的表
+      if (sc[0] !== sc[1] || sc[0] !== sc[2]) score++;
+      b[m.r][m.c] = side;
+      if (Core.findWinRule(b, m.r, m.c, side, renju)) break;
+      side = Core.opp(side);
+    }
+  }
+  assert(n > 150 && !simd, "评估网络:带 SIMD 与不带的内核逐手相同(" + n + " 手,不同 " + simd + ")");
+  assert(!weak && !score && strong > 0, "评估网络:入门、「相当」、复盘评分不变(" + weak + " / " + score + "),普通、困难在用(换了 " + strong + " 手)");
+}
+
 if (failed) {
   console.error("\n" + failed + " failed");
   process.exit(1);

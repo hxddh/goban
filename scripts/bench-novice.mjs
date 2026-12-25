@@ -36,7 +36,7 @@ function load(seed) {
   const ctx = { console, performance, Math: M, Date, atob };
   ctx.globalThis = ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
-  for (const f of ["core.js", "ai-util.js", "kernel.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
+  for (const f of ["core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
   return ctx;
 }
 function rngOf(seed) {
