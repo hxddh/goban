@@ -122,7 +122,7 @@
     if (diff === "match") return window.GobanAi3.matchBudget(matchLevel());
     if (diff === "extreme") return extremeTimeMs();
     if (diff === "hard") return hardTimeMs();
-    if (diff === "normal") return 240; // v4.0:平滑 入门→普通→困难 阶梯(仍在 600ms 落子节奏以内)
+    if (diff === "normal") return 400; // v10.0(此前 240):仍在 500ms 的落子节奏以内
     return 240; // v1.66:入门换成 C3,240ms
   }
 
@@ -274,7 +274,7 @@
   }
 
   function triggerWinFlash() {
-    winFlashUntil = performance.now() + (Draw.WIN_MOMENT_MS || 1000);
+    winFlashUntil = performance.now() + Draw.placeDur(placeAnim) + (Draw.WIN_MOMENT_MS || 1000);
     appEl.classList.add("board-frame-win");
     ensureAnimLoop();
     setTimeout(() => {
@@ -331,6 +331,10 @@
   let showCoords = false;
   /** @type {{r:number,c:number,t0:number}|null} */
   let placeAnim = null;
+  /** 鼠标最后停在棋盘上的位置;离开棋盘就没有 */
+  let lastHoverEvt = null;
+  /** 悔棋时正在拿起来的那几颗(v10.0) */
+  let takeAnim = null;
   /** After SGF import: no auto-AI until「续下」or human places. */
   let importPaused = false;
   let winFlashUntil = 0;
@@ -832,7 +836,7 @@
   // Sound synthesis lives in GobanAudio (js/audio.js); it reads soundOn lazily.
   Audio2.init(() => soundOn);
   /** v3.3:accent 让落子声分出轻重 —— "win" 成五、"threat" 冲四(下一手就能成五),其余不传 */
-  function playMoveSound(color, accent) { Audio2.playMove(color, accent); }
+  function playMoveSound(color, accent, delayMs) { Audio2.playMove(color, accent, delayMs); }
   /**
    * 一局结束的声音,按**用户**的处境选,不是按「有人赢了」。
    *
@@ -846,9 +850,10 @@
    * @param {'b'|'w'|null} winner null 表示和局
    */
   function playEndSound(winner) {
-    if (!winner) { Audio2.playEnd("draw"); return; }
-    if (mode === "ai" && winner !== humanColor) { Audio2.playEnd("loss"); return; }
-    Audio2.playEnd("win");
+    const d = Draw.placeDur(placeAnim); // 最后一子落定才响(v10.0)
+    if (!winner) { Audio2.playEnd("draw", d); return; }
+    if (mode === "ai" && winner !== humanColor) { Audio2.playEnd("loss", d); return; }
+    Audio2.playEnd("win", d);
   }
 
   function serialize() {
@@ -1755,6 +1760,7 @@
     viewIndex: variationCells && variationBase !== null ? variationBase : viewIndex,
     themeId: themeId,
     placeAnim: inSandbox() ? null : placeAnim,
+    takeAnim: inSandbox() ? null : takeAnim,
     winLine: inSandbox()
       ? sandbox.winLine
       : (variationCells && variationBase !== null ? null : winLine),
@@ -1995,7 +2001,7 @@
       clearVariation();
       placeAnim = { r: r, c: c, t0: performance.now() };
       ensureAnimLoop();
-      playMoveSound(color);
+      playMoveSound(color, undefined, Draw.placeDur(placeAnim));
       return true;
     },
     onSettled: (humanColorAfter) => {
@@ -2063,7 +2069,7 @@
   /** 连成五:等「赢的那一刻」演完(略早 100ms,卡片滑入与底色退去相接);和棋停半拍。 */
   function endBeatMs() {
     if (result === "draw") return 400;
-    return Math.max(0, (Draw.WIN_MOMENT_MS || 1000) - 100);
+    return Draw.placeDur(placeAnim) + Math.max(0, (Draw.WIN_MOMENT_MS || 1000) - 100);
   }
 
   /** v2.0:「对局」弹层头上一行汇总(按难度分行的战绩表退役) */
@@ -2121,7 +2127,7 @@
     placeAnim = { r, c, t0: performance.now(), ai: !!fromAi };
     ensureAnimLoop();
     const line = findWin(r, c, turn);
-    playMoveSound(turn, line ? "win" : winCellsRule(board, turn).length ? "threat" : undefined);
+    playMoveSound(turn, line ? "win" : winCellsRule(board, turn).length ? "threat" : undefined, Draw.placeDur(placeAnim));
     if (line) {
       // 顺序要紧:nowElapsed() 在 result !== "play" 时直接返回 elapsedBaseMs,
       // 所以必须**先**把这一段走过的时间累进去,再把 result 设成终局。
@@ -2196,12 +2202,15 @@
     if (history.length <= undoFloor() || hintBusy) return;
     // Undo doubles as the way out of a long think: cancel first, then retract
     // the move that triggered it. Every path below ends in sync() + maybeAiTurn().
+    // v10.0:电脑还没应手就收回,是点错了,不算悔棋 —— 你什么也没多看到
+    const slip = aiThinking;
     abortThinking();
     // Always return to the live tip before undoing moves.
     if (!isLive()) {
       goLive();
     }
-    assisted = true;
+    if (!slip) assisted = true;
+    const before = history.slice();
     const wasOver = result !== "play";
     const wasRecorded = wasOver && statsRecordedGen === gameGen;
     const endedAt = lastStatsEndedAt;
@@ -2224,6 +2233,8 @@
     importPaused = false;
     viewIndex = history.length;
     board = boardAfter(history.length);
+    takeAnim = { t0: performance.now(), stones: before.slice(history.length).map((m, i) => ({ r: m.r, c: m.c, s: (history.length + i) % 2 ? "w" : "b" })) };
+    ensureAnimLoop();
     if (wasRecorded) {
       // v3.2.1:从库里打开、接着下完的那一局,终局是写回原条目的。悔棋要把它退回「进行中」
       // —— 原来的 id、重下分支都留着;v3.2.0 按 endedAt 整条删掉,连分支一起没了。
@@ -2549,6 +2560,8 @@
     syncEndCard();
     syncWelcome();
     syncDailyBadge();
+    // v10.0:轮到你时,鼠标停着不动也看得见手里那一颗(此前要晃一下才出来)
+    if (lastHoverEvt && !hoverCell && !kbCell) setHoverFromEvent(lastHoverEvt);
   }
 
   function canvasPoint(ev) {
@@ -2575,7 +2588,6 @@
     place(cell.r, cell.c, false);
   });
   let hoverRafId = 0;
-  let lastHoverEvt = null;
   canvas.addEventListener("mousemove", (ev) => {
     // coalesce high-frequency mousemove into one repaint per frame
     lastHoverEvt = { clientX: ev.clientX, clientY: ev.clientY };
@@ -2585,7 +2597,7 @@
       if (lastHoverEvt) setHoverFromEvent(lastHoverEvt);
     });
   });
-  canvas.addEventListener("mouseleave", () => { clearHover(); });
+  canvas.addEventListener("mouseleave", () => { lastHoverEvt = null; clearHover(); });
 
   document.getElementById("undo").onclick = undo;
   const undo2 = document.getElementById("undo2");

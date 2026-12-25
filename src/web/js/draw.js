@@ -304,13 +304,18 @@
   }
 
   /**
-   * 落子(v6):影子先在,子从上方落到影子里 —— 有重量。自己的子 120ms,电脑的 260ms,好让你看见它下在哪。
+   * 落子(v6):影子先在,子从上方落到影子里 —— 有重量。v10.0:越落越快,碰到盘面的那一刻正好响
+   * (audio.js 的 delay);此前越落越慢,声音又在一开头,子还悬着就先响了。自己的子已经拿在手里,
+   * 只落 70ms;电脑的 220ms,好让你看见它下在哪。
    * 返回 0..1 的落定程度;减弱动效时直接落定。练习本上是一笔画出来的,用同一个进度。
    */
-  function placeDur(a) { return a && a.ai ? 260 : 120; }
+  function placeDur(a) { return !a || prefersReducedMotion() ? 0 : a.ai ? 220 : 70; }
+  /** 悔棋(v10.0):子从盘上拿起来,不是凭空消失 */
+  const TAKE_MS = 160;
   function placeProgress(a) {
     if (!a || prefersReducedMotion()) return 1;
-    return easeOutCubic(Math.max(0, Math.min(1, (performance.now() - a.t0) / placeDur(a))));
+    const k = Math.max(0, Math.min(1, (performance.now() - a.t0) / placeDur(a)));
+    return k * k;
   }
 
   /** #rrggbb toward #rrggbb by t (six-digit hex only). Used to mute a stone into its own preview. */
@@ -457,6 +462,7 @@
         else if (m.clearPlaceAnim) m.clearPlaceAnim();
       }
       if (m && performance.now() < (m.winFlashUntil || 0)) need = true;
+      if (m && m.takeAnim && performance.now() - m.takeAnim.t0 < TAKE_MS + 20) need = true;
       draw();
       if (need) rafId = requestAnimationFrame(tick);
     };
@@ -510,17 +516,21 @@
     paintLifted(ctx, x, y, rr, s, o, lift);
   }
 
+  /** 离盘 lift 时子偏开落点多少。朱点也按它走,才印在子上(v10.0) */
+  function liftShift(rr, lift) { return { x: -lift * rr * 0.16, y: -lift * rr * 0.4 }; }
+
   /** 离开盘面 lift(0–1)的一颗子:子往上浮、大一点,影子散开留在原处。1 = 按住时拿在手里的样子。 */
-  function paintLifted(ctx, x, y, rr, s, o, lift) {
-    if ((THEMES[o.themeId] || THEMES.wood).style === "pencil") { paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr }); return; }
+  function paintLifted(ctx, x, y, rr, s, o, lift, fade = 1) {
     ctx.save();
+    ctx.globalAlpha = fade;
+    if ((THEMES[o.themeId] || THEMES.wood).style === "pencil") { paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr }); ctx.restore(); return; }
     for (const held of [true, false]) {
-      ctx.globalAlpha = held ? lift : 1 - lift;
+      ctx.globalAlpha = fade * (held ? lift : 1 - lift);
       if (ctx.globalAlpha > 0.01) paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr, layer: "shadow", held: held });
     }
-    ctx.globalAlpha = 1;
-    const k = 1 + 0.09 * lift;
-    ctx.translate(x - lift * rr * 0.16, y - lift * rr * 0.4); ctx.scale(k, k); ctx.translate(-x, -y);
+    ctx.globalAlpha = fade;
+    const k = 1 + 0.09 * lift, d = liftShift(rr, lift);
+    ctx.translate(x + d.x, y + d.y); ctx.scale(k, k); ctx.translate(-x, -y);
     paintStone(ctx, x, y, rr, s, o.themeId, { dpr: o.dpr, layer: "disc" });
     ctx.restore();
   }
@@ -681,6 +691,15 @@
     if (anim) {
       paintFallingStone(ctx, anim, board[anim.r][anim.c], { themeId: themeId, pad: pad, step: step, dpr: _dpr });
     }
+    const ta = m.takeAnim;
+    if (ta && !prefersReducedMotion()) {
+      const k = (performance.now() - ta.t0) / TAKE_MS;
+      if (k < 1) for (const q of ta.stones) {
+        if (board[q.r][q.c]) continue;
+        const p = at(q);
+        paintLifted(ctx, p.x, p.y, step * STONE_R, q.s, { themeId: themeId, dpr: _dpr }, easeOutCubic(k), 1 - k * k);
+      }
+    }
 
     // 禁手点(连珠,黑到手时)。落子前就画出来,规则才是能看见的东西,而不是走
     // 下去才弹出来的一句话。
@@ -745,7 +764,7 @@
     if (lifted && !board[lifted.r][lifted.c] && !sbHit(lifted.r, lifted.c)) {
       const p = at(lifted);
       paintLifted(ctx, p.x, p.y, step * STONE_R, lifted.color, { themeId: themeId, dpr: _dpr }, 1);
-    } else if (hover && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c] && !sbHit(hover.r, hover.c)) {
+    } else if (hover && !(m.takeAnim && performance.now() - m.takeAnim.t0 < TAKE_MS && m.takeAnim.stones.some((q) => q.r === hover.r && q.c === hover.c)) && hover.r >= 0 && hover.c >= 0 && !board[hover.r][hover.c] && !sbHit(hover.r, hover.c)) {
       const p = at(hover);
       paintHover(ctx, p.x, p.y, step, hover.color, themeId, _dpr);
     }
@@ -753,7 +772,9 @@
     if (!m.moveNums && !sb && viewIndex > 0 && history[viewIndex - 1]) {
       const last = history[viewIndex - 1];
       const p = at(last);
-      paintDot(ctx, p.x, p.y, step, board[last.r][last.c], themeId);
+      const falling = anim && anim.r === last.r && anim.c === last.c && th.style !== "pencil";
+      const d = liftShift(step * STONE_R, falling ? 1 - placeProgress(anim) : 0);
+      paintDot(ctx, p.x + d.x, p.y + d.y, step, board[last.r][last.c], themeId);
     }
 
     // v4.0:盘上试下分支 —— 实体棋子 + 细提示色外环 + 1,2,3… 编号,一眼区分原谱与试下
@@ -951,6 +972,8 @@
     paintFittings: paintFittings,
     onMaterial: (fn) => { _onMaterial = fn; },
     pressable: pressable,
+    /** 这一子多久碰到盘面(毫秒):落子声按它推后(v10.0) */
+    placeDur: placeDur,
     paintLifted: paintLifted,
     geometry: geometry,
     resizeCanvas: resizeCanvas,

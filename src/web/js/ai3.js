@@ -854,6 +854,10 @@
   function widthAt(ply) { return ply === 0 ? rootWidth : ply <= 2 ? inner[0] : ply <= 4 ? inner[1] : inner[2]; }
   let rootWidth = 30;
 
+  /** v10.0 的两处省时(见 negamax 与 aiMoveCore)。「入门」不开:它是留给新手的,强弱不变 */
+  let sharp = false;
+  let ttStones = -1, ttFor = "";
+
   function negamax(side, depth, alpha, beta, ply) {
     if (outOfBudget()) return 0;
     const me = side, op = 1 - side;
@@ -879,6 +883,13 @@
     const forced = opFive === 1;
     if (depth <= 0 && !forced) return evaluate(side);
 
+    // v10.0:剩一到五层、眼前没有威胁、静态分已经高出 beta 一大截 —— 不用再搜就能剪。省下的节点换成
+    // 深度与宽度(inner)。同节点数的困难档,三层 + 跨手沿用置换表对 v9 是 78 : 42(配对 21 : 3);再剪到五层、
+    // 内层放宽,对前者又是 122 : 76(配对 30 : 8)。单独放宽在 C2 时代试过没用 —— 那时没有这一剪
+    if (sharp && !forced && depth <= 5 && beta < WIN_MIN && beta > -WIN_MIN && !has(op, P_F4) && !has(op, P_43) && !has(op, P_33)) {
+      const e = evaluate(side);
+      if (e - 400 * depth >= beta) return e;
+    }
     const n = genMoves(side, ply, widthAt(ply), ttMove);
     if (n === 0) return forced ? -(WIN - ply - 1) : evaluate(side);
     const moves = moveBuf[ply];
@@ -974,7 +985,7 @@
    *   plain  这一手只「一条线一条线地看」的概率(v9.0,见 plainMove);其余的手照 base 搜索
    *   own    一条条看时自己的进攻占多大分量(小 = 只顾着挡)
    *   guard  一条条看时提前破坏对手布局的分量(小 = 对手容易做出双三、四三)
-   *   noise  一条条看时选点有多不准
+   *   loose  一条条看时能放宽到多好的点:只在不低于最好那点 (1 - loose) 的几个里挑(v10.0,见 REVIEW-v9.0)
    *   miss   漏看活三的倾向(再乘「这条线有多难看见」,见 hideOf),0 = 从不漏
    *   ms     覆盖 base 的每手时间
    * 对手已经成四,任何一级都会挡;自己能成五,任何一级都会下。
@@ -982,16 +993,16 @@
    * 数值由模拟棋手的对局尺定(scripts/bench-novice.mjs)。
    */
   const MATCH = [null,
-    { base: "easy", plain: 1, own: 0.12, guard: 0.12, noise: 1.98, miss: 3.00 },
-    { base: "easy", plain: 1, own: 0.20, guard: 0.12, noise: 1.98, miss: 0.85 },
-    { base: "easy", plain: 1, own: 0.25, guard: 0.12, noise: 1.98, miss: 0.18 },
-    { base: "easy", plain: 1, own: 0.30, guard: 0.15, noise: 1.90, miss: 0.09 },
-    { base: "easy", plain: 1, own: 0.40, guard: 0.20, noise: 1.80, miss: 0.06 },
-    { base: "easy", plain: 1, own: 0.60, guard: 0.35, noise: 1.50, miss: 0.05 },
-    { base: "normal", plain: 1, own: 0.90, guard: 0.55, noise: 1.05, miss: 0.03 },
-    { base: "normal", plain: 0.85, own: 1.00, guard: 0.70, noise: 0.70, miss: 0.02 },
-    { base: "normal", plain: 0.60, own: 1.00, guard: 0.80, noise: 0.50, miss: 0.01 },
-    { base: "normal", plain: 0.30, own: 1.00, guard: 0.80, noise: 0.40, miss: 0 },
+    { base: "easy", plain: 1, own: 0.12, guard: 0.12, loose: 0.6, miss: 1.4 },
+    { base: "easy", plain: 1, own: 0.25, guard: 0.15, loose: 0.6, miss: 0.35 },
+    { base: "easy", plain: 1, own: 0.35, guard: 0.2, loose: 0.55, miss: 0.12 },
+    { base: "easy", plain: 1, own: 0.5, guard: 0.3, loose: 0.5, miss: 0.05 },
+    { base: "easy", plain: 1, own: 0.6, guard: 0.4, loose: 0.5, miss: 0.03 },
+    { base: "easy", plain: 1, own: 0.7, guard: 0.5, loose: 0.45, miss: 0.02 },
+    { base: "normal", plain: 1, own: 0.9, guard: 0.6, loose: 0.4, miss: 0.01 },
+    { base: "normal", plain: 0.85, own: 1, guard: 0.7, loose: 0.35, miss: 0.01 },
+    { base: "normal", plain: 0.6, own: 1, guard: 0.8, loose: 0.3, miss: 0 },
+    { base: "normal", plain: 0.3, own: 1, guard: 0.8, loose: 0.25, miss: 0 },
     { base: "normal", plain: 0 },
     { base: "hard", plain: 0, ms: 600 },
     { base: "hard", plain: 0 },
@@ -1057,30 +1068,52 @@
     return best;
   }
 
-  /** 一条线上的棋型值多少(PLAIN[棋型])。两条线凑在一起的好处不加分 —— 这正是它的弱处 */
-  const PLAIN = [0, 2, 8, 15, 100, 130, 1200, 1500, 50000, 1000000];
+  /** 周围一圈有没有子 */
+  function touches(cell) {
+    const r = (cell / SZ) | 0, c = cell % SZ;
+    for (let y = Math.max(0, r - 1); y <= Math.min(SZ - 1, r + 1); y++)
+      for (let x = Math.max(0, c - 1); x <= Math.min(SZ - 1, c + 1); x++) if (bd[y * SZ + x]) return true;
+    return false;
+  }
+  /** 一条线上的棋型值多少(PLAIN[棋型]):只认真的连上的,孤零零一颗不算;冲四(7)本来就不值多少 */
+  const PLAIN = [0, 0, 1, 14, 60, 70, 260, 80];
   /**
    * 一条线一条线地看(v9.0):活三、冲四都认得、都会挡,但看不出两条线会在哪里会合,也不往后算。
    * 赢它要靠自己做出双三、四三,而不是等它漏。看漏活三只剩很少几回,且只漏难看见的。
+   *
+   * v10.0:选点不再靠加随机数。以前是把每一点的分乘上 0–2 的随机数再挑最高的,安静的局面里两成的子
+   * 哪条线都不沾,冲四有八成是白冲(REVIEW-v9.0)—— 弱得像掷骰子。现在先按棋型排出好点,只在
+   * 「差不多好」的几个里挑(lv.loose 越大挑得越宽);冲四不当成便宜先手,能接着做杀才冲。
    */
   function plainMove(side, lv, rnd) {
     const op = 1 - side;
     const blind = has(op, P_F4) && rnd() < Math.min(0.97, lv.miss * threatHide(op));
-    let best = -1, bestSc = -Infinity;
+    let must = -1, mustSc = 0, top = 0;
+    const quiet = [];
     for (let cell = 0; cell < N; cell++) {
       if (bd[cell] || (renjuB && side === 0 && forb[cell])) continue;
       const deny = !(renjuB && op === 0 && forb[cell]); // 对手下不了的点不用抢
-      let v = 0, must = 0, any = false; // must:冲四以上,不抖 —— 看见了就会挡,不准只在安静的地方
+      let v = 0, m = 0, any = false; // m:活四以上 —— 看见了就会下、就会挡,不准只在安静的地方
       for (let d = 0; d < 4; d++) {
         const a = pat[(side * N + cell) * 4 + d], b = pat[(op * N + cell) * 4 + d];
         if (a > B1 || b > B1) any = true;
-        if (a >= F4) must += PLAIN[a]; else v += PLAIN[a] * (a >= B4 ? 1 : lv.own);
+        if (a >= F4) m += 5e4; else v += PLAIN[a] * lv.own;
         if (!deny || (blind && b >= F4)) continue;
-        if (b >= F4) must += PLAIN[b] * 0.8; else v += PLAIN[b] * lv.guard;
+        if (b >= F4) m += 4e4; else v += PLAIN[b] * lv.guard;
       }
       if (!any) continue;
-      v = must + v * (1 + (rnd() - 0.5) * lv.noise) + rnd() * 2;
-      if (v > bestSc) { bestSc = v; best = cell; }
+      if (!touches(cell)) v *= 0.35;                       // 人贴着战斗下,不爱往空处放
+      if (p4[side * N + cell] === P_B4 || p4[side * N + cell] === P_B4P) v *= 0.35; // 单独一个冲四只是把自己的棋用掉
+      if (m && m + v > mustSc) { mustSc = m + v; must = cell; }
+      quiet.push({ cell: cell, v: v });
+      if (v > top) top = v;
+    }
+    let best = must;
+    if (best < 0 && quiet.length) {
+      const near = quiet.filter((x) => x.v >= top * (1 - lv.loose));
+      let k = rnd() * near.reduce((t, x) => t + x.v, 0);
+      best = near[near.length - 1].cell;
+      for (const x of near) if ((k -= x.v) <= 0) { best = x.cell; break; }
     }
     if (best >= 0) lastStage = blind && p4[op * N + best] !== P_F4 ? "plain-miss3" : "plain";
     return best;
@@ -1121,21 +1154,22 @@
     if (typeof opts.nodeBudget === "number" && opts.nodeBudget > 0) budget = 0;
     else if (typeof opts.timeMs === "number") budget = opts.timeMs;
     else if (extreme) budget = opts.think === "fast" ? 1250 : opts.think === "deep" ? 4000 : 2500; // v3.2:5 → 2.5 秒
-    else if (normal) budget = 240; // v4.0:平滑「入门 → 普通 → 困难」阶梯(240ms 仍在 600ms 落子节奏内)
+    else if (normal) budget = 400; // v10.0:240 → 400ms,仍在 500ms 的落子节奏里,等待不变
     else if (easy) budget = 240;
     else budget = opts.think === "fast" ? 800 : opts.think === "deep" ? 3500 : 2000;
     return {
       budgetMs: budget,
       nodeBudget: typeof opts.nodeBudget === "number" && opts.nodeBudget > 0 ? opts.nodeBudget : 0,
-      // v4.0:普通档收窄至浅中层(6 层、短连冲 6 步),消除「入门 → 普通」+417 Elo 断崖;
+      // v4.0:普通档收窄至浅中层,消除「入门 → 普通」+417 Elo 断崖;v10.0 放回一点(8 层、连冲 8 步);
       // 困难 / 极限保持完整 18 层与 20 步连冲。
       vcfDepth: easy ? 8 : normal ? 10 : 20,
-      vcfAttack: easy ? 0 : normal ? 6 : 20,
+      vcfAttack: easy ? 0 : normal ? 8 : 20,
       vctDepth: easy || normal ? 0 : extreme ? 7 : 5,
       vctCap: easy || normal ? 0 : extreme ? 8000 : 4000,
-      maxDepth: easy ? 6 : normal ? 6 : 18,
+      maxDepth: easy ? 6 : normal ? 8 : 18,
       rootWidth: easy ? 16 : normal ? 16 : extreme ? 30 : 26,
-      inner: easy ? [8, 6, 5] : normal ? [10, 7, 6] : extreme ? [16, 12, 9] : [14, 10, 8],
+      inner: easy ? [8, 6, 5] : normal ? [10, 7, 6] : extreme ? [20, 16, 12] : [18, 14, 11],
+      sharp: !easy,
       timeManaged: !easy && !normal && !extreme,
     };
   }
@@ -1193,7 +1227,12 @@
     moveStartMs = nowMs(); moveBudgetMs = prof.budgetMs; timeManaged = prof.timeManaged;
     deadline = prof.budgetMs > 0 ? moveStartMs + prof.budgetMs : 0;
     nodeCap = prof.nodeBudget;
-    ttGen = (ttGen % 250) + 1;
+    // v10.0:同一局接着下,上一手算过的局面留着用;换了规则、档位,或者局面没有往前走(悔棋、新局、
+    // 同一局面再问一次)就从空表开始 —— 同样的问题仍然得到同样的回答
+    sharp = prof.sharp;
+    const forWhom = difficulty + (renjuB ? "r" : "f");
+    if (!sharp || ttFor !== forWhom || stones <= ttStones || stones > ttStones + 2) ttGen = (ttGen % 250) + 1;
+    ttFor = forWhom; ttStones = stones;
     killers.fill(-1);
     history.fill(0);
 
@@ -1354,6 +1393,7 @@
    * 返回值以 me 的视角计;±WIN 量级表示已分胜负。
    */
   function setupEval(board2d, opts) {
+    sharp = false; ttFor = "";
     renjuB = !!(opts && opts.renju);
     resetFrom(board2d);
     h1 = 0; h2 = 0;

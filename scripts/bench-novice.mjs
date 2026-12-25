@@ -105,26 +105,44 @@ function gifted(G, h, me, renju) {
   return n >= 3 && A.threatHide(at(n - 2), me, renju) > 0 && A.threatHide(at(n - 1), me, renju) > 0;
 }
 
+/**
+ * 它下得像不像人(v10.0):没有威胁、可以随便选点时,这一手挨不挨着子、在好点里排第几。
+ * v9 用随机数让棋,安静的局面里两成的子周围一颗子都没有,三成排在二十名以外。
+ */
+function judge(b, m, s, me, Q) {
+  const at = (r, c) => DIRS.reduce((t, [dr, dc]) => t + worth(...line(b, r, c, s, dr, dc)) + 0.9 * worth(...line(b, r, c, me, dr, dc)), 0);
+  const v = at(m.r, m.c);
+  let better = 0, near = false;
+  for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) {
+    if (b[r][c]) { if (Math.abs(r - m.r) <= 1 && Math.abs(c - m.c) <= 1) near = true; } else if (at(r, c) > v) better++;
+  }
+  Q.quiet++; if (!near) Q.loose++; if (better >= 20) Q.far++;
+}
+
 /** 一局;x: 'w' 人胜 / 'l' 负 / 'd' 和 / 'q' 弃局;first:第一次的结果(悔棋之前;弃局算负) */
 function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoard(), h = []) {
   const C = G.GobanCore, A = G.GobanAi3;
   let undone = 0, first = null;
-  const end = (x) => ({ x, first: first || (x === "q" ? "l" : x), undone, h });
+  const fours = [];
+  const end = (x) => (o.quality && ((o.quality.four += fours.length), (o.quality.idle += fours.filter((n) => x !== "l" || h.length - n > 8).length)), { x, first: first || (x === "q" ? "l" : x), undone, h });
   while (h.length < 160) {
     const s = h.length % 2 ? "w" : "b";
-    let m;
+    let m, quiet = false;
     if (s === me) {
       if (habit.quit && !undone && A.fivePoints(b, C.opp(me), o.renju) >= 2 && !A.fivePoints(b, me, o.renju) && rnd() < habit.quit) return end("q");
       m = human(G, b, s, P, rnd, o.renju);
     } else {
-      const before = A.threatHide(b, me, o.renju);
+      const before = A.threatHide(b, me, o.renju), Q = o.quality;
+      quiet = !!Q && h.length >= 3 && !before && !A.threatHide(b, s, o.renju) && !A.fivePoints(b, me, o.renju) && !A.fivePoints(b, s, o.renju);
       m = A.aiMove(Object.assign({ board: b, side: s, renju: o.renju, rng: rnd, avoid: o.seen ? G.GobanSession.seenMoves(o.seen, h, o.renju) : undefined }, ai,
         o.ms ? {} : { nodeBudget: { easy: 6000, normal: 9000 }[ai.difficulty] || 9000 }));
       // 「一眼可见」= 横竖、三颗连着、周围空旷。最弱两级本来就什么都漏,不计
       if (/miss3$/.test(A.lastStage()) && before && !(ai.level <= 2)) { o.missLog.all++; if (before < 0.2) o.missLog.plain++; }
     }
     if (!m) return end("d");
+    if (quiet) judge(b, m, s, me, o.quality);
     b[m.r][m.c] = s; h.push({ r: m.r, c: m.c });
+    if (s !== me && o.quality && A.fivePoints(b, s, o.renju) === 1) fours.push(h.length);
     if (!C.findWinRule(b, m.r, m.c, s, o.renju)) continue;
     const x = s === me ? "w" : "l";
     if (!first) first = x;
@@ -139,8 +157,8 @@ function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoard(), h 
 }
 
 function run(job) {
-  const G = load(), P = PLAYERS[job.player], rnd = rngOf(job.seed), o = { renju: job.rule === "renju", ms: job.ms, missLog: { all: 0, plain: 0 } };
-  const out = { ...job, w: 0, l: 0, d: 0, gift: 0, made: 0, plies: [], miss: o.missLog };
+  const G = load(), P = PLAYERS[job.player], rnd = rngOf(job.seed), o = { renju: job.rule === "renju", ms: job.ms, missLog: { all: 0, plain: 0 }, quality: { quiet: 0, loose: 0, far: 0, four: 0, idle: 0 } };
+  const out = { ...job, q: o.quality, w: 0, l: 0, d: 0, gift: 0, made: 0, plies: [], miss: o.missLog };
   const count = (g, me) => {
     if (g.first === "w") out.w++; else if (g.first === "l") out.l++; else out.d++;
     out.plies.push(g.h.length);
@@ -199,11 +217,16 @@ async function main() {
     all.gift += gift; all.wins += wins; all.plies.push(...plies); all.miss += sum(g, (r) => r.miss.all); all.plain += sum(g, (r) => r.miss.plain);
     console.log((player + " " + name[color] + (ai && ai.level ? " L" + ai.level : "")).padEnd(11), String(row.p).padStart(3) + "%", `(${w}/${n}，未分 ${sum(g, (r) => r.d)}) · 送 ${gift}/${wins} · 手数 ${med(plies)}`,
       follow ? `· 平均 ${row.level.toFixed(1)} 级 · 最长连败 ${Math.max(...g.map((r) => r.maxLoss))} · 不重样 ${sum(g, (r) => r.shapes)}/${sum(g, (r) => r.all)}` : "");
-    if (follow && (row.p < 40 || row.p > 60)) fails.push(`${player}${name[color]} 胜率 ${row.p}%,不在 40–60%`);
+    if (follow && (row.p < 30 || row.p > 50)) fails.push(`${player}${name[color]} 胜率 ${row.p}%,不在 30–50%`);
   }
   const gift = pct(all.gift, all.wins), len = med(all.plies), seen = pct(all.plain, all.miss);
   console.log(`赢的局里电脑送的占 ${gift}% · 手数中位 ${len} · 漏看的活三里一眼可见的占 ${seen}% · ${rule}${habit ? " · " + habit : ""} · ${ms ? "真实时限" : "节点数"} · ${Math.round((Date.now() - t0) / 1000)}s`);
+  const q = {}; for (const k of ["quiet", "loose", "far", "four", "idle"]) q[k] = sum(res, (r) => r.q[k]);
+  const loose = pct(q.loose, q.quiet), far = pct(q.far, q.quiet);
+  console.log(`电脑的安静手 ${q.quiet}:周围没有子的 ${loose}% · 二十名以外 ${far}% · 每局冲四 ${(q.four / sum(res, (r) => r.plies.length)).toFixed(1)} 次,没换来赢棋的 ${pct(q.idle, q.four)}%`);
   if (follow) {
+    if (loose > 10) fails.push(`周围没有子的落点占 ${loose}%,超过 10%`);
+    if (far > 20) fails.push(`二十名以外的落点占 ${far}%,超过 20%`);
     for (const color of colors) {
       const lv = Object.keys(PLAYERS).map((x) => rows[x + color].level);
       // 相邻两级的水平接近时会并列,所以只要求不倒挂、首尾拉开

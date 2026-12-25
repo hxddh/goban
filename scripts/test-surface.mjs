@@ -1543,6 +1543,34 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.close();
 }
 
+// ---- S26. v10.0 落子的手感 ----
+// 落子声在子碰到盘面的那一刻响(此前一出现就响,电脑的子还要 0.26 秒才落定);电脑应完手,鼠标停着不动
+// 也看得见手里那一颗;还没应手就收回不算悔棋,应了手再退才算;悔棋的子是拿起来的。
+{
+  const page = await newPage();
+  await page.evaluate(() => { window.__src = []; const P = window.AudioContext.prototype, make = P.createBufferSource;
+    P.createBufferSource = function () { const n = make.call(this), ctx = this, go = n.start; n.start = function (at, ...r) { window.__src.push(Math.round((at - ctx.currentTime + Math.min(0.12, (ctx.baseLatency || 0) + (ctx.outputLatency || 0))) * 1000)); return go.call(n, at, ...r); }; return n; }; });
+  await setup(page, { mode: "ai", diff: "match", color: "b" });
+  const at = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), b = cv.getBoundingClientRect(), g = window.GobanDraw.geometry(), k = b.width / cv.width; return { x: b.left + (g.pad + c * g.step) * k, y: b.top + (g.pad + r * g.step) * k }; }, [r, c]);
+  const dark = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), g = window.GobanDraw.geometry(), q = Math.round(g.step * 0.2); return cv.getContext("2d").getImageData(g.pad + c * g.step + q, g.pad + r * g.step + q, 1, 1).data[0]; }, [r, c]);
+  const put = async (r, c, to) => { const p = await at(r, c); await page.mouse.move(p.x, p.y); await page.waitForTimeout(40); await page.mouse.down(); await page.mouse.up(); if (to) { const q = await at(to[0], to[1]); await page.mouse.move(q.x, q.y); } };
+  const plies = (n) => page.waitForFunction((n) => parseInt(document.getElementById("replay-pos").textContent.split("/")[1]) === n, n, { timeout: 8000 });
+  const out = { empty: await dark(12, 2) };
+  await put(7, 7, [12, 2]); await plies(2); await page.waitForTimeout(400);
+  out.ghost = await dark(12, 2);
+  out.late = await page.evaluate(() => window.__src.slice(0, 2));
+  out.land = await page.evaluate(() => [window.GobanDraw.placeDur({}), window.GobanDraw.placeDur({ ai: true })]);
+  await put(2, 12); await plies(3); await page.keyboard.press("z"); await page.waitForTimeout(300);
+  out.slip = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("goban.v12.save")); return [s.history.length, s.assisted]; });
+  await put(2, 12, [12, 2]); await plies(4); await page.waitForTimeout(300); await page.keyboard.press("z"); await page.waitForTimeout(300);
+  out.undo = await page.evaluate(() => { const s = JSON.parse(localStorage.getItem("goban.v12.save")); return [s.history.length, s.assisted]; });
+  const near = (a, b) => Math.abs(a - b) <= 45; // 设备报的延迟会跟着变,留一点余量
+  const ok = out.land[0] > 0 && out.land[1] > out.land[0] && near(out.late[0], out.land[0]) && near(out.late[1], out.land[1]) && out.ghost < out.empty - 60 &&
+    out.slip.join() === "2,false" && out.undo.join() === "2,true" && page.__errors.length === 0;
+  report("S26 v10.0 落子的手感:声音等子落定 · 轮到你时虚子一直在 · 手滑收回不算悔棋,应了手再退才算", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  await page.close();
+}
+
 await browser.close();
 server.close();
 fs.rmSync(WORKER_SRC_DIR, { recursive: true, force: true });
