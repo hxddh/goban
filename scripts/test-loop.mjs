@@ -454,7 +454,7 @@ const CJK = /[\u4e00-\u9fff]/;
   await page.close();
 }
 
-// ---- 12. 窄窗口终局(v1.74 改):终局卡在棋盘下方 —— 看得见、不压棋盘(此前侧栏收着时要靠棋盘下沿一扇门)----
+// ---- 12. 窄窗口终局(v1.74 改):结果写在顶栏那一行 —— 看得见、不压棋盘(此前侧栏收着时要靠棋盘下沿一扇门)----
 {
   const page = await newPage();
   await page.setViewportSize({ width: 820, height: 640 });
@@ -464,7 +464,7 @@ const CJK = /[\u4e00-\u9fff]/;
   for (const [r, c] of GAME) { await click(r, c); await page.waitForTimeout(100); }
   await page.waitForTimeout(1300); // v3.0:终局卡在赢的那一刻之后才进来
   const st = await page.evaluate(() => {
-    const card = document.getElementById("end-card"), board = document.getElementById("board-wrap");
+    const card = document.getElementById("end-card"), board = document.getElementById("surface"); // 画布比盘面多出一圈透明边,量盘面
     const a = card.getBoundingClientRect(), b = board.getBoundingClientRect();
     return { shown: !card.hidden && a.height > 0, inView: a.bottom <= innerHeight + 1 && a.top >= 0,
       overlap: !(a.bottom <= b.top + 1 || a.top >= b.bottom - 1 || a.right <= b.left + 1 || a.left >= b.right - 1),

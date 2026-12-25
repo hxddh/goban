@@ -8,9 +8,8 @@
 (function (global) {
   const SIZE = (global.GobanCore && global.GobanCore.SIZE) || 15;
 
-  /** Rendered board luminance per theme, measured off the painted base.
-   *  Drives how much edge a stone needs to keep its silhouette. */
-  const BOARD_LUM = { wood: 172, night: 95, day: 205 };
+  /** 盘面的亮度(#surface 画出来的,这里照抄一份):虚子收边用暗线还是亮线看它 */
+  const BOARD_LUM = { wood: 178, notebook: 242 };
 
   /** Stone radius as a fraction of the grid pitch. THE radius — see paintStone. */
   const STONE_R = 0.46;
@@ -30,47 +29,27 @@
   ];
 
   const THEMES = {
+    /* 枫木(v12.0):素的木色,深棕的刻线 */
     wood: {
-      boardMid: "#d3ad75",
-      line: "#2b1d0e", star: "#2b1d0e",
       style: "stone",
-      lastB: "#e2603f",
-      lastW: "#c23f22",
+      boardMid: "#d3ae7f",
+      line: "#42260c", lineA: 0.72, glint: "rgba(255, 240, 212, 0.26)", star: "#5b3c1a",
+      lastB: "#ff5c4d",
+      lastW: "#ff3b30",
       hint: "rgba(60, 34, 12, 0.85)",
-      forbid: "rgba(122, 38, 24, 0.85)",
-      reviewMark: "#8f2811",
+      forbid: "rgba(122, 30, 18, 0.9)",
+      reviewMark: "#b3200f",
     },
-    night: {
-      // v8.0:胡桃木配黄铜色的线。此前是蓝灰的板,黑子对盘面的亮度对比只有 1.14,靠一圈描边才看得见;现在 ≥ 2
-      boardMid: "#755745",
-      line: "#c2a071", star: "#dcbb86",
-      style: "stone",
-      lastB: "#e87456",
-      lastW: "#c23f22",
-      hint: "rgba(240, 226, 200, 0.88)",
-      forbid: "rgba(255, 164, 148, 0.95)",
-      reviewMark: "#ffa190",
-    },
-    day: {
-      boardMid: "#e6cd9f",
-      line: "#6b5344", star: "#6b5344",
-      style: "stone",
-      lastB: "#e2603f",
-      lastW: "#c23f22",
-      hint: "rgba(74, 52, 30, 0.85)",
-      forbid: "rgba(160, 58, 36, 0.85)",
-      reviewMark: "#a6321e",
-    },
-    /* 练习本:方格纸上用铅笔画的子 —— 黑子涂满,白子只勾一圈 */
+    /* 练习本:米白的方格纸上用铅笔画 —— 黑方是涂实的圆,白方是一笔画成的三角 */
     notebook: {
       style: "pencil",
-      paper: "#fbfaf5", grid: "#cfdcea", margin: "#e6a9a4",
-      line: "#5b6779", star: "#5b6779",
-      pencil: "#2b3342", pencilB: "#2b3342", pencilW: "#3a4456",
-      lastB: "#ff8a6e", lastW: "#c0392b",
+      paper: "#f6f2e9",
+      line: "#3e4c66", lineA: 0.62, star: "#5f6c88",
+      pencil: "#2a2f3c", pencilB: "#454b57", pencilW: "#282e3c", fill: "#fffefc",
+      lastB: "#ff5c4d", lastW: "#d8402f",
       hint: "rgba(39, 76, 118, 0.9)",
-      forbid: "rgba(176, 48, 34, 0.9)",
-      reviewMark: "#b03022",
+      forbid: "rgba(176, 48, 34, 0.8)",
+      reviewMark: "#b3281a",
     },
   };
 
@@ -100,10 +79,10 @@
     _model = modelFn;
     observeSize(canvas);
     if (!Bake) return;
-    // 精图从后台线程一张张到:盘面到了重画一次,棋子等到齐了再重画一次 —— 慢机器上也不会一张一画
+    // 精图从后台线程一张张到,等到齐了再重画一次 —— 慢机器上也不会一张一画
     let t = 0;
-    Bake.onReady((key) => {
-      if (/^board/.test(key)) _bareKey = ""; else if (Bake.pending()) return;
+    Bake.onReady(() => {
+      if (Bake.pending()) return;
       if (t) return;
       t = setTimeout(() => {
         t = 0; _stamps.clear(); baseSig = "";
@@ -114,21 +93,25 @@
   }
   let _onMaterial = null;
 
-  /** 盘以外、同一种材质的东西:顶栏两个座位的棋子、棋盘的正面。换主题、精图到了时叫一次。 */
+  /** 盘以外、同一种材质的东西:顶栏两个座位的棋子、设置里两块小棋盘。换主题、精图到了时叫一次。 */
   function paintFittings(themeId) {
     if (!Bake) return;
-    const pencil = (THEMES[themeId] || THEMES.wood).style === "pencil";
     document.querySelectorAll("canvas.seat-stone").forEach((cv) => {
       const px = 72, g = cv.getContext("2d");
       cv.width = cv.height = px;
-      paintStone(g, px / 2, px / 2, 21, cv.classList.contains("b") ? "b" : "w", themeId, { dpr: pencil ? 1.4 : 2 });
+      paintStone(g, px / 2, px / 2, 21, cv.classList.contains("b") ? "b" : "w", themeId, { dpr: 2 });
     });
-    const front = document.getElementById("board-front");
-    if (front) {
-      const im = Bake.front(themeId, 1024, 24);
-      front.width = im.width; front.height = im.height;
-      front.getContext("2d").drawImage(im, 0, 0);
-    }
+    document.querySelectorAll("canvas.theme-swatch").forEach((cv) => {
+      const w = 288, h = 176, id = cv.closest("[data-theme]").dataset.theme, th = THEMES[id], g = cv.getContext("2d");
+      cv.width = w; cv.height = h;
+      g.strokeStyle = th.line; g.globalAlpha = th.lineA; g.lineWidth = 2;
+      g.beginPath();
+      for (const x of [72, 144, 216]) { g.moveTo(x, 0); g.lineTo(x, h); }
+      for (const y of [52, 124]) { g.moveTo(0, y); g.lineTo(w, y); }
+      g.stroke(); g.globalAlpha = 1;
+      paintStone(g, 144, 124, 32, "b", id, { dpr: 2 });
+      paintStone(g, 216, 52, 32, "w", id, { dpr: 2 });
+    });
   }
 
   /**
@@ -224,7 +207,7 @@
    * 30 条线全落在半像素上,正是 v1.35 在主棋盘上修掉的那个缺陷。
    */
   function pitchFor(w) {
-    const step = Math.max(1, Math.round((w - 2 * (w * 0.037)) / (SIZE - 1)));
+    const step = Math.max(1, Math.round((w - 2 * (w * 0.04)) / (SIZE - 1)));
     const pad = Math.round((w - step * (SIZE - 1)) / 2);
     return { pad, step, w };
   }
@@ -358,40 +341,70 @@
     const seed = Math.abs(Math.sin(Math.floor(x / rr / 2.17) * 12.9898 + Math.floor(y / rr / 2.17) * 78.233) * 43758.5453) % 1;
     const variant = Math.floor(seed * (Bake ? Bake.KINDS : 6)); // 哪一颗:纹理、笔触的方向各不相同
 
+    /** 铅笔(v12.0)。progress < 1 时画到一半:圆是边勾边涂,三角是一笔走三边。 */
     const paintPencil = (g, cx, cy) => {
-      const r0 = rr * 0.86, rnd = mulberry32(911 + variant * 97 + (s === "b" ? 7 : 0));
-      const ink = s === "b" ? th.pencilB : th.pencilW;
-      // 手画的圈:半径随角度轻轻起伏,收笔越过起笔一点
-      const loop = (rad, wob, from, sweep) => {
-        const p1 = rnd() * 6.28, p2 = rnd() * 6.28;
-        g.beginPath();
-        for (let a = 0; a <= sweep; a += 0.12) {
-          const q = rad * (1 + wob * (Math.sin(a * 2 + p1) + 0.6 * Math.sin(a * 3 + p2)));
-          const px = cx + Math.cos(from + a) * q, py = cy + Math.sin(from + a) * q;
-          if (a) g.lineTo(px, py); else g.moveTo(px, py);
-        }
-      };
+      const rnd = mulberry32(97 * (variant + 1) + (s === "b" ? 11 : 23)), TAU = Math.PI * 2;
       g.save();
       if (ghost) g.globalAlpha *= 0.42;
-      g.lineCap = "round"; g.lineJoin = "round"; g.strokeStyle = ink;
-      loop(r0, 0.012, 0, 6.3);
-      g.fillStyle = th.paper; g.fill();                 // 盖住底下的格线
+      const a0 = g.globalAlpha;
+      g.lineJoin = "round"; g.lineCap = "round";
       if (s === "b") {
-        g.save();
-        loop(r0 * 0.985, 0.012, 0, 6.3); g.clip();
-        g.globalAlpha *= 0.8 * progress; g.fillStyle = ink; g.fillRect(cx - rr, cy - rr, rr * 2, rr * 2);
-        g.globalAlpha = ghost ? 0.3 : 0.55;             // 涂的方向:一排斜线,压在底色上
-        g.translate(cx, cy); g.rotate(-0.85 + variant * 0.07);
-        g.lineWidth = Math.max(1, rr * 0.13);
-        for (let d = -rr; d <= -rr + 2 * rr * progress; d += rr * 0.17) {
-          g.beginPath(); g.moveTo(-rr, d + (rnd() - 0.5) * rr * 0.08); g.lineTo(rr, d + (rnd() - 0.5) * rr * 0.08); g.stroke();
+        const R = rr * 0.955, ph = rnd() * TAU, w1 = 0.010 + 0.006 * rnd();
+        const loop = (k, to) => {
+          g.beginPath();
+          for (let i = 0; i <= 72 * to; i++) {
+            const a = (i / 72) * TAU - 1.2, q = R * k * (1 + w1 * Math.sin(2 * a + ph) + 0.006 * Math.sin(3 * a + ph * 2));
+            g[i ? "lineTo" : "moveTo"](cx + Math.cos(a) * q, cy + Math.sin(a) * q);
+          }
+        };
+        loop(1, 1); g.globalAlpha = a0 * progress; g.fillStyle = th.pencilB; g.fill();
+        g.save(); g.clip();
+        for (const [th0, n, al] of [[-0.8, 62, 0.17], [-0.66, 48, 0.11]]) {        // 两遍方向略不同的细笔痕
+          const an = th0 + rnd() * 0.12, c = Math.cos(an), q = Math.sin(an);
+          for (let i = 0; i < n * progress; i++) {
+            const d = ((i / (n - 1)) * 2 - 1) * R * 1.04 + (rnd() - 0.5) * R * 0.05, b = d + (rnd() - 0.5) * R * 0.05;
+            g.strokeStyle = "rgba(22,26,36," + (al + rnd() * 0.16) + ")"; g.lineWidth = R * (0.028 + rnd() * 0.03);
+            g.beginPath(); g.moveTo(cx - c * R * 1.2 - q * d, cy - q * R * 1.2 + c * d);
+            g.quadraticCurveTo(cx - q * b, cy + c * b, cx + c * R * 1.2 - q * d, cy + q * R * 1.2 + c * d); g.stroke();
+          }
         }
+        g.fillStyle = "rgba(255,255,255,0.075)";                                   // 纸的低处挂不住石墨
+        for (let i = 0; i < 420; i++) { const a = rnd() * TAU, q = Math.sqrt(rnd()) * R, z = R * 0.028; g.fillRect(cx + Math.cos(a) * q, cy + Math.sin(a) * q, z, z); }
+        const sheen = g.createRadialGradient(cx - R * 0.42, cy - R * 0.5, 0, cx - R * 0.42, cy - R * 0.5, R * 1.5);
+        sheen.addColorStop(0, "rgba(196,206,226,0.20)"); sheen.addColorStop(0.55, "rgba(170,182,206,0.05)"); sheen.addColorStop(1, "rgba(10,12,20,0.16)");
+        g.fillStyle = sheen; g.fillRect(cx - R * 1.1, cy - R * 1.1, R * 2.2, R * 2.2);
         g.restore();
+        g.globalAlpha = a0; loop(0.985, progress); g.strokeStyle = "rgba(28,32,43,0.75)"; g.lineWidth = R * 0.045; g.stroke();
+      } else {
+        const R = rr * 0.955, Q = R * 1.2, dy = R * TRI_DROP, V = [0, 1, 2].map((i) => {
+          const a = -Math.PI / 2 + (i * TAU) / 3 + (rnd() - 0.5) * 0.03, q = Q * (1 + (rnd() - 0.5) * 0.025);
+          return [cx + Math.cos(a) * q, cy + dy + Math.sin(a) * q];
+        });
+        // 圆角三角的轮廓采样成点:每条边有一点点弧
+        const pts = [], k = 0.085, at = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        for (let i = 0; i < 3; i++) {
+          const A = V[i], B = V[(i + 1) % 3], C = V[(i + 2) % 3], p = at(A, B, k), q = at(A, B, 1 - k), n = at(B, C, k), bow = (rnd() - 0.5) * R * 0.045;
+          const len = Math.hypot(q[0] - p[0], q[1] - p[1]), nx = -(q[1] - p[1]) / len, ny = (q[0] - p[0]) / len;
+          for (let j = 0; j < 40; j++) { const t = j / 40, w = 4 * t * (1 - t) * bow, z = at(p, q, t); pts.push([z[0] + nx * w, z[1] + ny * w]); }
+          for (let j = 0; j < 8; j++) { const t = j / 8, u = 1 - t; pts.push([u * u * q[0] + 2 * u * t * B[0] + t * t * n[0], u * u * q[1] + 2 * u * t * B[1] + t * t * n[1]]); }
+        }
+        const N = pts.length, m = Math.round(N * progress), line = (to, close) => {
+          g.beginPath(); for (let i = 0; i < to; i++) g[i ? "lineTo" : "moveTo"](pts[i][0], pts[i][1]); if (close) g.closePath();
+        };
+        line(N, true); g.globalAlpha = a0 * progress; g.fillStyle = th.fill; g.fill(); g.globalAlpha = a0;
+        line(m, m >= N); g.strokeStyle = th.pencilW; g.globalAlpha = a0 * 0.74; g.lineWidth = R * 0.118; g.stroke();
+        const h = rnd() * TAU;                                                     // 手的轻重
+        g.strokeStyle = "#222734";
+        for (let i = 0; i < m; i++) {
+          const t = i / N, w = 0.86 + 0.1 * Math.sin(t * 18.85 + h) + 0.05 * Math.sin(t * 44 + h * 2), q = pts[(i + 1) % N];
+          g.globalAlpha = a0 * 0.62 * w; g.lineWidth = R * 0.088 * w; g.beginPath(); g.moveTo(pts[i][0], pts[i][1]); g.lineTo(q[0], q[1]); g.stroke();
+        }
+        g.fillStyle = th.fill;                                                     // 纸纹:笔线里漏出一点点纸
+        for (let i = 0; i < m * 3.2; i++) {
+          const p = pts[(rnd() * m) | 0], ox = (rnd() + rnd() - 1) * R * 0.075, oy = (rnd() + rnd() - 1) * R * 0.075, z = R * (0.016 + 0.014 * rnd());
+          g.globalAlpha = a0 * (0.12 + 0.2 * rnd()); g.fillRect(p[0] + ox, p[1] + oy, z, z);
+        }
       }
-      g.lineWidth = Math.max(1.2 * dpr, rr * 0.105);
-      loop(r0, 0.014, -2.2 + variant * 0.2, 6.6 * progress); g.stroke();
-      g.globalAlpha *= 0.55; g.lineWidth = Math.max(dpr * 0.8, rr * 0.055);
-      loop(r0 * 0.985, 0.022, -1.2 + variant * 0.3, 6.1 * progress); g.stroke();
       g.restore();
     };
 
@@ -402,15 +415,15 @@
       g.drawImage(im, cx - h, cy - h, h * 2, h * 2);
     };
     const held = !!(opts && opts.held);                // 拿在手里:影子散开、离得远
-    const paintShadow = (g, cx, cy) => { if (Bake) place(g, Bake.shadow(themeId, held), cx, cy); };
+    const paintShadow = (g, cx, cy) => { if (Bake) place(g, Bake.shadow(held), cx, cy); };
 
     const paintDisc = (g, cx, cy) => {
       const disc = () => { g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); };
-      if (Bake) place(g, Bake.stone(s, variant, themeId), cx, cy);
+      if (Bake) place(g, Bake.stone(s, variant), cx, cy);
       else { disc(); g.fillStyle = s === "b" ? "#26282a" : "#f4f1e9"; g.fill(); }
       if (!ghost) return;
       // 虚子:同一颗子往中性灰压一档,没有影子,一圈线收边:浅的用暗线,深的用亮线
-      const mix = themeId === "night" && s === "b" ? 0.22 : GHOST_MIX;
+      const mix = GHOST_MIX;
       g.save(); g.globalAlpha = mix; disc(); g.fillStyle = GHOST_GREY; g.fill(); g.restore();
       const boardLum = BOARD_LUM[themeId] != null ? BOARD_LUM[themeId] : 188, raw = s === "b" ? 40 : 240;
       g.beginPath(); g.arc(cx, cy, rr - dpr * 0.5, 0, Math.PI * 2);
@@ -428,7 +441,6 @@
       if (!cv) {
         cv = sheet(half * 2);
         paint(cv.getContext("2d"), half, half);
-        if (kind === "pencil") graphite(cv, variant);
         if (_stamps.size > 160) _stamps.clear();        // 拖窗口时半径一直在变,别攒着
         _stamps.set(key, cv);
       }
@@ -437,18 +449,6 @@
     if (th.style === "pencil") { if (layer !== "shadow") stamp("pencil", paintPencil); return; }
     if (!ghost && layer !== "disc") stamp("shadow", paintShadow);
     if (layer !== "shadow") stamp("disc", paintDisc);
-  }
-
-  /** 铅笔涂过的地方露一点纸纹:石墨挂不住纸的低处。 */
-  function graphite(cv, seed) {
-    const g = cv.getContext("2d"), w = cv.width, im = g.getImageData(0, 0, w, w), d = im.data, rnd = mulberry32(seed + 1);
-    for (let i = 0; i < d.length; i += 4) {
-      const grain = rnd();
-      if (!d[i + 3] || d[i] > 200) continue;
-      const k = grain * grain * 0.24;
-      d[i] += (250 - d[i]) * k; d[i + 1] += (249 - d[i + 1]) * k; d[i + 2] += (243 - d[i + 2]) * k;
-    }
-    g.putImageData(im, 0, 0);
   }
 
   function ensureAnimLoop() {
@@ -548,51 +548,46 @@
     return _bare;
   }
 
+  /** 只画线、星、坐标;盘面是底下那一层 #surface(styles.css),这里是透明的 */
   function paintBare(ctx, o) {
     const { themeId, w, pad, step, dpr } = o;
     const th = THEMES[themeId] || THEMES.wood;
     const end = pad + step * (SIZE - 1);
     const hair = dpr >= 2 ? 1 : inkW(dpr);     // 2 倍屏上盘内线只用 1 个物理像素
     const edgeW = inkW(dpr >= 2 ? 2 : dpr);
-    const rule = (color, alpha, lineW, from, to, n0, n1) => {
+    const rule = (color, alpha, lineW, off) => {
       ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = lineW; ctx.lineCap = "butt";
       ctx.beginPath();
-      for (let i = n0; i <= n1; i++) {
-        const p = crisp(pad + i * step, lineW);
-        ctx.moveTo(from, p); ctx.lineTo(to, p);
-        ctx.moveTo(p, from); ctx.lineTo(p, to);
+      for (let i = 0; i < SIZE; i++) {
+        const p = crisp(pad + i * step, lineW) + off;
+        ctx.moveTo(pad, p); ctx.lineTo(end, p);
+        ctx.moveTo(p, pad); ctx.lineTo(p, end);
       }
       ctx.stroke(); ctx.globalAlpha = 1;
     };
-    if (th.style === "pencil") {
-      ctx.fillStyle = th.paper; ctx.fillRect(0, 0, w, w);
-      if (Bake) ctx.drawImage(Bake.board(themeId), 0, 0, w, w);
-      rule(th.grid, 1, inkW(dpr), 0, w, -1, SIZE);            // 方格纸:印好的格子一直到纸边
-      ctx.fillStyle = th.margin; ctx.fillRect(Math.round(pad * 0.34), 0, inkW(dpr), w);
-      rule(th.line, 0.55, inkW(dpr), pad, end, 0, SIZE - 1);  // 描过的十五路
-    } else {
-      ctx.fillStyle = th.boardMid; ctx.fillRect(0, 0, w, w);
-      if (Bake) { ctx.imageSmoothingQuality = "high"; ctx.drawImage(Bake.board(themeId), 0, 0, w, w); }
-      ctx.fillStyle = "rgba(255,248,230," + (themeId === "night" ? 0.16 : 0.4) + ")";
-      ctx.fillRect(0, 0, w, Math.max(1, dpr));                // 上沿倒角的光
-      rule(th.line, dpr >= 2 ? 0.85 : 0.72, hair, pad, end, 0, SIZE - 1);
+    const dot = (off, k) => {
+      for (const [r, c] of STARS) { ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step + off, Math.max(2, step * 0.049) * k, 0, Math.PI * 2); ctx.fill(); }
+    };
+    if (th.glint) {                                           // 刻进木头里的线:暗线旁边一丝亮
+      rule(th.glint, 1, hair, hair);
+      ctx.fillStyle = th.glint; dot(hair, 1.04);
     }
+    rule(th.line, th.lineA, hair, 0);
+    ctx.globalAlpha = Math.min(1, th.lineA + 0.1);
     ctx.strokeStyle = th.line; ctx.lineWidth = edgeW;
     const e0 = crisp(pad - 1, edgeW), e1 = crisp(end + 1, edgeW);
     ctx.strokeRect(e0, e0, e1 - e0, e1 - e0);
-    ctx.fillStyle = th.star;
-    for (const [r, c] of STARS) {
-      ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step, Math.max(2, step * 0.062), 0, Math.PI * 2); ctx.fill();
-    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = th.star; dot(0, 1);
     if (o.coords) {
       ctx.save();
-      ctx.fillStyle = th.line; ctx.globalAlpha = 0.6;
-      ctx.font = "500 " + Math.max(8, step * 0.24) + "px system-ui, -apple-system, sans-serif";
+      ctx.fillStyle = th.line; ctx.globalAlpha = 0.8;
+      ctx.font = "500 " + Math.max(8, step * 0.2) + "px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       for (let i = 0; i < SIZE; i++) {
         const p = pad + i * step;
-        ctx.fillText(String.fromCharCode(65 + i), p, end + pad * 0.55);
-        ctx.fillText(String(SIZE - i), pad * 0.42, p);
+        ctx.fillText(String.fromCharCode(65 + i), p, pad * 0.6);   // 字母在上边:下边是时间线
+        ctx.fillText(String(SIZE - i), pad * 0.6, p);
       }
       ctx.restore();
     }
@@ -623,9 +618,13 @@
   /** 朱点:「看这里」。最后一手、提示的那一手都是它。 */
   function paintDot(ctx, x, y, step, s, themeId) {
     const th = THEMES[themeId] || THEMES.wood;
-    ctx.beginPath(); ctx.arc(x, y, Math.max(2.4, step * 0.085), 0, Math.PI * 2);
+    ctx.beginPath(); ctx.arc(x, y, Math.max(2.4, step * 0.068), 0, Math.PI * 2);
     ctx.fillStyle = s === "b" ? th.lastB : th.lastW; ctx.fill();
   }
+
+  /** 三角的重心比外接圆心低一点;字要写在重心上 */
+  const TRI_DROP = 0.2;
+  function textDrop(s, themeId) { return s === "w" && (THEMES[themeId] || THEMES.wood).style === "pencil" ? 0.075 : 0.02; }
 
   /** 子上的手数:最后一手用朱。 */
   function numberInk(s, last) {
@@ -790,7 +789,8 @@
         const { x, y } = at(mv);
         const isLast = k === sb.moves.length - 1;
         ctx.beginPath();
-        ctx.arc(x, y, rr + ringW * 0.45, 0, Math.PI * 2);
+        const tri = textDrop(mv.color, themeId) > 0.05;          // 三角比圆高,圈放大一点、跟着往下
+        ctx.arc(x, y + (tri ? step * 0.05 : 0), (tri ? rr * 1.14 : rr) + ringW * 0.45, 0, Math.PI * 2);
         ctx.strokeStyle = ringColor;
         ctx.globalAlpha = isLast ? 0.9 : 0.45;
         ctx.lineWidth = ringW;
@@ -802,7 +802,7 @@
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillStyle = numberInk(mv.color, isLast);
-        ctx.fillText(String(num), x, y + step * 0.02);
+        ctx.fillText(String(num), x, y + step * textDrop(mv.color, themeId));
       }
       ctx.restore();
     }
@@ -846,7 +846,7 @@
       }
       if (rm.punish && !board[rm.punish.r][rm.punish.c] && !(rm.best && rm.best.r === rm.punish.r && rm.best.c === rm.punish.c)) {
         ctx.strokeStyle = vermilion;
-        ctx.lineWidth = Math.max(1.8, step * 0.075);
+        ctx.lineWidth = Math.max(1.6, step * 0.05);
         ctx.beginPath();
         ctx.arc(px(rm.punish), py(rm.punish), Math.max(4, step * 0.3), 0, Math.PI * 2);
         ctx.stroke();
@@ -880,7 +880,7 @@
         const isLast = !sb && i === lastIdx;
         ctx.font = (isLast ? "700 " : "600 ") + fs + "px -apple-system, system-ui, sans-serif";
         ctx.fillStyle = numberInk(s, isLast);
-        ctx.fillText(String(num), x, y + step * 0.02);
+        ctx.fillText(String(num), x, y + step * textDrop(s, themeId));
       }
       ctx.restore();
     }
@@ -902,49 +902,31 @@
         ctx.font = "600 " + fontPx + "px -apple-system, system-ui, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.fillText(String(v.n), x, y + step * 0.02);
+        ctx.fillText(String(v.n), x, y + step * textDrop(v.color, themeId));
       }
       ctx.restore();
     }
 
     if (winLine && winLine.length) {
-      // v3.0「赢的那一刻」:此前一根朱砂线一笔描过五颗子、五颗子各套一圈,和终局卡、胜负音乐
-      // 挤在同一瞬间,最该看的五颗子反被线和圈压着。现在:
-      //   0–300ms  整块棋盘蒙上一层自己的底色(其余的子退后)
-      //   150ms 起 五颗子一颗接一颗浮出来(每颗隔 90ms),各留一圈细环
-      //   700–1000ms 底色退去,只剩五圈细环;终局卡在这之后才进来(app.js WIN_BEAT_MS)
-      // 输了也是这五颗,环的颜色收敛一半,不庆祝。尊重减弱动效:直接是最后的样子。
-      // 环用朱砂:黑白两种子上都看得见(浅金在白子上几乎消失,v1.66 量过)。
-      const ring = th.reviewMark;
-      const rr = step * STONE_R;
-      const now = performance.now();
-      const T = WIN_MOMENT_MS;
-      const start = (m.winFlashUntil || 0) - T;
-      const el = prefersReducedMotion() ? T : Math.max(0, Math.min(T, now - start));
+      // 赢的那一刻(v3.0;v12.0 改):其余的子退后,五颗子一颗接一颗浮出来(每颗隔 90ms)并各点一粒朱点,
+      // 700–1000ms 其余的子回来,只剩五粒朱点;结果在这之后才进来(app.js WIN_BEAT_MS)。
+      // 输了也是这五颗,不另作声张。尊重减弱动效:直接是最后的样子。
+      const T = WIN_MOMENT_MS, start = (m.winFlashUntil || 0) - T;
+      const el = prefersReducedMotion() ? T : Math.max(0, Math.min(T, performance.now() - start));
       const veil = el < 300 ? el / 300 : el < 700 ? 1 : Math.max(0, 1 - (el - 700) / 300);
-      const loss = m.winTone === "loss";
       ctx.save();
       if (veil > 0) {
-        ctx.globalAlpha = 0.5 * easeOutCubic(veil);
-        ctx.fillStyle = th.style === "pencil" ? th.paper : th.boardMid;
-        ctx.fillRect(0, 0, w, w);
-        ctx.globalAlpha = 1;
+        ctx.clearRect(0, 0, w, w);
+        ctx.globalAlpha = 1 - 0.6 * easeOutCubic(veil);
+        ctx.drawImage(baseCanvas, 0, 0);
       }
       winLine.forEach((p, i) => {
-        const k = Math.max(0, Math.min(1, (el - 150 - i * 90) / 160));
-        const { x, y } = at(p);
-        if (veil > 0 && board[p.r][p.c]) {
+        const k = Math.max(0, Math.min(1, (el - 150 - i * 90) / 160)), s = board[p.r][p.c], q = at(p);
+        if (veil > 0 && s) {
           ctx.globalAlpha = Math.max(k, 1 - veil);
-          paintCellStone(ctx, p.r, p.c, board[p.r][p.c], { themeId: themeId, pad: pad, step: step, dpr: _dpr });
+          paintCellStone(ctx, p.r, p.c, s, { themeId: themeId, pad: pad, step: step, dpr: _dpr });
         }
-        if (k > 0) {
-          ctx.globalAlpha = easeOutCubic(k) * (loss ? 0.55 : 1);
-          ctx.beginPath();
-          ctx.arc(x, y, rr + Math.max(1, _dpr), 0, Math.PI * 2);
-          ctx.strokeStyle = ring;
-          ctx.lineWidth = Math.max(1.4, _dpr * 1.2);
-          ctx.stroke();
-        }
+        if (k > 0 && !m.moveNums) { ctx.globalAlpha = easeOutCubic(k); paintDot(ctx, q.x, q.y, step, s, themeId); }
       });
       ctx.restore();
     }

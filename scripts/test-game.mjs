@@ -879,7 +879,7 @@ const Practice = ctx.GobanPractice;
     assert(a1.r === a2.r && a1.c === a2.c, "反证:renju 为假时出口闸不改变任何结果");
   }
 
-  // ⑩ 禁手标记在四套主题上都看得见。判据是 WCAG 1.4.11 的图形对象门槛 3:1
+  // ⑩ 禁手标记在每套主题上都看得见。判据是 WCAG 1.4.11 的图形对象门槛 3:1
   //    —— 它不是文字,但它是一句规则声明,看不清等于没说。第一版四套全不合格
   //    (1.75 / 2.36 / 1.90 / 2.43),是截图先看出来的,数字是后补的。
   //    上界同样要守:标记比星位还重就成了棋子,而它是注记。
@@ -917,8 +917,8 @@ const Practice = ctx.GobanPractice;
       if (r2 < 3) bad.push(th + " 禁手标记只有 " + r2.toFixed(2) + ":1");
       if (r2 > rStar) bad.push(th + " 禁手标记(" + r2.toFixed(2) + ")比星位(" + rStar.toFixed(2) + ")还重");
     }
-    assert(checked === 4, "四套主题都量到了(" + checked + ")");
-    assert(bad.length === 0, "禁手标记四套主题都过 3:1 且不重过星位 (" + bad.join("; ") + ")");
+    assert(checked === 2, "两套主题都量到了(" + checked + ")");
+    assert(bad.length === 0, "禁手标记两套主题都过 3:1 且不重过星位 (" + bad.join("; ") + ")");
     // 反证:把 wood 换回第一版那个色,这条闸门必须报
     const weak = [150, 58, 44].map((v, i) => Math.round(v * 0.5 + hex("#d4a574")[i] * 0.5));
     assert(ratio(weak, hex("#d4a574")) < 3, "反证:第一版的 wood 标记色确实不合格(" +
@@ -992,47 +992,24 @@ const Practice = ctx.GobanPractice;
     assert(!/几乎总选黑|almost always takes black/.test(i18nSrc), "旧说法(几乎总选黑 / 你执白)不再出现");
   }
 
-  // ⑫ 失着圆点不再借用「胜」色(v1.56)。
-  //
-  // 弹层文案一直写着「红点为失着」,而 review.js 取的是 --win —— 四套主题下它分别是
-  // 金 / 薄荷绿 / 棕 / 红,**只有练习本那一套碰巧对得上**;而且用「胜」色标失着
-  // 本身就是反的。这条闸门守两件:取的是 --bad,且 --bad 四套都定义了并且看得见。
-  //
-  // 背景不是棋盘而是曲线面板(--btn-ghost 叠在 --panel 上),所以门槛按实测背景算。
+  // ⑫ 失着圆点取的是朱,而且在它落的两种底上都看得见(v1.56 立,v12.0 随两套主题改)。
+  // 窄窗口里曲线直接画在窗口底色上,宽窗口里画在白卡片上;门槛是图形对象的 3:1。
   {
-    const revSrc = fs.readFileSync(path.join(root, "src/web/js/review.js"), "utf8");
-    const noComments = revSrc.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-    // v6:颜色先取成 bad 再用。两头都要对上:bad 来自哪个 token、圆点用的是不是 bad
+    const noComments = fs.readFileSync(path.join(root, "src/web/js/review.js"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
     const src = noComments.match(/\bbad = token\("(--[\w-]+)"\)/), used = /g\.fillStyle = bad; g\.fill\(\)/.test(noComments);
-    const dot = src && used ? src : null;
-    assert(dot, "找得到失着圆点的取色处(扫不到东西的闸门永远是绿的)");
-    assert(dot[1] === "--bad", "失着圆点取 --bad,而不是 " + dot[1]);
-
-    const cssSrc = fs.readFileSync(path.join(root, "src/web/styles.css"), "utf8");
-    const cssNo = cssSrc.replace(/\/\*[\s\S]*?\*\//g, "");
-    const bads = [...cssNo.matchAll(/--bad:\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => m[1]);
-    assert(bads.length === 4, "四套主题都定义了 --bad(找到 " + bads.length + ")");
-    // 曲线面板实测合成背景(浏览器里量的,见 v1.56 说明):
-    const panels = { wood: "#272826", night: "#171614", day: "#b8bab5", notebook: "#c6c9c9" }; // v6:朱点外有一圈桌面色(--bg)
+    assert(src && used, "找得到失着圆点的取色处(扫不到东西的闸门永远是绿的)");
+    const cssNo = fs.readFileSync(path.join(root, "src/web/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const all = (k) => [...cssNo.matchAll(new RegExp(k + ":\\s*(#[0-9a-fA-F]{6})\\s*;", "g"))].map((m) => m[1]);
+    const dots = all(src[1]), beds = [...all("--bg"), ...all("--panel")];
+    assert(dots.length === 1 && beds.length === 3, "朱只定义一处;两套窗口底色和卡片底色都找得到(" + dots.length + " / " + beds.length + ")");
     const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-    const lm = ([r, g, b]) => {
-      const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
-      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
-    };
-    const rt = (a2, b2) => { const l1 = lm(a2), l2 = lm(b2); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
-    const names = Object.keys(panels);
-    const weakOnes = [];
-    bads.forEach((c, i) => {
-      const r2 = rt(hx(c), hx(panels[names[i]]));
-      if (r2 < 3) weakOnes.push(names[i] + " " + r2.toFixed(2) + ":1");
-    });
-    assert(weakOnes.length === 0, "四套主题的失着点都过 3:1 (" + weakOnes.join("; ") + ")");
-    // 反证:借回 --win 时,四套里有几套其实根本不是红的 —— 用色相判,不是亮度
-    const wins = [...cssNo.matchAll(/--win:\s*(#[0-9a-fA-F]{6})\s*;/g)].map((m) => m[1]);
-    assert(wins.length === 4, "四套主题都定义了 --win");
-    const reddish = (h) => { const [r, g, b] = hx(h); return r > g * 1.5 && r > b * 1.5; };
-    assert(bads.every(reddish), "反证:四套的 --bad 全是红系");
-    assert(!wins.every(reddish), "反证:--win 并非四套都是红系 —— 这正是它当不了「红点」的原因");
+    const lm = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+    const rt = (a2, b2) => { const l1 = lm(hx(a2)), l2 = lm(hx(b2)); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
+    const weak = beds.filter((b) => rt(dots[0], b) < 3);
+    assert(weak.length === 0, "失着点在每种底上都过 3:1 (" + weak.join(" ") + ")");
+    const [r, g, b] = hx(dots[0]);
+    assert(r > g * 1.5 && r > b * 1.5, "失着点是红系 (" + dots[0] + ")");
+    assert(rt("#d6a3a0", beds[0]) < 3, "反证:浅一档的红在窗口底色上确实不合格");
   }
 
   // ⑬ 成本:判定挂在每一手上,不能把落子拖慢。基准是困难档 2000ms 的预算。
@@ -3761,50 +3738,10 @@ const Practice = ctx.GobanPractice;
     "v5.0 puzzlesOfGame 从实战对局派生出中盘做杀题 (" + JSON.stringify(derived.map((p) => [p.type, p.ply])) + ")");
 }
 
-// --- v6.0: 打包的宋体子集 ---
-// 界面文案里的每一个字都得在字体里:少一个字,那个字就会在标题里突然换成黑体。
-// 改了文案就重跑 scripts/gen-fonts.py。这里自己解 woff2 的 cmap,不靠脚本当时的说法。
+// --- v12.0: 界面只用系统字体 ---
 {
-  const zlib = await import("node:zlib");
-  const cmapOf = (buf) => {
-    const n = buf.readUInt16BE(12), size = buf.readUInt32BE(20);
-    let p = 48;
-    const b128 = () => { let v = 0; for (;;) { const x = buf[p++]; v = v * 128 + (x & 127); if (!(x & 128)) return v; } };
-    let off = 0, at = -1, len = 0;
-    for (let i = 0; i < n; i++) {
-      const f = buf[p++], tag = f & 63, ver = f >> 6;
-      if (tag === 63) p += 4;
-      let l = b128();
-      if (tag === 10 || tag === 11 ? ver === 0 : ver !== 0) l = b128();
-      if (tag === 0) { at = off; len = l; }
-      off += l;
-    }
-    const t = zlib.brotliDecompressSync(buf.subarray(p, p + size)).subarray(at, at + len);
-    const have = new Set();
-    for (let i = 0; i < t.readUInt16BE(2); i++) {
-      const s = t.readUInt32BE(4 + i * 8 + 4);
-      if (t.readUInt16BE(s) === 12) {
-        for (let k = 0; k < t.readUInt32BE(s + 12); k++)
-          for (let c = t.readUInt32BE(s + 16 + k * 12); c <= t.readUInt32BE(s + 20 + k * 12); c++) have.add(c);
-      } else if (t.readUInt16BE(s) === 4) {
-        const seg = t.readUInt16BE(s + 6) / 2;
-        for (let k = 0; k < seg; k++)
-          for (let c = t.readUInt16BE(s + 16 + seg * 2 + k * 2); c <= t.readUInt16BE(s + 14 + k * 2) && c < 0xffff; c++) have.add(c);
-      }
-    }
-    return have;
-  };
-  const have = cmapOf(fs.readFileSync(path.join(root, "src/web/fonts/goban-serif.woff2")));
-  const text = ["zh", "en"].flatMap((l) => Object.values(ctx.GobanI18n.DICT[l])).filter((v) => typeof v === "string").join("");
-  const miss = [...new Set(text)].filter((c) => /[\u4e00-\u9fff\w]/.test(c) && !have.has(c.codePointAt(0)));
-  assert(have.size > 400, "字体子集读得出来 (" + have.size + " 字)");
-  assert(miss.length === 0, "字体字符齐全,少了就重跑 scripts/gen-fonts.py (" + miss.join("") + ")");
-  // 凡是把 styles.css 搬进安装包的地方,都得把字体也搬进去
-  const wf = path.join(root, ".github/workflows");
-  const places = [...fs.readdirSync(wf).map((f) => path.join(wf, f)), path.join(root, "scripts/package.sh"), path.join(root, "scripts/sync-frontend.sh")]
-    .map((f) => [path.basename(f), fs.readFileSync(f, "utf8")]).filter(([, t]) => /cp .*styles\.css/.test(t));
-  const forgot = places.filter(([, t]) => !/cp -R .*src\/web\/fonts/.test(t)).map(([f]) => f);
-  assert(places.length >= 6 && forgot.length === 0, "六处打包都带上字体 (" + places.length + " 处,漏 " + forgot.join(",") + ")");
+  const css = fs.readFileSync(path.join(root, "src/web/styles.css"), "utf8");
+  assert(!/@font-face/.test(css) && !fs.existsSync(path.join(root, "src/web/fonts")), "界面只用系统字体:没有打包字体,也没有 @font-face");
 }
 
 // --- v6.0: B27 诊断里的「可做杀」必须验算过 · B28 黑的挡点是禁手时白已经赢了 ---

@@ -90,6 +90,12 @@ const ORIGIN = "http://127.0.0.1:" + server.address().port;
 
 const browser = await chromium.launch({ executablePath: PW_CHROMIUM });
 const ctx = await browser.newContext();
+// v12.0:棋盘画布是透明的(盘面是底下的 #surface)。要量「眼睛看到的颜色」,先把像素叠到这套主题的盘面色上
+const BED = () => { window.__on = (d, th) => {
+  const T = window.GobanDraw.THEMES[th || document.documentElement.dataset.theme || "wood"], hex = T.paper || T.boardMid, bed = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const o = new Array(d.length); for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; for (let k = 0; k < 3; k++) o[i + k] = d[i + k] * a + bed[k] * (1 - a); o[i + 3] = 255; }
+  return o; }; };
+await ctx.addInitScript(BED);
 await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: ORIGIN });
 
 const shardArg = process.argv.find((a) => a.startsWith("--shard=")) || "";
@@ -342,7 +348,7 @@ if (runShard(1)) {
 {
   const page = await newPage();
   const leaks = [];
-  for (const theme of ["wood", "night", "day", "notebook"]) {
+  for (const theme of ["wood", "notebook"]) {
     await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
     await page.waitForTimeout(60);
     const found = await page.evaluate(() =>
@@ -548,7 +554,7 @@ if (runShard(1)) {
 {
   const page = await newPage();
   const zh = await page.evaluate(() => ({
-    undo: document.getElementById("undo").textContent,
+    undo: document.getElementById("undo").getAttribute("aria-label"),
     status: document.getElementById("status").textContent,
     practice: document.getElementById("open-practice").textContent,
     lang: document.documentElement.getAttribute("lang"),
@@ -557,7 +563,7 @@ if (runShard(1)) {
   await setLang(page, "en");
   await page.waitForTimeout(300);
   const en = await page.evaluate(() => ({
-    undo: document.getElementById("undo").textContent,
+    undo: document.getElementById("undo").getAttribute("aria-label"),
     status: document.getElementById("status").textContent,
     practice: document.getElementById("open-practice").textContent,
     title: document.getElementById("undo").getAttribute("title"),
@@ -588,14 +594,14 @@ if (runShard(1)) {
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForTimeout(500);
   const afterReload = await page.evaluate(() => ({
-    undo: document.getElementById("undo").textContent,
+    undo: document.getElementById("undo").getAttribute("aria-label"),
     lang: document.documentElement.getAttribute("lang"),
   }));
 
   // …and back to 中文
   await setLang(page, "zh");
   await page.waitForTimeout(300);
-  const backZh = await page.evaluate(() => document.getElementById("undo").textContent);
+  const backZh = await page.evaluate(() => document.getElementById("undo").getAttribute("aria-label"));
 
   report("G 中英切换：静态文案 + 运行时文案 + 持久化",
     zh.undo === "悔棋" && en.undo === "Undo" && en.title === "Undo (Z)" &&
@@ -648,7 +654,7 @@ if (runShard(1)) {
   const page = await newPage();
   await page.waitForTimeout(300);
   const rows = [];
-  for (const theme of ["wood", "night", "day", "notebook"]) {
+  for (const theme of ["wood", "notebook"]) {
     await page.evaluate((t) => document.querySelector(`#theme-seg button[data-theme="${t}"]`)?.click(), theme);
     await page.waitForTimeout(150);
     rows.push(await page.evaluate((t) => {
@@ -887,7 +893,7 @@ if (runShard(1)) {
 {
   const bad = [];
   const page = await newPage();
-  for (const theme of ["wood", "night", "day", "notebook"]) {
+  for (const theme of ["wood", "notebook"]) {
     await page.evaluate((t) => document.querySelector(`#theme-seg button[data-theme="${t}"]`)?.click(), theme);
     await page.waitForTimeout(150);
     const rows = await page.evaluate((t) => {
@@ -997,7 +1003,7 @@ if (runShard(1)) {
 // 中性灰、不透明画出，不投影 —— 所以这条闸门量三件事：半径、色相中性、和棋盘分离。
 {
   const bad = [];
-  for (const theme of ["wood", "night", "day"]) {
+  for (const theme of ["wood"]) { // 练习本的预览是淡铅笔,不照实物棋子的规矩
     const page = await newPage();
     await page.evaluate((t) => {
       const b = document.querySelector('[data-theme="' + t + '"]');
@@ -1029,7 +1035,7 @@ if (runShard(1)) {
       const g = document.getElementById("board").getContext("2d");
       const cx = Math.round(pad + 5 * step), cy = Math.round(pad + 5 * step);
       const n = Math.round(step * 0.75);
-      const d = g.getImageData(cx - n, cy - n, 2 * n + 1, 2 * n + 1).data;
+      const d = window.__on(g.getImageData(cx - n, cy - n, 2 * n + 1, 2 * n + 1).data);
       const at = (dx, dy) => ((n + dy) * (2 * n + 1) + (n + dx)) * 4;
       const lum = (i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
       // 沿中心行向右走，最大亮度跃变处即预览的轮廓
@@ -1134,8 +1140,8 @@ if (runShard(1)) {
       const out = { surfaces: [], text: [] };
       for (const [sel, label, pseudo, prop] of [["#more-menu", "菜单"], [".toast", "toast"],
                                   [".swap2-bar", "swap2 条"], [".badge", "badge"],
-                                  // v6:选中的主题是小棋盘外的一圈框,开关的底画在 ::before 上
-                                  [".theme-row button.active", "主题选中态", "::after", "outlineColor"],
+                                  // v6:选中的主题是小棋盘外的一圈墨,开关的底画在 ::before 上
+                                  [".theme-row button.active .theme-swatch", "主题选中态", null, "boxShadow"],
                                   ['.switch[aria-pressed="true"]', "开关开启态", "::before"]]) {
         const el = document.querySelector(sel);
         if (!el) { out.surfaces.push([label, "缺元素"]); continue; }
@@ -1245,7 +1251,7 @@ if (runShard(1)) {
 // dpr 上限。于是 v1.35–v1.37 的每一次改进都停在弹层边缘,而 练习 + 每日 是一整个模式。
 {
   const bad = [];
-  for (const theme of ["wood", "night", "day"]) {
+  for (const theme of ["wood", "notebook"]) {
     const page = await newPage();
     await page.evaluate((t) => document.querySelector('[data-theme="' + t + '"]').click(), theme);
     await page.waitForTimeout(250);
@@ -1256,9 +1262,7 @@ if (runShard(1)) {
       const D = window.GobanDraw;
       const p = D.pitchFor(cv.width);
       const g = cv.getContext("2d");
-      // 盘面中央偏上的一格中心 —— 避开交叉点(网格线)也避开棋子密集区
-      const px = (x, y) => { const d = g.getImageData(x, y, 1, 1).data; return [d[0], d[1], d[2], d[3]]; };
-      const probe = px(Math.round(p.pad + 1.5 * p.step), Math.round(p.pad + 1.5 * p.step));
+      const px = (x, y) => window.__on(g.getImageData(x, y, 1, 1).data);
       // 格距不能拿 pitchFor 重算来断言 —— 那是同义反复,practice.js 怎么写它都返回
       // 整数(闸门 R 第一版栽过一模一样的坑)。要量的是渲染结果:共享规则说竖线在
       // x = pad + k*step,那里就必须真有一条线,而两侧 4px 处必须没有。
@@ -1273,7 +1277,10 @@ if (runShard(1)) {
         want: Math.min(window.devicePixelRatio || 1, 2),
         // v8.0:盘面是真的木纹,两侧本来就不一样亮;要守的是「线在这儿,两边都不是线」
         lineDelta: +Math.min(Math.abs(onLine - offL), Math.abs(onLine - offR)).toFixed(1),
-        step: p.step, pad: p.pad, r: D.STONE_R, boardPx: probe,
+        step: p.step, pad: p.pad, r: D.STONE_R, clear: g.getImageData(Math.round(p.pad + 1.5 * p.step), Math.round(p.pad + 1.5 * p.step), 1, 1).data[3] === 0,
+        // v12.0:盘面是 #surface —— 练习棋盘整个落在它里面,底下就有盘
+        bed: (() => { const a = cv.getBoundingClientRect(), b = document.getElementById("surface").getBoundingClientRect(), k = a.width / cv.width * p.pad;
+          return a.left + k > b.left && a.right - k < b.right && a.top + k > b.top && a.bottom - k < b.bottom; })(),
       };
     });
     const tag = theme;
@@ -1281,8 +1288,9 @@ if (runShard(1)) {
     if (!(r.lineDelta > 12)) bad.push(tag + ":共享格距处没有网格线 Δ" + r.lineDelta);
     if (Math.abs(r.ratio - r.want) > 0.005) bad.push(tag + ":位图比 " + r.ratio + " ≠ " + r.want);
     if (r.r !== 0.46) bad.push(tag + ":STONE_R 变了 " + r.r);
-    // 画布必须真的画满一块盘 —— 透明就说明它又变回了「面板上的几个圆片」
-    if (r.boardPx[3] < 250) bad.push(tag + ":盘面没画满 alpha=" + r.boardPx[3]);
+    // 画布自己不画盘面(透明),盘面在它底下 —— 少了就变回「面板上的几个圆片」
+    if (!r.clear) bad.push(tag + ":画布上又画了一层盘面");
+    if (!r.bed) bad.push(tag + ":练习棋盘底下没有盘面");
     if (page.__errors.length) bad.push(tag + ":errs " + page.__errors.join("|"));
     await page.close();
   }
@@ -1697,15 +1705,9 @@ if (runShard(2)) {
     bad.length === 0, JSON.stringify({ bad, 规则: r.rules, 实测: r.out }));
 }
 
-// ---- Test AF: 主题色板认得出来，且没把名字一起藏掉 ----
-// 主题那一格从「木/夜/日/本」四个字改成了四块色板 —— 这是为了让控件列宽与语言无关
-// （四个字的自然宽 206px > 控件列 161px）。代价是标签不再显示，所以两件事得钉住：
-//   一、四块色板**互不相同**，否则「换了个主题」这件事在界面上没有任何痕迹；
-//   二、名字只是**视觉上**藏起来（font-size: 0），文本节点和 title 都还在 —— 实测
-//      无障碍名中文「木/夜/日/本」、英文「Wood/Night/Day/Paper」，鼠标悬停有 title。
-//      把文字换成空元素或 ::before 注入，名字就没了，而屏幕上看不出区别。
-// 每块色板画的是**它自己那套主题**的 --board-frame（[data-theme] 按钮内部重新声明
-// 了被预览主题的调色板 —— v1.32/v1.34 踩过的那个坑，这里是故意用它）。
+// ---- Test AF: 主题色板认得出来，名字也在 ----
+// v12.0:两块小棋盘是画出来的(Draw.paintFittings),名字写在下面。守四件:每块真的画了东西(画布不是空的)、
+// 盘面底色各不相同、大小铺满格子、中英都有名字和 title。
 {
   const bad = [];
   const page = await newPage();
@@ -1721,22 +1723,14 @@ if (runShard(2)) {
     const r = await page.evaluate(() => {
       const bs = [...document.querySelectorAll(".theme-row [data-theme]")];
       return bs.map((x) => {
-        const a = getComputedStyle(x, "::after");
-        // backgroundImage 在纯色时返回字符串 "none" —— 它是真值,写成
-        // `a.backgroundImage || a.backgroundColor` 就永远落不到纯色那一支,
-        // 于是一块画着纯色的色板会被判成「没有底色」。四套主题的 --board-frame
-        // 眼下都是渐变,但闸门不该把这个巧合写死。
-        const img = a.backgroundImage;
+        const cv = x.querySelector("canvas"), a = getComputedStyle(cv), d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
+        let ink = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) ink++;
         return {
           t: x.dataset.theme,
           name: (x.textContent || "").trim(),
           title: x.getAttribute("title") || "",
-          swatch: img && img !== "none" ? img : (a.backgroundColor || ""),
+          swatch: a.backgroundImage, ink: Math.round((400 * ink) / d.length),
           h: Math.round(parseFloat(a.height) || 0),
-          // 宽度和高度一样要量。v1.50 实测过这个漏洞:给 .pill button 加了
-          // `place-items: center` 之后,空的 ::after 被压成 0 宽,四块颜色在屏幕上
-          // 当场消失 —— 而 backgroundImage / height 一个没变,这条闸门照样绿。
-          // 「算出来有底色」不等于「画出来看得见」。
           w: Math.round(parseFloat(a.width) || 0),
           bw: Math.round(x.getBoundingClientRect().width),
           active: x.classList.contains("active"),
@@ -1744,7 +1738,7 @@ if (runShard(2)) {
       });
     });
     seen[lang] = r;
-    if (r.length !== 4) { bad.push(lang + ": 色板数量是 " + r.length + "，不是 4"); continue; }
+    if (r.length !== 2) { bad.push(lang + ": 色板数量是 " + r.length + "，不是 2"); }
     for (const x of r) {
       if (!x.name) bad.push(lang + ": " + x.t + " 的文本被删了 —— 无障碍名会变空");
       if (!x.title) bad.push(lang + ": " + x.t + " 没有 title，悬停认不出是哪套主题");
@@ -1754,14 +1748,12 @@ if (runShard(2)) {
       else if (x.w < x.bw * 0.5) {
         bad.push(lang + ": " + x.t + " 的色板只有 " + x.w + "px 宽，格子有 " + x.bw + "px —— 塌了");
       }
-      // 透明也算没画:纯色支拿到的是 rgba(0, 0, 0, 0) 而不是 "none"
-      if (!x.swatch || x.swatch === "none" || /,\s*0\)$/.test(x.swatch)) {
-        bad.push(lang + ": " + x.t + " 没有底色（" + x.swatch + "）");
-      }
+      if (x.swatch === "none") bad.push(lang + ": " + x.t + " 没有盘面底色");
+      if (x.ink < 5) bad.push(lang + ": " + x.t + " 的小棋盘上没有画东西(" + x.ink + "%)");
     }
     const uniq = new Set(r.map((x) => x.swatch));
     if (uniq.size !== r.length) {
-      bad.push(lang + ": 四块色板只有 " + uniq.size + " 种颜色 —— 认不出选的是哪一套");
+      bad.push(lang + ": 两块色板只有 " + uniq.size + " 种颜色 —— 认不出选的是哪一套");
     }
     if (r.filter((x) => x.active).length !== 1) {
       bad.push(lang + ": 选中态有 " + r.filter((x) => x.active).length + " 个");
@@ -2032,9 +2024,9 @@ if (runShard(2)) {
   report("AI 帮助里写的快捷键逐个按下去都管用", bad.length === 0, JSON.stringify({ bad, seen }));
 }
 
-// ---- Test AJ: 四套主题下的文字都得达 AA ----
+// ---- Test AJ: 两套主题下的文字都得达 AA ----
 // v1.32 花一整版把浅色主题的文字对比度做到 4.5:1，此后加了主题色板、焦点环、
-// keys-table…… 而**没有任何闸门守着**它。这条补上，四套主题各算一遍。
+// keys-table…… 而**没有任何闸门守着**它。这条补上，两套主题各算一遍。
 //
 // 写这条探针时我连踩四个坑，判据里都留了痕：
 //   一、底色可能是 `color(srgb r g b / a)` 这种新拼法，只认 rgb()/rgba() 会把它当
@@ -2201,7 +2193,7 @@ if (runShard(2)) {
     return res;
   };
 
-  for (const th of ["wood", "night", "day", "notebook"]) {
+  for (const th of ["wood", "notebook"]) {
     await page.evaluate((t) => { const x = document.querySelector('.theme-row [data-theme="' + t + '"]'); if (x) x.click(); }, th);
     await page.waitForTimeout(400);
     const c1 = await computed();
@@ -2242,7 +2234,7 @@ if (runShard(2)) {
   }
   if (page.__errors.length) bad.push("errs " + page.__errors.join("|"));
   await page.close();
-  report("AJ 四套主题的文字都达 AA", bad.length === 0, JSON.stringify({ bad, seen }));
+  report("AJ 两套主题的文字都达 AA", bad.length === 0, JSON.stringify({ bad, seen }));
 }
 
 // ---- Test AK: 顶栏按钮在最上层、弹层盖得住顶栏 ----
@@ -2510,7 +2502,7 @@ if (runShard(2)) {
           return { w: +bb.width.toFixed(2), h: +bb.height.toFixed(2) };
         } catch (_) { return null; }
       };
-      const out = { symbols: [], rows: {}, buttons: [] };
+      const out = { symbols: [], rows: {}, buttons: [], used: [...document.querySelectorAll("button svg.icon use")].map((u) => u.getAttribute("href").slice(1)) };
       for (const sym of document.querySelectorAll(".icon-defs symbol")) {
         out.symbols.push({ id: sym.id, vb: sym.getAttribute("viewBox") });
       }
@@ -2555,7 +2547,7 @@ if (runShard(2)) {
     // 只剩「⋯」一个图标按钮 —— 图标定义与图标按钮一一对应,多一个没用上的定义也算错
     if (r.symbols.length < 1) bad.push(lang + ": 没有图标定义 —— 覆盖不足");
     if (r.buttons.length < 1) bad.push(lang + ": 没有图标按钮 —— 覆盖不足");
-    const used = new Set(r.buttons.map((b) => b.sym));
+    const used = new Set(r.used);
     for (const sy of r.symbols) if (!used.has(sy.id)) bad.push(lang + ": 图标 " + sy.id + " 定义了却没人用");
 
     const vbs = [...new Set(r.symbols.map((x) => x.vb))];
@@ -2576,17 +2568,18 @@ if (runShard(2)) {
     }
     // 同一排里读起来要一样大
     for (const [name, list] of Object.entries(r.rows)) {
-      const hs = list.map((x) => (x.ink ? x.ink.h : 0)).filter(Boolean);
+      // v12.0:一排是四个不同的图形,比的是各自较长的那一边;「⋯」天生是一条线,不算
+      const hs = list.filter((x) => x.sym !== "i-more").map((x) => (x.ink ? Math.max(x.ink.w, x.ink.h) : 0)).filter(Boolean);
       if (hs.length < 2) continue;
       const ratio = +(Math.max(...hs) / Math.min(...hs)).toFixed(3);
       seen[lang]["ratio_" + name] = ratio;
-      if (ratio > 1.08) {
-        bad.push(lang + ": " + name + " 那一排图标墨迹高 " + JSON.stringify(hs) + " —— 最大/最小 " + ratio + "，同排读起来不一样大");
+      if (ratio > 1.2) {
+        bad.push(lang + ": " + name + " 那一排图标墨迹长边 " + JSON.stringify(hs) + " —— 最大/最小 " + ratio + "，同排读起来不一样大");
       }
     }
   }
   // 浏览器自己算的无障碍名，和上面的结构判据对一遍（只查结构不查计算值是同义反复）
-  for (const id of ["more-btn"]) {
+  for (const id of ["undo", "btn-hint", "btn-new", "more-btn"]) {
     const snap = await page.locator("#" + id).ariaSnapshot().catch(() => "");
     const m = /button "([^"]*)"/.exec(snap || "");
     const name = m ? m[1] : "";
@@ -2907,9 +2900,9 @@ if (runShard(2)) {
     const cv = document.getElementById("board");
     const g = window.GobanDraw.pitchFor(cv.width);
     const h = Math.max(6, Math.round(g.step * 0.22));
-    const d = cv.getContext("2d").getImageData(
+    const d = window.__on(cv.getContext("2d").getImageData(
       Math.round(g.pad + c * g.step) - h, Math.round(g.pad + r * g.step) - h,
-      h * 2 + 1, h * 2 + 1).data;
+      h * 2 + 1, h * 2 + 1).data);
     let sum = 0;
     for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
     return Math.round(sum / (d.length / 4));
@@ -3297,25 +3290,15 @@ if (runShard(2)) {
     bad.length === 0, JSON.stringify({ bad, seen }));
 }
 
-// AX 棋盘去掉木边之后，最外圈格线没有被圆角裁掉（v1.62）。
-//
-// v1.62 把 #board-wrap 的 8px 内边距与 var(--board-frame) 边带去掉了，棋盘自己
-// 带圆角。少一层装饰，而且内边距归零让画布每边多 8px —— 1280×800 下 728 → 744。
-//
-// 代价是圆角直接切在画布上：draw.js 把最外圈格线画在画布宽度的 **6%** 处，圆角是
-// var(--radius-lg) = 16px。窗口越小画布越小，6% 也越小，余量跟着缩 —— 所以判据
-// 必须在**最小支持窗口**上也成立，而不是只看默认尺寸。
-//
-// 反证在判据里自带：把 --radius-lg 调到大于 6% 的值，余量当场变负，这条就报。
+// AX 最外圈格线离盘面的边和圆角都够远(v1.62 立,v12.0 改:带圆角的是 #surface,画布透明、不裁)。
+// 边线上放得下整颗子,角上也不被圆角切到。
 {
   const bad = [], seen = {};
   const geo = (page) => page.evaluate(() => {
-    const cv = document.getElementById("board");
-    const r = cv.getBoundingClientRect();
-    const radius = parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0;
-    const inset = r.width * 0.06;           // draw.js 的外圈格线内缩比例
-    return { 画布: Math.round(r.width), 格线内缩: Math.round(inset),
-             圆角: Math.round(radius), 余量: Math.round(inset - radius) };
+    const cv = document.getElementById("board"), r = cv.getBoundingClientRect(), sf = document.getElementById("surface"), f = sf.getBoundingClientRect();
+    const g = window.GobanDraw.pitchFor(cv.width), k = r.width / cv.width, radius = parseFloat(getComputedStyle(sf).borderTopLeftRadius) || 0;
+    const inset = Math.min(r.left - f.left, r.top - f.top, f.right - r.right, f.bottom - r.bottom) + g.pad * k;
+    return { 格线内缩: Math.round(inset), 子半径: Math.round(g.step * k * window.GobanDraw.STONE_R), 圆角: Math.round(radius), 余量: Math.round(inset - radius) };
   });
 
   for (const [w, h] of [[1024, 600], [1280, 800]]) {
@@ -3324,26 +3307,22 @@ if (runShard(2)) {
     await page.waitForTimeout(300);
     const g = await geo(page);
     seen[w + "x" + h] = g;
-    if (g.余量 < 8) bad.push(w + "x" + h + ": 外圈格线离圆角只剩 " + g.余量 + "px —— 会被裁 " + JSON.stringify(g));
-    if (g.圆角 <= 0) bad.push(w + "x" + h + ": 画布没有圆角 —— 去掉木边后它得自己带");
+    if (g.余量 < 4) bad.push(w + "x" + h + ": 外圈格线离圆角只剩 " + g.余量 + "px —— 会被裁 " + JSON.stringify(g));
+    if (g.圆角 <= 0) bad.push(w + "x" + h + ": 盘面没有圆角");
+    if (g.格线内缩 < g.子半径 - 1) bad.push(w + "x" + h + ": 边线上的子会伸出盘面 " + JSON.stringify(g));
 
     // 反证：把圆角撑到大于格线内缩，这条判据必须当场翻脸
     const flipped = await page.evaluate(() => {
-      const cv = document.getElementById("board");
-      const keep = cv.style.borderRadius;
-      cv.style.borderRadius = "200px";
-      const r = cv.getBoundingClientRect();
-      const radius = parseFloat(getComputedStyle(cv).borderTopLeftRadius) || 0;
-      const out = Math.round(r.width * 0.06 - radius);
-      cv.style.borderRadius = keep;
-      return out;
+      const sf = document.getElementById("surface"); sf.style.borderRadius = "200px";
+      return true;
+    }).then(() => geo(page)).then(async (v) => { await page.evaluate(() => { document.getElementById("surface").style.borderRadius = ""; }); return v.余量;
     });
-    if (flipped >= 8) bad.push(w + "x" + h + ": 反证没生效 —— 圆角撑到 200px 余量仍有 " + flipped + "px");
+    if (flipped >= 4) bad.push(w + "x" + h + ": 反证没生效 —— 圆角撑到 200px 余量仍有 " + flipped + "px");
 
     if (page.__errors.length) bad.push(w + "x" + h + " errs " + page.__errors.join("|"));
     await page.close();
   }
-  report("AX 棋盘自带圆角，最外圈格线在两档窗口下都没被裁",
+  report("AX 盘面带圆角、边线放得下整颗子，最外圈格线在两档窗口下都没被裁",
     bad.length === 0, JSON.stringify({ bad, seen }));
 }
 }

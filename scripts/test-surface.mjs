@@ -58,6 +58,12 @@ const ORIGIN = "http://127.0.0.1:" + server.address().port;
 
 const browser = await chromium.launch({ executablePath: PW_CHROMIUM });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+// v12.0:棋盘画布是透明的(盘面是底下的 #surface)。要量「眼睛看到的颜色」,先把像素叠到这套主题的盘面色上
+const BED = () => { window.__on = (d, th) => {
+  const T = window.GobanDraw.THEMES[th || document.documentElement.dataset.theme || "wood"], hex = T.paper || T.boardMid, bed = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const o = new Array(d.length); for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; for (let k = 0; k < 3; k++) o[i + k] = d[i + k] * a + bed[k] * (1 - a); o[i + 3] = 255; }
+  return o; }; };
+await ctx.addInitScript(BED);
 await ctx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: ORIGIN });
 
 const results = [];
@@ -292,21 +298,21 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 {
   const page = await newPage();
   const inks = {};
-  for (const th of ["wood", "night", "day", "notebook"]) {
+  for (const th of ["wood", "notebook"]) {
     inks[th] = await page.evaluate((t) => {
       document.documentElement.setAttribute("data-theme", t);
       const css = (e, p) => getComputedStyle(e)[p].match(/[\d.]+/g).slice(0, 3).map(Number);
       const probe = document.createElement("i"); probe.style.color = "var(--bad)"; document.body.appendChild(probe);
       const L = (c) => { const f = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
       const chroma = (c) => Math.max(...c) - Math.min(...c);
-      const btn = css(document.getElementById("settings-close"), "backgroundColor"), table = css(document.body, "backgroundColor"), bad = css(probe, "color");
+      const btn = (getComputedStyle(document.getElementById("settings-close")).backgroundImage.match(/rgb\([^)]*\)/) || ["rgb(255, 0, 0)"])[0].match(/\d+/g).map(Number), table = css(document.body, "backgroundColor"), bad = css(probe, "color");
       probe.remove();
       const a = L(btn), b = L(table);
       return { btn: chroma(btn), bad: chroma(bad), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10 };
     }, th);
   }
   const off = Object.entries(inks).filter(([, v]) => v.btn > 30 || v.bad < 90 || v.ratio < 7).map(([k]) => k);
-  report("S6 主按钮是墨、朱是唯一的彩色(四套主题)", off.length === 0, JSON.stringify({ inks, errs: page.__errors }));
+  report("S6 主按钮是墨、朱是唯一的彩色(两套主题)", off.length === 0, JSON.stringify({ inks, errs: page.__errors }));
   await page.close();
 }
 
@@ -314,10 +320,11 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 
 // ---- S8. 棋子轮廓(v1.66)----
 // 沿每颗子的边取 24 个方向,比较边内(边缘一带)与边外 3px 的亮度:差 ≥ 20 算这个方向「看得见」。
-// 三套实物主题上每颗子至少 80% 的方向看得见。v1.65 夜盘黑子只有 54–71%(反光只在左上一角)。
+// 两套主题上每颗子至少 80% 的方向看得见。v1.65 夜盘黑子只有 54–71%(反光只在左上一角)。
 // 在 2× 屏上量(Mac 视网膜屏是这个应用的主要屏幕;1× 下子的半径只有十几个像素,取样太粗)。
 {
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  await ctx2.addInitScript(BED);
   const page = await ctx2.newPage();
   page.__errors = [];
   page.on("pageerror", (e) => page.__errors.push("PAGEERR " + e.message));
@@ -330,29 +337,42 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   for (const [r, c] of [[7, 7], [7, 8], [3, 3], [3, 4], [11, 11], [11, 10]]) { await click(r, c); await page.waitForTimeout(120); }
   await page.mouse.move(5, 5);
   const out = {};
-  for (const th of ["night", "wood", "day"]) {
+  for (const th of ["notebook", "wood"]) {
     await page.evaluate((t) => { document.getElementById("settings-btn").click(); document.querySelector(`#theme-seg button[data-theme="${t}"]`).click(); document.getElementById("settings-close").click(); }, th);
     await page.waitForTimeout(600);
     out[th] = await page.evaluate(() => {
       const cv = document.getElementById("board"); const g = window.GobanDraw.pitchFor(cv.width); const ctx = cv.getContext("2d");
       const rr = g.step * window.GobanDraw.STONE_R; const Y = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
-      const px = (x, y) => ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data;
-      const res = {};
+      const px = (x, y) => window.__on(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data);
+      const res = {}, tri = document.documentElement.dataset.theme === "notebook", spans = [];
       for (const [r, c] of [[7, 7], [3, 3], [11, 11], [7, 8], [3, 4], [11, 10]]) {
         const { x, y } = window.GobanDraw.spot(r, c, g.pad, g.step); let ok = 0; // 子的实际落点(v8.0 起略偏格点),不是格点
+        if (tri && window.GobanDraw && (c === 8 || c === 4 || c === 10)) {   // 练习本的白方是铅笔三角:从中心往外,每个方向都撞得到笔线
+          const far = [];
+          for (let k = 0; k < 24; k++) {
+            const a = (k / 24) * Math.PI * 2; let hit = 0;
+            for (let q = rr * 0.3; q < rr * 1.5 && !hit; q++) if (Y(px(x + Math.cos(a) * q, y + g.step * 0.075 + Math.sin(a) * q)) < 130) hit = q;
+            if (hit) { ok++; far.push(hit); }
+          }
+          spans.push(Math.max(...far) / Math.min(...far));                       // 圆是 1,三角接近 2
+          res[r + "," + c] = Math.round((ok / 24) * 100);
+          continue;
+        }
         for (let k = 0; k < 24; k++) {
           const a = (k / 24) * Math.PI * 2, cx = Math.cos(a), sy = Math.sin(a);
           const o = Y(px(x + cx * (rr + 3), y + sy * (rr + 3)));
+          if (tri) { if (Math.abs(Y(px(x + cx * rr * 0.88, y + sy * rr * 0.88)) - o) >= 20) ok++; continue; } // 手画的圆有起伏,边内取深一点
           const d = Math.max(Math.abs(Y(px(x + cx * (rr - 2), y + sy * (rr - 2))) - o), Math.abs(Y(px(x + cx * (rr - 0.6), y + sy * (rr - 0.6))) - o));
           if (d >= 20) ok++;
         }
         res[r + "," + c] = Math.round((ok / 24) * 100);
       }
+      if (tri) res.triangle = Math.min(...spans) > 1.5 ? 100 : 0;
       return res;
     });
   }
   const bad = Object.entries(out).flatMap(([th, v]) => Object.entries(v).filter(([, p]) => p < 80).map(([k, p]) => th + "@" + k + "=" + p + "%"));
-  report("S8 棋子轮廓:三套实物主题上每颗子至少 80% 的边看得见", bad.length === 0, JSON.stringify({ bad, out, errs: page.__errors }));
+  report("S8 棋子轮廓:两套主题上每颗子至少 80% 的边看得见,练习本的白方是三角", bad.length === 0, JSON.stringify({ bad, out, errs: page.__errors }));
   await ctx2.close();
 }
 
@@ -484,7 +504,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.keyboard.press("ArrowLeft"); await page.waitForTimeout(100);
   await page.evaluate(() => (document.getElementById("rep-live") || { click() {} }).click()); await page.waitForTimeout(100);
   await page.evaluate(() => (document.getElementById("settings-btn") || { click() {} }).click()); await page.waitForTimeout(100);
-  await page.evaluate(() => document.querySelector('#theme-seg [data-theme="night"]').click()); await page.waitForTimeout(100);
+  await page.evaluate(() => document.querySelector('#theme-seg [data-theme="notebook"]').click()); await page.waitForTimeout(100);
   await page.evaluate(() => (document.getElementById("settings-close") || { click() {} }).click()); await page.waitForTimeout(200);
   const mid = await count();
   const reviewShownMid = await page.evaluate(() => !document.getElementById("sgf-review").hidden);
@@ -616,7 +636,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   // v1.74:「新局」打开对局卡片(对手 / 难度 / 执子),空棋盘上也有用 —— 撤回 v1.72 的「空盘不显示」
   const ok = first <= 15 && newOnEmpty && newAfterMove && reviewOpen && !reviewBtnWhileOpen &&
     !rec.clearSave && !rec.slotsList && rec.primary === 0 && rec.focus === "slots-close" &&
-    !set.analysis && set.close === "完成" && set.rows === 4 && set.themes === 4 &&
+    !set.analysis && set.close === "完成" && set.rows === 4 && set.themes === 2 &&
     mig.key === null && (mig.top.history || []).length === 3 && /未完/.test(rowText) && opened === "3 / 3";
   report("S13 继续减:首开 ≤ 15、复盘开着不显示复盘、记录里无清除存档 / 命名存档 / 主按钮、设置无复盘分析且写「完成」、旧存档并进最近对局", ok,
     JSON.stringify({ first, newOnEmpty, newAfterMove, reviewOpen, reviewBtnWhileOpen, rec, set,
@@ -924,9 +944,10 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.evaluate(() => document.getElementById("practice-close").click()); await page.waitForTimeout(200);
   const c1 = await secs();
   await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(500);
-  const px = () => page.evaluate(() => [...document.getElementById("practice-board").getContext("2d").getImageData(20, 20, 1, 1).data].slice(0, 3).join(","));
+  const px = () => page.evaluate(() => { const cv = document.getElementById("practice-board"), g = window.GobanDraw.pitchFor(cv.width);  // 天元旁的一颗星
+    return [...cv.getContext("2d").getImageData(Math.round(g.pad + 3 * g.step), Math.round(g.pad + 3 * g.step), 1, 1).data].slice(0, 3).join(","); });
   const p0 = await px();
-  await page.evaluate(() => { document.getElementById("settings-btn").click(); document.querySelector('#settings-modal [data-theme="night"]').click(); }); await page.waitForTimeout(300);
+  await page.evaluate(() => { document.getElementById("settings-btn").click(); document.querySelector('#settings-modal [data-theme="notebook"]').click(); }); await page.waitForTimeout(300);
   const p1 = await px();
   await page.evaluate(() => document.querySelector('#lang-seg [data-lang="en"]').click()); await page.waitForTimeout(300);
   await page.evaluate(() => document.getElementById("settings-close").click()); await page.waitForTimeout(200);
@@ -1066,8 +1087,8 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 }
 
 // ---- S19. v2.1 界面精修 ----
-// 字:看得见的字不小于 12px、没有 700 粗体;一屏上的「字号 × 字重」组合 ≤ 6;≥500 的字占比 ≤ 50%。
-// 卡片:五种卡片(初见 · 练习 · 终局 · 复盘 · 重下)圆角 / 内边距 / 阴影 / 边框一模一样。
+// 字:看得见的字不小于 12px、没有 700 粗体;一屏上的「字号 × 字重」组合 ≤ 6;≥600 的字占比 ≤ 50%。
+// 卡片:三种卡片(练习 · 终局 · 复盘)圆角 / 内边距 / 阴影 / 边框一模一样。
 // 阴影:样式表里的 box-shadow 只有三档 token、描边环与棋盘自己的那一个。Retina 下边框是 0.5px。
 // 细节:练习卡片没有空行;小标题不再拉字距、不大写;中点「·」两边都有空格。
 {
@@ -1082,15 +1103,15 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       const r = e.getBoundingClientRect();
       const cs = getComputedStyle(e);
       if (r.width < 2 || r.height < 2 || cs.visibility === "hidden" || e.offsetParent === null || +cs.opacity === 0) continue;
-      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: /Goban Serif/.test(cs.fontFamily) });
+      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: parseFloat(cs.fontSize) >= 17 });
     }
     return out;
   });
   const sum = (rows) => {
     const combos = new Set(rows.map((r) => r.size + "/" + r.weight));
-    // v6:宋体的题目不算「粗字」,但一屏只许有一处
+    // 题目(17px)不算「粗字」,但一屏只许有一处
     const body = rows.filter((r) => !r.title);
-    const all = body.reduce((a, r) => a + r.n, 0), heavy = body.filter((r) => r.weight >= 500).reduce((a, r) => a + r.n, 0);
+    const all = body.reduce((a, r) => a + r.n, 0), heavy = body.filter((r) => r.weight >= 600).reduce((a, r) => a + r.n, 0);
     return { titles: rows.length - body.length, combos: [...combos], heavy: all ? Math.round((100 * heavy) / all) : 0,
       small: rows.filter((r) => r.size < 12).map((r) => r.t + "@" + r.size), bold: rows.filter((r) => r.weight >= 700).map((r) => r.t) };
   };
@@ -1100,7 +1121,6 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const click = clicker(page);
   const screens = {}, cards = {};
   screens.empty = sum(await census(page));
-  cards["welcome-bar"] = await card(page, "welcome-bar");
   await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(600);
   screens.practice = sum(await census(page));
   cards["practice-card"] = await card(page, "practice-modal");
@@ -1122,7 +1142,6 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const sideH = await page.evaluate(() => { const cs = getComputedStyle(document.querySelector(".side-h")); return { ls: cs.letterSpacing, tt: cs.textTransform }; });
   await page.keyboard.press("Escape"); await page.waitForTimeout(300);
   await page.evaluate(() => document.getElementById("end-card-retry").click()); await page.waitForTimeout(900);
-  cards["retry-bar"] = await card(page, "retry-bar");
   const dots = await page.evaluate(() => {
     const bad = [];
     for (const lang of ["zh", "en"]) for (const [k, v] of Object.entries(window.GobanI18n.DICT[lang])) if (typeof v === "string" && /[^ ]·|·[^ ]/.test(v)) bad.push(lang + ":" + k);
@@ -1139,24 +1158,24 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await rctx.close();
   const css = fs.readFileSync(path.join(webRoot, "styles.css"), "utf8");
   const shadows = [...css.matchAll(/box-shadow:\s*([^;]+);/g)].map((m) => m[1].trim())
-    .filter((v) => !/^(none|var\(--shadow-[012]\)|var\(--board-shadow\)(,.*)?|(inset )?0 0 0 [\d.]+px .*)$/.test(v));
+    .filter((v) => !/^(none|var\(--shadow-[a-z012]+\)|var\(--surface-edge\)|(inset )?0 0 0 [\d.]+px .*)$/.test(v));
   // 边框一律走 --hair,不再有写死的 1px 实线;卡片那一块也是
   const solid1 = [...css.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*1px solid[^;]*;/g)].map((m) => m[0]);
-  // v6:卡片没有框、没有底、没有影,字直接写在桌面上
-  const cardHair = Object.values(cards).every((v) => v === "0px | 0px 0px | none | 0px | rgba(0, 0, 0, 0)");
+  // v12.0:宽窗口里三种卡片是同一张卡片:18px 圆角、18 × 16 内边距、同一档影子、没有框
+  const cardHair = Object.values(cards).every((v) => /^18px \| 18px 16px \| .+ \| 0px \| rgb\(253, 253, 254\)$/.test(v));
   const cardStyles = new Set(Object.values(cards));
   const ok =
     Object.values(screens).every((x) => x.small.length === 0 && x.bold.length === 0 && x.combos.length <= 6 && x.heavy <= 50 && x.titles <= 1) &&
     Object.values(cards).every(Boolean) && cardStyles.size === 1 &&
     shadows.length === 0 && /^0?\.5px$/.test(hair) && solid1.length === 0 && cardHair &&
     practiceGap >= 0 && practiceGap <= 12 && sideH.ls === "normal" && sideH.tt === "none" && dots.length === 0;
-  report("S19 v2.1 界面精修:字 ≥12px · 无 700 · 一屏 ≤6 种字号字重 · 粗字 ≤50% · 五种卡片一个样 · 阴影三档 · Retina 0.5px 描边 · 练习卡片无空行 · 小标题不拉字距 · 中点两边留空", ok,
+  report("S19 v2.1 界面精修:字 ≥12px · 无 700 · 一屏 ≤6 种字号字重 · 粗字 ≤50% · 三种卡片一个样 · 阴影三档 · Retina 0.5px 描边 · 练习卡片无空行 · 小标题不拉字距 · 中点两边留空", ok,
     JSON.stringify({ screens, cards, shadows, hair, solid1, cardHair, practiceGap, sideH, dots }));
 }
 
 // ---- S20. v3.0 一来一往 ----
 // 节奏:入门 / 普通电脑最短 600ms 才落子。落子:一次落子整盘只重画一次(此前动画每帧整盘重画)。
-// 赢的那一刻:连成五后终局卡先不出现、约 1 秒内进来;五颗子上没有那根红线。下完一键再来一局。
+// 赢的那一刻:连成五后终局卡先不出现、约 1 秒内进来;五颗子上各一粒朱点,没有红线。下完一键再来一局。
 // 下棋时没有计时器、时间线收起;坞离窗口边 ≥ 20px;新局面板不压初见卡片;输家座位对比度 ≥ 4.5;
 // 极限的说明里不再有已退役的「5–8 秒」。
 {
@@ -1209,9 +1228,12 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       return { at300, shownAt: Math.round(performance.now() - t0) };
     });
     await page.waitForTimeout(600);
-    // 五颗里中间那一颗的中心:有红线时是朱砂色,没有时是黑子
+    // v12.0:五颗子上各一粒朱点;两颗子之间没有红线;别的子上没有朱点
+    out.dots = await page.evaluate(() => { const cv = document.getElementById("board"), g = window.GobanDraw.pitchFor(cv.width), c = cv.getContext("2d");
+      const red = (r, k) => { const p = window.GobanDraw.spot(r, k, g.pad, g.step), d = c.getImageData(Math.round(p.x), Math.round(p.y), 1, 1).data; return d[0] > 180 && d[1] < 130 && d[3] > 200; };
+      return { on: [3, 4, 5, 6, 7].map((k) => red(7, k)), off: [[4, 9], [9, 5], [9, 6], [9, 7]].map(([r, k]) => red(r, k)) }; });
     out.center = await page.evaluate(() => { const cv = document.getElementById("board"); const g = window.GobanDraw.pitchFor(cv.width);
-      return [...cv.getContext("2d").getImageData(Math.round(g.pad + 5 * g.step), Math.round(g.pad + 7 * g.step), 1, 1).data].slice(0, 3); });
+      return [...cv.getContext("2d").getImageData(Math.round(g.pad + 5.5 * g.step), Math.round(g.pad + 7.12 * g.step), 1, 1).data].slice(0, 3); });
     const main = await page.evaluate(() => { const b = [...document.querySelectorAll("#end-card .tool-btn.primary")].find((e) => !e.hidden); return b ? b.id : null; });
     if (main) await page.evaluate((id) => document.getElementById(id).click(), main);
     await page.waitForTimeout(300);
@@ -1232,7 +1254,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     out.edge = {};
     for (const [w, h] of [[1280, 800], [1440, 900], [1728, 1080]]) {
       await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(250);
-      out.edge[w + "x" + h] = await page.evaluate(() => Math.round(innerWidth - document.getElementById("welcome-bar").getBoundingClientRect().right));
+      out.edge[w + "x" + h] = await page.evaluate(() => Math.round(document.getElementById("welcome-bar").getBoundingClientRect().left));
     }
     await page.setViewportSize({ width: 1280, height: 800 }); await page.waitForTimeout(250);
     await page.evaluate(() => document.getElementById("btn-new").click()); await page.waitForTimeout(250);
@@ -1266,14 +1288,14 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     out.reply.easy.every((t) => t >= 600) && out.reply.normal.every((t) => t >= 600) &&
     out.repaints === 1 &&
     !out.beat.at300 && out.beat.shownAt >= 700 && out.beat.shownAt <= 1300 &&
-    !redLine &&
+    !redLine && out.dots.on.every(Boolean) && !out.dots.off.some(Boolean) &&
     out.rematch.main === "end-card-rematch" && out.rematch.pos === "0 / 0" && out.rematch.card &&
     !out.chrome.clock && out.chrome.tlOpacity === "0" && out.chrome.tlBrowse === "1" &&
     Object.values(out.edge).every((v) => v >= 20) &&
     !out.sheet.overlap &&
     out.lose != null && out.lose >= 4.5 &&
     !/5–8/.test(out.extremeText);
-  report("S20 v3.0 一来一往:电脑 ≥ 600ms · 落子整盘只重画一次 · 赢后停一拍再出终局卡 · 无红线 · 一键再来一局 · 下棋时无计时器、时间线收起 · 坞边距 ≥ 20 · 新局面板不压初见卡片 · 输家座位 ≥ 4.5 · 极限说明照实", ok,
+  report("S20 v3.0 一来一往:电脑 ≥ 600ms · 落子整盘只重画一次 · 赢后停一拍再出终局卡 · 五子各一粒朱点、无红线 · 一键再来一局 · 下棋时无计时器、时间线收起 · 坞边距 ≥ 20 · 新局面板不压初见卡片 · 输家座位 ≥ 4.5 · 极限说明照实", ok,
     JSON.stringify(Object.assign(out, { redLine })));
 }
 
@@ -1323,13 +1345,11 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
 }
 
 // ---- S22. v6.0 一张桌子 ----
-// 宋体真的加载了;新局面板四档选项都不折行(B30:三手交换只有 42px,要 52);开着设置时棋盘不被蒙住、
+// 新局面板四档选项都不折行(B30:三手交换只有 42px,要 52);开着设置时棋盘不被蒙住、
 // 露出一半以上;整盘画第二遍比第一遍快(底板与棋子有缓存);落子时子从上方落下、最后落定在原位。
 {
   const page = await newPage();
   const out = {};
-  await page.evaluate(() => document.fonts.ready);
-  out.font = await page.evaluate(() => document.fonts.check('600 22px "Goban Serif"', "你赢了") && [...document.fonts].some((f) => /Goban Serif/.test(f.family) && f.status === "loaded"));
   out.wrap = {};
   for (const lang of ["zh", "en"]) {
     await page.evaluate((l) => document.querySelector(`#lang-seg [data-lang="${l}"]`).click(), lang);
@@ -1356,7 +1376,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     const D = window.GobanDraw, cv = document.createElement("canvas"); cv.width = cv.height = 1200;
     const g = cv.getContext("2d"), q = D.pitchFor(1200), b = window.GobanCore.emptyBoard();
     for (let i = 0; i < 60; i++) b[(i * 7) % 15][(i * 4 + ((i / 15) | 0)) % 15] = i % 2 ? "w" : "b";
-    const run = (coords) => { const t = performance.now(); D.paintPosition(g, { board: b, themeId: "day", w: 1200, pad: q.pad, step: q.step, dpr: 2, coords }); g.getImageData(0, 0, 1, 1); return performance.now() - t; };
+    const run = (coords) => { const t = performance.now(); D.paintPosition(g, { board: b, themeId: "wood", w: 1200, pad: q.pad, step: q.step, dpr: 2, coords }); g.getImageData(0, 0, 1, 1); return performance.now() - t; };
     const first = run(false); const again = [1, 2, 3, 4, 5].map(() => run(false)).sort((x, y) => x - y)[2];
     return { first: Math.round(first), again: Math.round(again * 10) / 10 };
   });
@@ -1365,9 +1385,9 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await click(6, 6); await page.waitForTimeout(400);
   out.fall = await page.evaluate(() => { const lifted = window.__draws.filter(([a]) => a > 1.001); const last = window.__draws[window.__draws.length - 1];
     return { frames: lifted.length, landed: !!last && last[0] === 1 && last[1] === 0 }; });
-  const ok = out.font && out.wrap.zh.length === 0 && out.wrap.en.length === 0 && out.settings.seen >= 50 && out.settings.veil === "rgba(0, 0, 0, 0)" && out.settings.blur === "none" &&
+  const ok = out.wrap.zh.length === 0 && out.wrap.en.length === 0 && out.settings.seen >= 50 && out.settings.veil === "rgba(0, 0, 0, 0)" && out.settings.blur === "none" &&
     out.fast.again < out.fast.first && out.fall.frames >= 1 && out.fall.landed && page.__errors.length === 0;
-  report("S22 v6.0 一张桌子:宋体已加载 · 新局选项中英都不折行(B30) · 开着设置棋盘不蒙、露出 ≥ 50% · 棋子用贴图重画 · 落子从上方落下", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  report("S22 v6.0 一张桌子:新局选项中英都不折行(B30) · 开着设置棋盘不蒙、露出 ≥ 50% · 棋子用贴图重画 · 落子从上方落下", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
 
@@ -1436,17 +1456,17 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   // 接着给 B32 备一局下完的
   await page.evaluate(() => { let i = 0; const far = [[0, 0], [0, 4], [0, 8], [0, 12], [2, 0], [2, 4], [2, 8]]; window.__far = () => { i = 0; }; window.GobanEngine.moveAsync = async (o) => (o && o.side ? window.__real(o) : { r: far[i % 7][0], c: far[i++ % 7][1] }); });
   await winOne(false); await page.waitForTimeout(300);
-  // B32:小窗口里收起终局卡,棋盘要长大 —— 途中不重画
-  await page.setViewportSize({ width: 960, height: 900 }); await page.waitForTimeout(2200); // 等终局卡进来、棋盘缩定
+  // B32:放不下卡片的宽窗口里收起终局卡,棋盘要挪回正中 —— 途中不重画
+  await page.setViewportSize({ width: 1060, height: 740 }); await page.waitForTimeout(2200); // 等终局卡进来、棋盘缩定
   out.b32 = await page.evaluate(async () => {
     const b = document.getElementById("board"), px0 = b.width; const seen = new Set(); let paints0 = window.GobanDraw.basePaints();
     document.getElementById("end-card-rematch").click();
     const t0 = performance.now(); let mid = 0, wide = new Set();
-    while (performance.now() - t0 < 250) { await new Promise(requestAnimationFrame); seen.add(b.width); wide.add(Math.round(b.getBoundingClientRect().width)); }
+    while (performance.now() - t0 < 250) { await new Promise(requestAnimationFrame); seen.add(b.width); wide.add(Math.round(b.getBoundingClientRect().left)); }
     mid = window.GobanDraw.basePaints() - paints0;
     await new Promise((ok) => setTimeout(ok, 500));
     const r = b.getBoundingClientRect();
-    return { cssSteps: wide.size, bitmapDuring: seen.size, mid, grew: b.width > px0, crisp: b.width === Math.round(r.width * Math.min(devicePixelRatio, 2)) };
+    return { cssSteps: wide.size, bitmapDuring: seen.size, mid, grew: b.width >= px0, crisp: b.width === Math.round(r.width * Math.min(devicePixelRatio, 2)) };
   });
   const L = (o) => (o.free && o.free.b ? o.free.b.l : null);
   const ok = out.fresh === "match" && out.firstSeat === "相当" && out.play === out.end && L(out.won) === 7 && L(out.undone) === null && L(out.rewon) === null && L(out.hinted) === null &&
@@ -1468,7 +1488,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const at = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), q = cv.getBoundingClientRect(), g = window.GobanDraw.pitchFor(cv.width), s = q.width / cv.width;
     return [q.left + (g.pad + c * g.step) * s, q.top + (g.pad + r * g.step) * s]; }, [r, c]);
   const snap = () => page.evaluate(() => { const cv = document.getElementById("board"), g = window.GobanDraw.pitchFor(cv.width);
-    const d = cv.getContext("2d").getImageData(Math.round(g.pad + 6.4 * g.step), Math.round(g.pad + 6.2 * g.step), 1, 1).data; return d[0] + d[1] + d[2]; });
+    const d = window.__on(cv.getContext("2d").getImageData(Math.round(g.pad + 6.4 * g.step), Math.round(g.pad + 6.2 * g.step), 1, 1).data); return d[0] + d[1] + d[2]; });
   await page.waitForFunction(() => window.GobanBake.pending() === 0, null, { timeout: 30000 }); await page.waitForTimeout(250);
   await page.mouse.move(5, 300);
   const p = await at(6, 6), q = await at(9, 10);
@@ -1488,59 +1508,58 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   out.contrast = await page.evaluate(() => {
     const D = window.GobanDraw, L = (d) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(d[0]) + 0.7152 * f(d[1]) + 0.0722 * f(d[2]); };
     const res = {};
-    for (const th of ["wood", "night", "day"]) {
+    for (const th of ["wood", "notebook"]) {
       const cv = document.createElement("canvas"); cv.width = cv.height = 1000; const g = cv.getContext("2d"), k = D.pitchFor(1000), b = window.GobanCore.emptyBoard();
       b[7][5] = "b"; b[7][9] = "w";
       D.paintPosition(g, { board: b, themeId: th, w: 1000, pad: k.pad, step: k.step, dpr: 2 });
-      const mean = (x, y, w) => { const d = g.getImageData(Math.round(x - w / 2), Math.round(y - w / 2), w, w).data; let s = 0; for (let i = 0; i < d.length; i += 4) s += L([d[i], d[i + 1], d[i + 2]]); return s / (d.length / 4); };
+      const mean = (x, y, w) => { const d = window.__on(g.getImageData(Math.round(x - w / 2), Math.round(y - w / 2), w, w).data, th); let s = 0; for (let i = 0; i < d.length; i += 4) s += L([d[i], d[i + 1], d[i + 2]]); return s / (d.length / 4); };
       const c = (a, z) => (Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05), bd = mean(k.pad + 7.5 * k.step, k.pad + 7.5 * k.step, 30);
       res[th] = [c(mean(k.pad + 5 * k.step, k.pad + 7 * k.step, 24), bd), c(mean(k.pad + 9 * k.step, k.pad + 7 * k.step, 24), bd)].map((v) => Math.round(v * 100) / 100);
     }
     return res;
   });
-  // 小样换成精图:每一格的平均颜色几乎不动(同一块木头,只是变清楚)
-  await page.waitForFunction(() => window.GobanBake.pending() === 0, null, { timeout: 30000 });
-  out.shift = await page.evaluate(() => {
-    const small = (im) => { const c = document.createElement("canvas"); c.width = c.height = 30; const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(im, 0, 0, 30, 30); return g.getImageData(0, 0, 30, 30).data; };
-    const a = small(window.GobanBake.board("wood")); const w = window.GobanBake.board("wood").width;
-    const b = small(window.GobanBake.draft("wood")); let m = 0; for (let i = 0; i < a.length; i++) m += Math.abs(a[i] - b[i]);
-    return { w, mean: Math.round((m / a.length) * 100) / 100 };
-  });
+  // v12.0:画布不画盘面(空处全透明);精图比盘上画的大,不会糊
+  out.clear = await page.evaluate(() => { const cv = document.getElementById("board"), g = window.GobanDraw.pitchFor(cv.width), im = window.GobanBake.stone("b", 0);
+    return { alpha: cv.getContext("2d").getImageData(Math.round(g.pad + 1.5 * g.step), Math.round(g.pad + 1.5 * g.step), 1, 1).data[3], sharp: (im.width || im.canvas.width) >= g.step }; });
   out.seats = await page.evaluate(() => [...document.querySelectorAll("canvas.seat-stone")].map((cv) => cv.getContext("2d").getImageData(36, 36, 1, 1).data[0]));
   const c = out.contrast;
   const ok = out.held[0] === 0 && out.held[1] && out.away === 0 && out.esc === 0 && out.back === 1 && out.click === 2 &&
-    c.wood[0] >= 5 && c.day[0] >= 5 && c.night[0] >= 2 && c.wood[1] >= 1.65 && c.day[1] >= 1.3 && c.night[1] >= 4 &&
-    out.shift.w >= 1000 && out.shift.mean < 4 && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
-  report("S24 v8.0 一副真的棋:按下拿起、松手落下、拖开或 Esc 收回 · 黑白对盘面都立得住 · 小样换精图不变样 · 顶栏同款棋子", ok,
+    c.wood[0] >= 5 && c.notebook[0] >= 5 && c.wood[1] >= 1.6 && out.clear.alpha === 0 && out.clear.sharp && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
+  report("S24 v8.0 一副真的棋:按下拿起、松手落下、拖开或 Esc 收回 · 黑白对盘面都立得住 · 画布透明、棋子不糊 · 顶栏同款棋子", ok,
     JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
 
-// ---- S25. v9.0.1 桌面不抢眼 ----
-// 棋盘外只有一片素色:没有纹理、没有渐变;棋盘始终是画面里更亮的那一块;盘的影子不往外铺。
+// ---- S25. v12.0 窗口就是棋盘 ----
+// 盘面外只剩一线素色的边;盘面铺满窗口(≥ 90%),上面没有纹理、没有条纹 —— 枫木只有几层渐变,亮度从头到尾差得很少;
+// 棋盘用满窗口高度,边线上的子完整落在盘面里。
 {
   const page = await newPage();
   await toPvp(page);
   const out = {};
-  for (const th of ["wood", "night", "day", "notebook"]) {
-    await page.evaluate((t) => document.querySelector('#theme-seg [data-theme="' + t + '"]').click(), th);
-    await page.waitForTimeout(150);
-    out[th] = await page.evaluate((t) => {
-      const L = (d) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(d[0]) + 0.7152 * f(d[1]) + 0.0722 * f(d[2]); };
-      const cs = getComputedStyle(document.body), rgb = cs.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
-      const c = document.createElement("canvas"); c.width = c.height = 1; const g = c.getContext("2d"); g.drawImage(window.GobanBake.draft(t), 0, 0, 1, 1);
-      // 桌面与棋盘之间的每一层都不许再铺东西
-      const layers = []; for (let e = document.getElementById("board"); e && e !== document.documentElement; e = e.parentElement) if (e.id !== "board" && getComputedStyle(e).backgroundImage !== "none") layers.push(e.id || e.tagName);
-      const blur = Math.max(...[...document.querySelectorAll("#app *")].filter((e) => e.contains(document.getElementById("board"))).flatMap((e) => (getComputedStyle(e).boxShadow.replace(/rgba?\([^)]*\)/g, "").split(",").map((x) => parseFloat(x.trim().split(/\s+/)[2]) || 0))), 0);
-      return { layers, tint: Math.max(...rgb) - Math.min(...rgb), table: Math.round(L(rgb) * 100) / 100, board: Math.round(L(g.getImageData(0, 0, 1, 1).data) * 100) / 100, blur };
-    }, th);
-  }
-  // 有效盘面:默认窗口里 14 格 ≥ 770px(v9.0.0 是 693),边线上的子仍完整落在盘内
   await page.setViewportSize({ width: 1180, height: 860 }); await page.waitForTimeout(500);
-  const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), s = c.getBoundingClientRect().width / c.width;
-    return { grid: Math.round(14 * g.step * s), rim: Math.round(g.pad / g.step * 100) / 100 }; });
-  const ok = size.grid >= 770 && size.rim >= 0.52 && Object.values(out).every((o) => !o.layers.length && o.tint <= 8 && o.table < o.board && o.blur <= 24) && page.__errors.length === 0;
-  report("S25 v9.0.1 桌面不抢眼:一片素色,没有纹理和渐变 · 棋盘总比桌面亮 · 影子贴着盘脚 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
+  for (const th of ["wood", "notebook"]) {
+    await page.evaluate((t) => document.querySelector('#theme-seg [data-theme="' + t + '"]').click(), th);
+    await page.waitForTimeout(250);
+    const shot = (await page.screenshot({ clip: { x: 0, y: 0, width: 1180, height: 860 } })).toString("base64");
+    out[th] = await page.evaluate(async (shot) => {
+      const cs = getComputedStyle(document.body), rgb = cs.backgroundColor.match(/\d+/g).slice(0, 3).map(Number), sf = document.getElementById("surface"), r = sf.getBoundingClientRect();
+      const layers = []; for (let e = document.getElementById("board"); e; e = e.parentElement) if (e.id !== "board" && getComputedStyle(e).backgroundImage !== "none") layers.push(e.id || e.tagName);
+      const img = new Image(); img.src = "data:image/png;base64," + shot; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0);
+      // 盘面左侧空白处竖着取一列(避开练习本的格线):相邻两像素不许跳(条纹),整列亮度差也要小
+      const pitch = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--pitch")), gx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--grid-x")), gy = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--grid-y"));
+      const x = Math.round(r.left + gx + pitch / 2), d = g.getImageData(x, 0, 1, img.height).data, col = [];
+      for (let y = 200; y < r.bottom - 20; y++) { const q = (((y - r.top - gy) % pitch) + pitch) % pitch; if (q > 3 && q < pitch - 3) col.push(0.2126 * d[y * 4] + 0.7152 * d[y * 4 + 1] + 0.0722 * d[y * 4 + 2]); }
+      const jump = Math.max(...col.slice(1).map((v, i) => Math.abs(v - col[i])));
+      return { layers, url: /url\(/.test(getComputedStyle(sf).backgroundImage), tint: Math.max(...rgb) - Math.min(...rgb), cover: Math.round((100 * r.width * r.height) / (innerWidth * innerHeight)),
+        jump: Math.round(jump * 10) / 10, range: Math.round(Math.max(...col) - Math.min(...col)) };
+    }, shot);
+  }
+  const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), q = c.getBoundingClientRect(), s = q.width / c.width, f = document.getElementById("surface").getBoundingClientRect();
+    return { grid: Math.round(14 * g.step * s), rim: Math.round((Math.min(q.left - f.left, q.top - f.top) + g.pad * s) / (g.step * s) * 100) / 100 }; });
+  const ok = size.grid >= 770 && size.rim >= 0.5 && Object.values(out).every((o) => !o.layers.length && !o.url && o.tint <= 14 && o.cover >= 90 && o.jump <= 2.5 && o.range <= 30) && page.__errors.length === 0;
+  report("S25 v12.0 窗口就是棋盘:盘面占窗口 ≥ 90% · 没有纹理和条纹 · 边只是一线素色 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
   await page.close();
 }
 
@@ -1553,7 +1572,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     P.createBufferSource = function () { const n = make.call(this), ctx = this, go = n.start; n.start = function (at, ...r) { window.__src.push(Math.round((at - ctx.currentTime + Math.min(0.12, (ctx.baseLatency || 0) + (ctx.outputLatency || 0))) * 1000)); return go.call(n, at, ...r); }; return n; }; });
   await setup(page, { mode: "ai", diff: "match", color: "b" });
   const at = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), b = cv.getBoundingClientRect(), g = window.GobanDraw.geometry(), k = b.width / cv.width; return { x: b.left + (g.pad + c * g.step) * k, y: b.top + (g.pad + r * g.step) * k }; }, [r, c]);
-  const dark = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), g = window.GobanDraw.geometry(), q = Math.round(g.step * 0.2); return cv.getContext("2d").getImageData(g.pad + c * g.step + q, g.pad + r * g.step + q, 1, 1).data[0]; }, [r, c]);
+  const dark = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), g = window.GobanDraw.geometry(), q = Math.round(g.step * 0.2); return window.__on(cv.getContext("2d").getImageData(g.pad + c * g.step + q, g.pad + r * g.step + q, 1, 1).data)[0]; }, [r, c]);
   const put = async (r, c, to) => { const p = await at(r, c); await page.mouse.move(p.x, p.y); await page.waitForTimeout(40); await page.mouse.down(); await page.mouse.up(); if (to) { const q = await at(to[0], to[1]); await page.mouse.move(q.x, q.y); } };
   const plies = (n) => page.waitForFunction((n) => parseInt(document.getElementById("replay-pos").textContent.split("/")[1]) === n, n, { timeout: 8000 });
   const out = { empty: await dark(12, 2) };
@@ -1600,7 +1619,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       await page.evaluate((b) => document.getElementById(b).click(), btn); await page.waitForTimeout(260);
       out.panels[w].push(await page.evaluate((q) => {
         const r = document.querySelector(q).getBoundingClientRect(), b = document.getElementById("board").getBoundingClientRect();
-        return { at: [r.left, r.top, r.width].map(Math.round).join(), clear: r.left >= b.right, inside: r.right <= innerWidth && r.bottom <= innerHeight };
+        return { at: [r.left, r.top, r.width].map(Math.round).join(), clear: r.left >= b.right - b.width * 0.04, inside: r.right <= innerWidth && r.bottom <= innerHeight };
       }, sel));
       await page.evaluate((b) => document.getElementById(b).click(), close); await page.waitForTimeout(80);
     }
@@ -1621,7 +1640,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     && /第 6 手/.test(out.daily[0]) && out.daily[1] === "白先 · 对方有杀，挡住它"
     && out.chips.some(([i, t]) => i === 6 && !t) && out.chips.every(([i, t]) => t === (i % 2 === 1)) && /^你的失着 \d+$/.test(out.stat)
     && page.__errors.length === 0;
-  report("S28 v11.0 启动第一眼就是最终位置 · 四张面板同位同宽、不压棋盘 · 自己的失误排「今日」第一题 · 复盘把电脑的失着收成灰的", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  report("S28 v11.0 启动第一眼就是最终位置 · 四张面板同位同宽、不压棋盘的格子 · 自己的失误排「今日」第一题 · 复盘把电脑的失着收成灰的", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
 

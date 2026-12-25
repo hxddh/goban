@@ -488,8 +488,8 @@
     if (!THEMES[id]) id = "wood";
     themeId = id;
     document.documentElement.setAttribute("data-theme", id);
-    // 夜盘用深色标题栏,木盘/日间/练习本固定浅色标题栏(不随 macOS 深色模式反黑)
-    if (Host.setWindowColorScheme) Host.setWindowColorScheme(id === "night" ? "dark" : "light");
+    // 两套主题都是浅色标题栏(不随 macOS 深色模式反黑)
+    if (Host.setWindowColorScheme) Host.setWindowColorScheme("light");
     saveSettings();
     syncSettingsUI();
     Draw.paintFittings(id);
@@ -1463,6 +1463,7 @@
     if (!card) return;
     const show = endCardOn && result !== "play" && history.length > 0 && !endRevealAt;
     card.hidden = !show;
+    appEl.classList.toggle("ended", show);
     if (!show) return;
     const title = document.getElementById("end-card-title");
     const body = document.getElementById("end-card-body");
@@ -1767,7 +1768,6 @@
       ? sandbox.winLine
       : (variationCells && variationBase !== null ? null : winLine),
     winFlashUntil: inSandbox() ? 0 : winFlashUntil,
-    winTone: mode === "ai" && result !== "play" && result !== "draw" && result !== humanColor ? "loss" : "win",
     hover: hoverCell,
     lifted: liftedCell,
     hoverForbid: hoverForbid,
@@ -1786,101 +1786,72 @@
   function resizeCanvas() { Draw.resizeCanvas(); }
 
   /**
-   * 坞(终局卡 / 重下 / 复盘 / 练习卡片 / 初见一句话)放在哪、棋盘多大。
+   * 棋盘多大、盘面铺到哪、坞放在哪(v12.0:窗口就是棋盘)。
    *
-   * v1.74 只在「宽 − 高 ≥ 480」时把坞放在棋盘右侧,其余一律放在下方、棋盘让出坞的高度 ——
-   * 1024×600 复盘时棋盘只剩 239px(B15)。v1.75:**横向窗口(宽 ≥ 高)一律放在旁边**。
-   * 棋盘两侧放得下,棋盘原地不动;放不下,棋盘与坞当成一组居中(棋盘左移,必要时略缩),
-   * 但永远不再为坞让出高度。只有竖长窗口才放在下方。
+   *   col   宽窗口:盘面铺满整个窗口,双方与动作浮在棋盘两侧,棋盘用满高度。结果 / 复盘 / 练习是右边的一张卡片;
+   *         右边放得下,棋盘原地不动,放不下才往左让。
+   *   head  其余:顶上一行。结果、练习写在这一行里,棋盘不动;只有复盘在棋盘下面占一条。
+   *   slim  窄到一行写不下(< 760):结果、练习也收进下面那一条。
+   *
+   * 棋盘画布比盘面上下各多出 OVER:边上的子和影子才不会被裁掉。
    */
-  // v3.0:DOCK_EDGE —— 坞放在棋盘旁边、棋盘不用让位时,离窗口边至少 20px。此前只留 --stage-pad(6px),
-  // 1280×800 下终局卡离窗口右边 6px、1440×900 下 12px,左边却空着近 300px
-  const DOCK_W = 292, DOCK_MIN = 236, DOCK_GAP = 24, DOCK_EDGE = 20, DOCK_SLIM = 236;
-  /** 右边那一列:离棋盘、离窗口边、离上下边;没有坞时最窄多少、有坞时最窄多少 */
-  const COL_GAP = 16, COL_EDGE = 12, COL_Y = 6, COL_MIN = 124, COL_DOCK = 220;
+  const FLANK = 158, CARD_W = 216, CARD_GAP = 12, OVER = 8 / 836;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
   function layoutDock() {
-    const dock = document.getElementById("dock");
-    const root = document.documentElement;
+    const dock = document.getElementById("dock"), root = document.documentElement;
     const css = getComputedStyle(appEl);
     const px = (name, dflt) => { const v = parseFloat(css.getPropertyValue(name)); return isNaN(v) ? dflt : v; };
+    const set = (name, v) => root.style.setProperty(name, typeof v === "number" ? v + "px" : v);
     const W = window.innerWidth, H = window.innerHeight;
-    const small = W < 900 || H <= 700;           // 小窗口:坞窄一点、挨近一点,省下的给棋盘
-    const gap = small ? 22 : DOCK_GAP, dockW = small ? 284 : DOCK_W;
-    const pad = px("--stage-pad", 12), padY = px("--stage-y", 3), chrome = px("--chrome-h", 44), tl = px("--tl-h", 36);
-    // 看的是真的显示没有:练习卡片靠 .show、练习时对局那几张靠样式收起,都不是 hidden 属性
-    const empty = !dock || ![...dock.children].some((c) => !c.hidden && getComputedStyle(c).display !== "none");
-    const firstPaint = !lastLayout;
-    if (firstPaint && dock) dock.style.transition = "none";
-    appEl.classList.toggle("dock-empty", empty);
-    const side = W >= H;
-    appEl.classList.toggle("dock-side", side);
-    let board, shift = 0, dockH = 0, slim = dockW;
-    const b0 = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * padY - tl));
-    // v9.0.1:棋盘用满窗口的高度。两侧容得下一列字时,顶栏和时间线不再各占一整行 ——
-    // 座位、按钮、坞、时间线都进棋盘右边那一列(见 styles.css #app.col);容不下(竖窗、小方窗)才照旧上下排
-    const bar = document.querySelector(".chrome");
-    const full = Math.floor(Math.min(H - 2 * COL_Y - px("--slab", 6), W - 2 * (COL_MIN + COL_GAP + COL_EDGE)));
-    const col = side && full >= b0;
+    const edge = px("--edge", 10), chrome = px("--chrome-h", 50), side = px("--side", 22), firstPaint = !lastLayout;
+    const lights = px("--inset-left", 0);
+    const shown = (id) => { const c = document.getElementById(id); return !!c && !c.hidden && getComputedStyle(c).display !== "none"; };
+    let face = H - 2 * edge;                                    // 盘面的高,也是棋盘(连边)的宽
+    const cardL = lights ? lights + 6 : edge, cardR = CARD_W + CARD_GAP + side;   // macOS 的红绿灯在左上角
+    // 复盘:卡片放右边还是放下面,看哪样棋盘更大(下面那一条连间距约 170)
+    const beside = shown("review-side") && W >= 700 && Math.min(face, W - cardL - cardR) > H - chrome - edge - 170;
+    const col = beside || (W >= H && (W - face) / 2 >= FLANK);
     appEl.classList.toggle("col", col);
+    appEl.classList.toggle("head", !col && W >= 760);
+    appEl.classList.toggle("slim", !col && W < 760);
+    let x = W / 2, y, sl = edge, sr = edge, st = edge, sb = edge, dockH = 0;
     if (col) {
-      board = full;
-      // 坞有内容时要宽一点:两侧够宽(默认窗口、1280×800 起)棋盘原地不动,不够才往左挪
-      const need = empty ? COL_MIN : COL_DOCK;
-      const left = parseFloat(css.getPropertyValue("--inset-left")) > 0 ? parseFloat(css.getPropertyValue("--inset-left")) + 6 : pad; // macOS 的红绿灯在左上角
-      if ((W - board) / 2 < need + COL_GAP + COL_EDGE) {
-        board = Math.min(board, W - left - COL_GAP - need - COL_EDGE);
-        const spare = W - left - board - COL_GAP - COL_EDGE;
-        shift = Math.round(W - COL_EDGE - Math.min(dockW, spare) - COL_GAP - board / 2 - W / 2);
+      y = H / 2;
+      const card = shown("end-card") || shown("review-side") || shown("practice-modal");
+      if (card && (W - face) / 2 < cardR) {
+        face = Math.min(face, W - cardL - cardR);
+        x = W - cardR - face / 2;
       }
-      const x = Math.round(W / 2 + shift + board / 2 + COL_GAP), w = Math.min(dockW, W - x - COL_EDGE);
-      const top = Math.round((H - px("--slab", 6) - board) / 2);
-      root.style.setProperty("--col-x", x + "px");
-      root.style.setProperty("--col-w", w + "px");
-      appEl.classList.toggle("narrow", w < 200); // 一行排不下四个按钮:两行两列
-      root.style.setProperty("--col-top", top + "px");
-      const under = top + bar.offsetHeight + 28;
-      // v11.0:新局 / 设置 / 对局 / 快捷键都开在这一列里,同宽同位,不压棋盘;这一列太窄(< 240)时才往左借
-      const popW = Math.max(244, Math.min(304, W - x)), popX = Math.min(x - 6, W - 4 - popW), popY = top + bar.offsetHeight + 12;
-      root.style.setProperty("--pop-x", popX + "px");
-      root.style.setProperty("--pop-w", popW + "px");
-      root.style.setProperty("--pop-y", popY + "px");
-      dock.style.left = x + "px"; dock.style.top = under + "px"; dock.style.width = w + "px";
-      dock.style.maxHeight = Math.max(80, top + board - under - document.getElementById("timeline-row").offsetHeight - 12) + "px";
-    } else if (side) {
-      board = b0;
-      if (!empty) {
-        // 两侧空白放得下一张不窄于 240 的卡片,棋盘就原地不动(1280×800 空 250);放不下才让棋盘让位
-        // 放得下时离窗口边留 DOCK_EDGE;放不下(小窗口)时边距让给棋盘,仍按 --stage-pad
-        const room = (W - b0) / 2 - DOCK_EDGE - gap;
-        const edge = room < DOCK_MIN ? pad : DOCK_EDGE;
-        if (room < DOCK_MIN) {
-          // 棋盘要让位时先收坞(最窄 DOCK_SLIM),再缩棋盘
-          slim = Math.max(DOCK_SLIM, Math.min(dockW, W - 2 * pad - gap - b0));
-          board = Math.floor(Math.min(b0, W - 2 * pad - gap - slim));
-          shift = -Math.round((gap + slim) / 2);
-        }
-        const top = chrome + padY + Math.max(0, (H - chrome - 2 * padY - board - tl) / 2);
-        dock.style.left = Math.round(W / 2 + shift + board / 2 + gap) + "px";
-        dock.style.top = Math.round(top) + "px";
-        dock.style.width = Math.round(Math.min(slim, W - (W / 2 + shift + board / 2 + gap) - edge)) + "px";
-        dock.style.maxHeight = Math.round(board + tl) + "px";
-      }
+      const gx = Math.round(x + face / 2 + CARD_GAP), cy = Math.round(side + 34 + 12);
+      const cw = Math.min(280, W - gx - side), popW = Math.max(250, Math.min(316, W - gx - side));
+      set("--col-x", W - side - cw); set("--col-w", cw); set("--col-y", cy);
+      set("--pop-w", popW); set("--pop-x", W - side - popW);
+      set("--flank", Math.floor(x - face / 2));
+      appEl.classList.toggle("tight", x - face / 2 < FLANK - side);   // 左边让窄了:结果在卡片里,座位先收起
     } else {
-      dock.style.left = dock.style.top = dock.style.width = dock.style.maxHeight = "";
-      dockH = empty ? 0 : Math.ceil(dock.getBoundingClientRect().height);
-      board = Math.floor(Math.min(W - 2 * pad, H - chrome - 2 * padY - tl - dockH - (dockH ? 2 * pad : 0)));
+      st = chrome;
+      dockH = Math.ceil(dock.getBoundingClientRect().height);
+      sb = edge + dockH;
+      face = Math.min(W - 2 * edge, H - chrome - sb);
+      set("--sheet-w", Math.max(face, Math.min(692, W - 24)));
+      if (dockH) sl = sr = Math.floor((W - face) / 2);          // 下面有一条时,盘面收成一块棋盘
+      y = st + (H - st - sb) / 2;
     }
-    if (firstPaint && dock) { void dock.offsetWidth; dock.style.transition = ""; }
-    board = Math.max(160, board);
-    root.style.setProperty("--board-size", board + "px");
-    root.style.setProperty("--board-shift", shift + "px");
-    root.style.setProperty("--dock-h", dockH + "px");
-    const sig = board + "/" + shift + "/" + dockH;
-    // 棋盘尺寸带 .28s 过渡。v7.0(B32):过渡中不重画,画布由浏览器拉伸,停下来按最终尺寸画一次 ——
-    // 逐帧重画时底板缓存每帧作废、整块木纹重来,帧间隔 31–47ms
+    face = Math.max(150, Math.floor(face));
+    // 画布两边各多出一样的整数,中心落在整像素上,格线才清楚
+    const board = face + 2 * Math.round(face * OVER), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const snap = (v) => Math.round((v - board / 2) * dpr) / dpr + board / 2;
+    x = snap(x); y = snap(y);
+    const g = Draw.pitchFor(Math.round(board * dpr)), pad = g.pad / dpr, pitch = g.step / dpr;
+    set("--board-size", board); set("--board-x", x); set("--board-y", y);
+    set("--sf-l", sl); set("--sf-r", sr); set("--sf-t", st); set("--sf-b", sb);
+    set("--pitch", pitch); set("--grid-w", pitch * 14);
+    set("--grid-x", (((x - board / 2 + pad - sl) % pitch) + pitch) % pitch); set("--grid-y", (((y - board / 2 + pad - st) % pitch) + pitch) % pitch);
+    set("--rim", Math.max(14, Math.min(24, Math.round(H - sb - (y - board / 2 + pad + pitch * 14)) - 3)));
+    const sig = [board, x, y].join("/");
+    // 棋盘的位置和大小带 .28s 过渡。过渡中不重画,画布由浏览器拉伸,停下来按最终尺寸画一次(B32)
     if (sig === lastLayout) return;
     lastLayout = sig;
     dockAnimUntil = performance.now() + 340;
@@ -1901,11 +1872,10 @@
     let lastDockH = "";
     const watch = new ResizeObserver(() => {
       const d = document.getElementById("dock");
-      const h = (d ? Math.ceil(d.getBoundingClientRect().height) : 0) + "/" + document.querySelector(".chrome").offsetHeight;
+      const h = d ? String(Math.ceil(d.getBoundingClientRect().height)) : "";
       if (h !== lastDockH) { lastDockH = h; layoutDock(); }
     });
     watch.observe(document.getElementById("dock"));
-    watch.observe(document.querySelector(".chrome")); // 按钮折成两行时,坞跟着往下让
   }
   function cellAt(x, y) { return Draw.cellAt(x, y); }
   function draw() { Draw.draw(); }
@@ -2437,13 +2407,16 @@
       const sig = level + "|" + thinking + "|" + after;
       if (sub.dataset.sig !== sig) {
         sub.dataset.sig = sig;
-        sub.textContent = level;
+        sub.textContent = "";
+        const lv = document.createElement("span");
+        lv.className = "seat-level sr-only"; lv.textContent = level;
+        sub.append(lv);
         if (thinking) {
           const dots = document.createElement("span");
           dots.className = "seat-dots";
           dots.append(document.createElement("i"), document.createElement("i"), document.createElement("i"));
           sub.append(" ", dots);
-          if (after) sub.append(" " + after);
+          if (after) lv.append(" " + after);
         }
       }
       const over = result === "b" || result === "w" || result === "draw";
@@ -2545,7 +2518,8 @@
     syncSettingsUI();
     // v1.74:复盘开着时,时间线那一行换成局势曲线(见 styles.css #app.reviewing)
     const reviewing = Review.isSideOpen() && !!Review.getData() && history.length >= 2;
-    if (reviewing !== appEl.classList.contains("reviewing")) {
+    const wasReviewing = appEl.classList.contains("reviewing");
+    if (reviewing !== wasReviewing) {
       appEl.classList.toggle("reviewing", reviewing);
       layoutDock();
     }
@@ -2786,7 +2760,7 @@
   }
   function placePopover(el, anchor) {
     const r = anchor.getBoundingClientRect();
-    el.style.top = Math.round(r.bottom + 6) + "px";
+    el.style.top = Math.round(r.bottom + 8) + "px";
     el.style.right = Math.max(8, Math.round(window.innerWidth - r.right)) + "px";
   }
   function openSheet() {
@@ -3044,7 +3018,7 @@
   if (verEl) verEl.textContent = window.GOBAN_VERSION || "—";
   document.documentElement.setAttribute("lang", I18n.lang() === "en" ? "en" : "zh-CN");
   document.documentElement.setAttribute("data-theme", themeId);
-  if (Host.setWindowColorScheme) Host.setWindowColorScheme(themeId === "night" ? "dark" : "light");
+  if (Host.setWindowColorScheme) Host.setWindowColorScheme("light");
 
   try { migrateSlots(); } catch (_) {}
   gameGen += 1;

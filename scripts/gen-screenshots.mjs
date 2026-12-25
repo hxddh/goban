@@ -67,8 +67,8 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
 });
 const ctx = await browser.newContext({
-  viewport: { width: 960, height: 900 },
-  deviceScaleFactor: 1.5,
+  viewport: { width: 860, height: 896 },
+  deviceScaleFactor: 2,
 });
 
 async function fresh() {
@@ -115,7 +115,7 @@ async function play(page, r, c) {
   return "slow";
 }
 
-// ── 全景 + 四套主题：人机 · 相当 · 执黑（全是默认档，不用改设置）
+// ── 全景 + 两套主题：人机 · 相当 · 执黑（全是默认档，不用改设置）
 // v7.0:「相当」的起步级会漏看,黑用同一级;仍可能十来手就分出胜负 —— 那就换一局,全景要的是中局
 for (let attempt = 0; attempt < 8; attempt++) {
   const page = await fresh();
@@ -144,13 +144,13 @@ for (let attempt = 0; attempt < 8; attempt++) {
   await page.screenshot({ path: path.join(OUT, "board.png") });
   console.log("✓ board.png");
 
-  for (const th of ["wood", "night", "day", "notebook"]) {
+  for (const th of ["wood", "notebook"]) {
     await page.click("#more-btn"); await page.click("#settings-btn"); await page.waitForTimeout(350); // v1.74:设置在「⋯」里
     await page.click(`#theme-seg button[data-theme="${th}"]`); await page.waitForTimeout(300);
     await page.keyboard.press("Escape"); await page.waitForTimeout(500);
     await page.mouse.move(5, 5); await page.waitForTimeout(300);
     await baked(page);
-    await page.locator("#board").screenshot({
+    await page.locator("#surface").screenshot({
       path: path.join(OUT, `theme-${th}.png`), scale: "css",
     });
     console.log("✓ theme-" + th + ".png");

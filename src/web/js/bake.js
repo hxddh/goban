@@ -1,13 +1,13 @@
 /**
- * 盘、子、桌的材质(v8.0):逐像素按光照算出来,没有图片素材。一盏大窗在左上。
+ * 棋子与影子的材质(v12.0):逐像素按光照算出来,没有图片素材。一扇大的柔光窗在左上。
  *
- * 画得慢(一块盘约一秒),所以分两步:主线程先要一张小样(几十毫秒),后台线程算好精图再换上,
- * 换上时只是变清楚,不变样。每种材质按固定尺寸只算一次,画的时候缩放,拖窗口不重算。
+ * 黑子是缎面的石:左上一片宽而柔的光,上缘一线收边,下缘映着木色;白子是磨过的贝:中间饱满,
+ * 边缘变薄、透一点暖。盘面本身是一片素的木色(styles.css 的 #surface),没有纹理和条纹。
  *
- *   board(id)          → canvas  木 / 纸的盘面(没有格线)
- *   stone(s, v, id)    → canvas  一颗子,半径 STONE_PX,居中;v 是第几颗(纹理不同)
- *   shadow(id)         → canvas  子的影,同一套尺寸
- *   front(id, w, h)    → canvas  板的正面
+ * 画得慢,所以分两步:主线程先要一张小样(几毫秒),后台线程算好精图再换上 —— 只变清楚,不变样。
+ *
+ *   stone(s, v)        → canvas  一颗子,半径 STONE_PX,居中;v 是第几颗(光的位置略有不同)
+ *   shadow(lifted)     → canvas  子的影,同一套尺寸
  *   onReady(fn)        精图到了,叫画家重画
  *
  * @module bake
@@ -15,152 +15,78 @@
 (function (global) {
   /** 全部算法。整个函数会以源码形式送进后台线程(zero:// 下 worker 取不到脚本),所以不能引用外面的东西。 */
   const core = function () {
-    const norm = (x, y, z) => { const k = Math.hypot(x, y, z) || 1; return [x / k, y / k, z / k]; };
-    const L = norm(-0.46, -0.58, 0.67);              // 窗的方向:x 右、y 下、z 朝眼
-    const HV = norm(L[0], L[1], L[2] + 1);
-    const mix = (a, b, t) => a + (b - a) * t;
     const cl = (x, a, b) => (x < a ? a : x > b ? b : x);
     const ss = (a, b, x) => { const t = cl((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-    const P = new Float32Array(65536);
-    for (let i = 0, a = 12345; i < 65536; i++) { a = (Math.imul(a ^ (a >>> 15), 2246822519) + 0x9e3779b9) | 0; P[i] = ((a ^ (a >>> 13)) >>> 0) / 4294967296; }
-    /** 平滑噪声;px / py 是周期(平铺用),默认 256 */
-    const n2 = (x, y, px, py) => {
-      const xi = Math.floor(x), yi = Math.floor(y), mx = px || 256, my = py || 256;
-      let u = x - xi, v = y - yi; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
-      const x0 = ((xi % mx) + mx) % mx, x1 = (x0 + 1) % mx, y0 = ((yi % my) + my) % my, y1 = (y0 + 1) % my;
-      return mix(mix(P[x0 << 8 | y0], P[x1 << 8 | y0], u), mix(P[x0 << 8 | y1], P[x1 << 8 | y1], u), v);
-    };
-    const fbm = (x, y) => (0.5 * n2(x, y) + 0.25 * n2(x * 2.03 + 17, y * 2.03 + 31) + 0.125 * n2(x * 4.12 + 51, y * 4.12 + 94)) / 0.875;
+    const LK = Math.hypot(0.36, 0.5, 0.79), L = [-0.36 / LK, -0.5 / LK, 0.79 / LK];   // 窗的方向:x 右、y 下、z 朝眼
+    /** 可复现的随机数:第 v 颗子的脾气 */
+    const rnd = (n) => { const q = Math.sin(n * 127.1 + 311.7) * 43758.5453; return q - Math.floor(q); };
     const lin = (h) => [1, 3, 5].map((i) => Math.pow(parseInt(h.substr(i, 2), 16) / 255, 2.2));
     const ENC = new Uint8ClampedArray(4097);
     for (let i = 0; i <= 4096; i++) ENC[i] = 255 * Math.pow(i / 4096, 1 / 2.2);
     const enc = (x) => ENC[x <= 0 ? 0 : x >= 1 ? 4096 : (x * 4096) | 0];
     const image = (w, h) => ({ w: w, h: h, d: new Uint8ClampedArray(w * h * 4) });
+    const WOOD = lin("#d3ae7f");                       // 盘面映到子的下缘
 
-    // 三种木色。v8.0 试过年轮和木丝,盘上全是竖条,抢格线和棋子,去掉了:只留颜色、光和细颗粒
-    const WOOD = {
-      wood: { base: "#d2a765", deep: "#b5813f", gloss: 0.12, off: 0 },
-      day: { base: "#dbc59b", deep: "#cdb487", gloss: 0.08, off: 40 },
-      night: { base: "#7f5f4a", deep: "#674c3d", gloss: 0.13, off: 90 },
-    };
-    const ROOM = { wood: { amb: 1, bounce: "#d3a363" }, day: { amb: 1.1, bounce: "#e6d3ac" }, night: { amb: 0.8, bounce: "#6b4f3e" } };
-
-    function board(id, w) {
-      return id === "notebook" ? paper(w) : wood(id, w);
-    }
-
-    function wood(id, w) {
-      const T = WOOD[id] || WOOD.wood, im = image(w, w), d = im.d, off = T.off, E = lin(T.base), D = lin(T.deep);
-      const Q = 1524 / w;                              // 噪声按 1524 的板算,小样和精图是同一块木头
-      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
-        const u = x / w, v = y / w, sx = x * Q, sy = y * Q;
-        const dp = cl((fbm(u * 1.4 + off, v * 1.4) - 0.5) * 0.35, 0, 1);                    // 大片的浓淡,很缓
-        const grain = (n2(sx * 0.45 + off, sy * 0.45) - 0.5) * 0.022;                       // 不分方向的细颗粒
-        const lum = (1 + grain) * (1.09 - 0.25 * (u * 0.45 + v * 0.75) - 0.05 * u * v);
-        const s1 = (u - 0.2) * 1.1 + (v - 0.02) * 1.5, sheen = T.gloss * Math.exp(-s1 * s1 * 5) * 0.22;
-        const i = (y * w + x) * 4, dither = (P[(x * 7 + y * 131) & 65535] - 0.5) * 1.6;
-        for (let j = 0; j < 3; j++) d[i + j] = enc(mix(E[j], D[j], dp) * lum + sheen * (j === 2 ? 0.85 : 1)) + dither;
-        d[i + 3] = 255;
-      }
-      return im;
-    }
-
-    /** 练习本的纸:有一点纸浆的起伏,从左上暗到右下。 */
-    function paper(w) {
-      const im = image(w, w), d = im.d, Q = 1524 / w;
-      for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
-        const i = (y * w + x) * 4, sx = x * Q, sy = y * Q;
-        const t = (n2(sx * 0.5, sy * 0.5) - 0.5) * 5 + (fbm(sx * 0.02, sy * 0.02) - 0.5) * 7 - 11 * ((x / w) * 0.4 + (y / w) * 0.6) + 3;
-        d[i] = 251 + t; d[i + 1] = 250 + t; d[i + 2] = 244 + t * 1.15; d[i + 3] = 255;
-      }
-      return im;
-    }
-
-    /** 一颗子:双凸透镜。中间平缓,最后一成陡然圆下去。黑是哑光的石,白是贝。 */
-    function stone(s, variant, rr, id, SS) {
-      const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, R = ROOM[id] || ROOM.wood, B = lin(R.bounce);
-      const white = s === "w", rot = P[variant * 31 + 3] * 6.28, cs = Math.cos(rot), sn = Math.sin(rot);
-      const curve = 0.5 + P[variant * 17 + 9], ox = P[variant * 5 + 2] * 60, tone = 1 + (P[variant * 23 + 1] - 0.5) * (white ? 0.035 : 0.16);
-      const kH = white ? 0.56 : 0.52, wrap = white ? 0.34 : 0.12, soft = white ? 0.1 : 0.2, mic = white ? 0.006 : 0.035, S2 = SS * SS, Q = 46 / rr;
-      const ALB = white ? [0.95, 0.928, 0.868] : [0.0105, 0.0112, 0.0125];
-      const lo = Math.floor(half - rr) - 1, hi = Math.ceil(half + rr) + 1;
+    /** 一颗子:双凸透镜。中间平缓,最外一圈收圆。 */
+    function stone(s, variant, rr, SS) {
+      const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, S2 = SS * SS, white = s === "w";
+      const j0 = (rnd(variant * 3 + 1) - 0.5) * 0.06, j1 = (rnd(variant * 3 + 2) - 0.5) * 0.06, tone = 1 + 0.12 * (rnd(variant * 3 + 3) - 0.5);
+      const lo = Math.floor(half - rr) - 1, hi = Math.ceil(half + rr) + 1, c = [0, 0, 0];
       for (let py = lo; py < hi; py++) for (let px = lo; px < hi; px++) {
         let r0 = 0, g0 = 0, b0 = 0, n = 0;
         for (let q = 0; q < S2; q++) {
-          const x = (px + ((q % SS) + 0.5) / SS - half) / rr, y = (py + (((q / SS) | 0) + 0.5) / SS - half) / rr, r2 = x * x + y * y;
-          if (r2 >= 1) continue;
-          const r = Math.sqrt(r2), r9 = Math.pow(r, 9), tl = kH * r + 1.15 * r9 * (1 + 0.6 * r9 * r2 * r2 * r), inv = 1 / Math.sqrt(1 + tl * tl);
-          const nx = (r ? (x / r) * tl * inv : 0) + (P[((px * 3 + q * 7) * 37 + py * 911) & 65535] - 0.5) * mic;
-          const ny = (r ? (y / r) * tl * inv : 0) + (P[((py * 5 + q) * 53 + px * 577) & 65535] - 0.5) * mic, nz = inv;
-          const dif = Math.max(0, (nx * L[0] + ny * L[1] + nz * L[2] + wrap) / (1 + wrap)), sky = 0.5 + 0.5 * nz;
-          const nh = Math.max(0, nx * HV[0] + ny * HV[1] + nz * HV[2]);
-          // 反射:视线翻过去,落没落在窗框里
-          const rz = Math.max(0.15, 2 * nz * nz - 0.65), wx = (2 * nz * nx) / rz, wy = (2 * nz * ny) / rz;
-          const win = ss(-1.02 - soft, -1.02 + soft, wx) * (1 - ss(-0.3 - soft, -0.3 + soft, wx)) * ss(-1.2 - soft, -1.2 + soft, wy) * (1 - ss(-0.42 - soft, -0.42 + soft, wy));
+          const x = (px + ((q % SS) + 0.5) / SS - half) / rr, y = (py + (((q / SS) | 0) + 0.5) / SS - half) / rr, r = Math.hypot(x, y);
+          if (r >= 1) continue;
+          const sl = 0.62 * r + 0.36 * Math.pow(ss(0.8, 1, r), 1.8), k = r > 1e-6 ? sl / r : 0;
+          const nx = x * k, ny = y * k, nz = Math.sqrt(Math.max(1 - nx * nx - ny * ny, 0.002)), nl = nx * L[0] + ny * L[1] + nz * L[2];
+          // 反射:视线翻过去离窗心多远。横向宽、纵向窄,软边 —— 缎面,不是玻璃
+          const rx = 2 * nz * nx + 0.46 + j0, ry = 2 * nz * ny + 0.62 + j1, wx = rx * 0.8 - ry * 0.6, wy = rx * 0.6 + ry * 0.8;
+          const soft = Math.exp(-(wx * wx / 0.3844 + wy * wy / 0.16)), wide = Math.exp(-(wx * wx / 1.5625 + wy * wy / 0.9025));
+          const up = Math.pow(cl(-(x * 0.5 + y * 0.86), 0, 1), 1.6), dn = cl(x * 0.42 + y * 0.9, 0, 1);
+          const rim = ss(0.915, 0.965, r) * (1 - ss(0.972, 0.998, r)) * up, low = ss(0.86, 0.985, r);
           if (white) {
-            // 生长线:弧形、疏密不匀,只在一侧看得清;四颗里有一颗几乎没有
-            const gx = x * cs + y * sn, gy = -x * sn + y * cs, bow = gy + gx * gx * 0.16 * curve + 0.02 * n2(gx * 3 + ox, gy * 3);
-            const grain = (ss(0.52, 0.74, n2(bow * 15 + ox, gx * 0.35 + ox)) * 0.055 + (n2(bow * 34 + ox, gx * 0.5) - 0.5) * 0.028) *
-              ss(-1.1, 0.8, gy * (variant % 2 ? 1 : -1)) * (variant % 4 === 3 ? 0.35 : 1);
-            const li = (0.66 * dif + 0.38 * sky * R.amb) * 1.05 * tone, dn = (1 - nz) * 0.42 * (1 - dif * 0.5), e = Math.pow(r2, 3), sp = win * 0.12 + Math.pow(nh, 60) * 0.06;
-            r0 += ALB[0] * (1 - grain * 0.8) * li + B[0] * dn + e * 0.03 + sp;
-            g0 += ALB[1] * (1 - grain) * li + B[1] * dn + e * 0.022 + sp;
-            b0 += ALB[2] * (1 - grain * 1.5) * li + B[2] * dn + e * 0.012 + sp;
+            const li = 0.6 + 0.415 * Math.pow(cl((nl + 0.62) / 1.62, 0, 1), 1.15), sp = soft * 0.085 + wide * 0.018;
+            const thin = Math.pow(ss(0.7, 1, r), 1.7) * (0.55 + 0.75 * dn), bounce = low * Math.pow(dn, 1.4) * 0.1;
+            c[0] = (0.88 * li + sp) * (1 - thin * 0.2); c[1] = (0.845 * li + sp) * (1 - thin * 0.27); c[2] = (0.775 * li + sp) * (1 - thin * 0.37);
+            for (let j = 0; j < 3; j++) c[j] += bounce * WOOD[j] + rim * 0.07;
           } else {
-            const gr = (n2(px * 0.9 * Q + ox * 9, py * 0.9 * Q) - 0.5) * 0.0028, li = (0.7 * dif + 0.3 * sky * R.amb) * 1.25;
-            const sp = Math.pow(nh, 14) * 0.055 + win * 0.034 + 0.0012, fr = (0.04 + 0.96 * Math.pow(1 - nz, 5)) * 0.22 * (1.2 - dif);
-            r0 += (ALB[0] * tone + gr) * li + sp * 0.96 + B[0] * fr;
-            g0 += (ALB[1] * tone + gr) * li + sp + B[1] * fr;
-            b0 += (ALB[2] * tone + gr) * li + sp * 1.05 + B[2] * fr;
+            const li = tone * (0.55 + 0.75 * cl(nl, 0, 1)), sp = soft * 0.03 + wide * 0.0115, bounce = low * Math.pow(dn, 1.5) * 0.05;
+            c[0] = 0.003 * li + sp + rim * 0.06; c[1] = 0.003 * li + sp * 0.99 + rim * 0.059; c[2] = 0.0033 * li + sp * 0.975 + rim * 0.0576;
+            for (let j = 0; j < 3; j++) c[j] += bounce * WOOD[j];
           }
-          n++;
+          r0 += c[0]; g0 += c[1]; b0 += c[2]; n++;
         }
         if (!n) continue;
-        const i = (py * W + px) * 4;
-        d[i] = enc(r0 / n); d[i + 1] = enc(g0 / n); d[i + 2] = enc(b0 / n); d[i + 3] = (255 * n) / S2;
+        const i = (py * W + px) * 4, dither = rnd(px * 7.3 + py * 13.7) - 0.5;
+        d[i] = enc(r0 / n) + dither; d[i + 1] = enc(g0 / n) + dither; d[i + 2] = enc(b0 / n) + dither; d[i + 3] = (255 * n) / S2;
       }
       return im;
     }
 
-    /** 影:贴着脚的紧,往右下越远越散。lift 0 = 落在盘上,1 = 拿在手里。 */
-    function shadow(rr, id, lift) {
-      const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, k = id === "night" ? 1.05 : id === "day" ? 0.8 : 1;
-      const z = 0.55 * lift, wide = 1 + 1.1 * lift;
+    /** 影:贴着脚的紧,往下越远越散。lift 0 = 落在盘上,1 = 拿在手里。 */
+    function shadow(rr, lift) {
+      const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, z = 0.55 * lift, wide = 1 + 1.1 * lift, N = 14;
       for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) {
         const x = (px + 0.5 - half) / rr, y = (py + 0.5 - half) / rr;
         let a = 1;
-        for (let i = 0; i < 7; i++) {
-          const h = i / 6, r = Math.hypot(x - (0.05 + 0.25 * h) - z * 0.36, y - (0.07 + 0.33 * h) - z * 0.5), pen = (0.05 + 0.34 * h) * wide, R = 1 - 0.2 * h * h;
-          a *= 1 - (1 - ss(R - pen, R + pen, r)) * (0.17 - 0.075 * h) * (1 - 0.35 * lift);
+        for (let i = 0; i < N; i++) {
+          const h = (i + 0.5) / N, r = Math.hypot(x - 0.13 * h - z * 0.3, y - 0.36 * h - z * 0.5), pen = (0.04 + 0.36 * h) * wide, R = 1 - 0.13 * h;
+          a *= 1 - (1 - ss(R - pen, R + pen, r)) * 0.051 * (1 - 0.35 * lift);
         }
-        const r = Math.hypot(x - 0.01, y - 0.025);
-        if (r > 0.8) a *= 1 - Math.exp(-Math.max(0, r - 0.96) * 13) * 0.32 * (1 - lift);   // 脚边那一圈
+        a *= 1 - Math.exp(-Math.max(Math.hypot(x - 0.004, y - 0.018) - 0.975, 0) * 24) * 0.5 * (1 - lift);   // 脚边那一圈
         const i = (py * W + px) * 4;
-        d[i] = 30; d[i + 1] = 14; d[i + 2] = 4; d[i + 3] = 255 * cl((1 - a) * k, 0, 0.82) * ss(1.88, 1.5, Math.max(Math.abs(x), Math.abs(y)));
+        d[i] = 52; d[i + 1] = 26; d[i + 2] = 6; d[i + 3] = 255 * cl(1 - a, 0, 0.82) * ss(1.88, 1.5, Math.max(Math.abs(x), Math.abs(y)));
       }
       return im;
     }
 
-    /** 板的正面:上沿一道倒角的光,往下暗;练习本是一叠纸边。 */
-    function front(id, w, h) {
-      const T = WOOD[id], im = image(w, h), d = im.d, E = lin(T ? T.base : "#e9e6da"), A = lin(T ? T.deep : "#cfcbbb");
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const v = y / h, u = x / w, i = (y * w + x) * 4, q = y * 0.34 + n2(x * 0.01, y) * 0.5;
-        const t = T ? 0.5 : ss(0.35, 0.5, q - Math.floor(q)) * 0.8;
-        const lv = (v < 0.14 ? mix(1.12, 0.6, v / 0.14) : mix(0.56, 0.36, (v - 0.14) / 0.86)) * (1.06 - 0.22 * u);
-        for (let j = 0; j < 3; j++) d[i + j] = enc(mix(E[j], A[j], t) * lv);
-        d[i + 3] = 255;
-      }
-      return im;
-    }
-
-    return { board: board, stone: stone, shadow: shadow, front: front };
+    return { stone: stone, shadow: shadow };
   };
 
-  /** 每色几种纹理;盘上的点按坐标轮着用 */
-  const KINDS = 12;
-  /** 精图的半径与盘宽(像素)。画的时候只缩不放大太多:2 倍屏上默认窗口的子半径约 45,盘宽约 1500 */
-  const STONE_PX = 60, BOARD_PX = 1400, DRAFT_PX = 260;
+  /** 每色几颗,光的位置略有不同;盘上的点按坐标轮着用 */
+  const KINDS = 6;
+  /** 精图的半径(像素)。画的时候只缩不放大太多:2 倍屏上默认窗口的子半径约 52 */
+  const STONE_PX = 60;
 
   const lib = core();
   const cache = new Map();
@@ -230,29 +156,17 @@
     return c;
   }
 
-  function board(id) {
-    const key = "board|" + id, hit = cache.get(key);
+  function stone(s, variant) {
+    const v = variant % KINDS, key = "stone|" + s + "|" + v, hit = cache.get(key);
     if (hit) return hit;
-    ask(key, "board", [id, BOARD_PX]);
-    return draft(id);
-  }
-
-  function draft(id) { return now("draft|" + id, "board", [id, DRAFT_PX]); }
-
-  function stone(s, variant, id) {
-    const v = variant % KINDS, key = "stone|" + id + "|" + s + "|" + v, hit = cache.get(key);
-    if (hit) return hit;
-    for (let i = 0; i < KINDS; i++) ask("stone|" + id + "|" + s + "|" + i, "stone", [s, i, STONE_PX, id, 3]);
-    return now("draft|" + id + s, "stone", [s, 3, 30, id, 2]);   // 小样只有一种,几毫秒
+    for (let i = 0; i < KINDS; i++) ask("stone|" + s + "|" + i, "stone", [s, i, STONE_PX, 4]);
+    return now("draft|" + s, "stone", [s, 3, 30, 2]);   // 小样只有一种,几毫秒
   }
 
   global.GobanBake = {
     KINDS: KINDS,
-    board: board,
-    draft: draft,
     stone: stone,
-    shadow: (id, lifted) => now("shadow|" + id + (lifted ? "|up" : ""), "shadow", [STONE_PX, id, lifted ? 1 : 0]),
-    front: (id, w, h) => now(["front", id, w, h].join("|"), "front", [id, w, h]),
+    shadow: (lifted) => now("shadow" + (lifted ? "|up" : ""), "shadow", [STONE_PX, lifted ? 1 : 0]),
     onReady: (fn) => { ready = fn; },
     /** 还有没有在路上的(闸门用) */
     pending: () => waiting.size + queue.length,

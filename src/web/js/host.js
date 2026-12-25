@@ -59,7 +59,7 @@
   }
 
   /**
-   * v3.3 · 按窗口设配色(SDK 0.11.1 setWindowColorScheme):夜盘时标题栏 / 红绿灯一带跟着变暗。
+   * v3.3 · 按窗口设配色(SDK 0.11.1 setWindowColorScheme):两套主题都是浅色,标题栏固定浅色。
    * scheme: "dark" | "light" | "system"。浏览器里、旧宿主、Windows 都是空操作,出错一律吞掉。
    */
   async function setWindowColorScheme(scheme) {
@@ -214,7 +214,7 @@
     if (!app) return;
     app.addEventListener("mousedown", (e) => {
       if (e.button !== 0 || !root.classList.contains("mac-inset")) return;
-      // v9.0.1:顶栏可能在棋盘右边那一列,窗口顶上一条空桌面也要拖得动;棋盘上永远是下棋
+      // 宽窗口里顶栏浮在两侧,窗口顶上一条空盘面也要拖得动;棋盘上永远是下棋
       const top = parseFloat(root.style.getPropertyValue("--inset-top")) || 0;
       if (!e.target.closest(".chrome") && !(e.target.closest("#stage, #dock") && e.clientY <= top)) return;
       if (e.target.closest("#board-wrap, #timeline-row")) return;
