@@ -65,7 +65,7 @@ jobs:
           - name: loop-daily
             cmd: node scripts/test-daily.mjs && node scripts/test-loop.mjs
     env:
-      PW_VERSION: "1.66.0"
+      PW_VERSION: "1.66.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -98,6 +98,46 @@ jobs:
           PLAYWRIGHT_MODULE: ${{ github.workspace }}/node_modules/playwright/index.mjs
           PLAYWRIGHT_CHROMIUM: ${{ steps.pw.outputs.chromium }}
         run: ${{ matrix.cmd }}
+
+  # v11.0:搜索内核是 WebAssembly,应用跑在系统的网页环境里 —— 不是 Playwright 自带的 Chromium。
+  # 这里用 macOS 真正的 WKWebView(与宿主同样的 zero:// 协议)和 Windows 的 Edge(与 WebView2 同一内核)
+  # 加载打包产物,断言后台线程起来了、内核编出来了、走得出一手。编不出来应用也能下(退回 JS),
+  # 但棋力少四倍的算力,而界面上什么都看不出来。
+  webview:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: sync frontend dist
+        shell: bash
+        run: bash scripts/sync-frontend.sh
+      - name: 内核在 WKWebView 里
+        if: runner.os == 'macOS'
+        run: swift scripts/webview-mac.swift frontend/dist scripts/webview-probe.js
+      - name: 内核在 Edge 里
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/pw" --no-save --no-fund --no-audit playwright@1.66.1
+          PLAYWRIGHT_MODULE="$(cygpath -m "$RUNNER_TEMP")/pw/node_modules/playwright/index.mjs" node scripts/webview-win.mjs frontend/dist
+
+  # kernel.js 是进仓库的产物:源码改了没重编、或者手改了产物,在这里红
+  kernel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - uses: mlugg/setup-zig@v2
+      - name: kernel.js 与 kernel.c 一致
+        run: bash scripts/build-kernel.sh --check
 
   strength:
     # Self-play regression is slower and only meaningful for engine-touching

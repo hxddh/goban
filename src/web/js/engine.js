@@ -48,9 +48,11 @@
   let workerJobs = 0;
   /** Times a move had to come from the capped main-thread fallback. */
   let syncFallbacks = 0;
+  /** v11.0:后台线程里的搜索是不是跑在 WebAssembly 内核上(不是也能下,只是算得少) */
+  let kernel = false;
   let pongResolve = null;
 
-  const WORKER_SRC = ["js/core.js", "js/ai-util.js", "js/ai3.js", "js/ai-worker.js"];
+  const WORKER_SRC = ["js/core.js", "js/ai-util.js", "js/kernel.js", "js/ai3.js", "js/ai-worker.js"];
 
   function withDefaults(opts) {
     const d = deps.defaults();
@@ -150,6 +152,7 @@
         if (pongResolve) {
           const r = pongResolve;
           pongResolve = null;
+          kernel = !!data.kernel;
           r(!!data.engines);
         }
         return;
@@ -522,15 +525,16 @@
     return null;
   }
 
-  /** Diagnostic hook for bug reports: state:jobs:fallbacks:restarts. */
+  /** Diagnostic hook for bug reports: state:jobs:fallbacks:restarts:kernel. */
   function diagnostics() {
     return workerState + ":jobs=" + workerJobs + ":fallbacks=" + syncFallbacks +
-      ":restarts=" + workerRestarts;
+      ":restarts=" + workerRestarts + ":kernel=" + (kernel ? 1 : 0);
   }
 
   global.GobanEngine = {
     init, warmup, moveAsync, reviewSweepAsync, evalPositionAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
     state: () => workerState,
+    kernel: () => kernel,
   };
   global.__gobanWorker = diagnostics;
 })(typeof window !== "undefined" ? window : globalThis);

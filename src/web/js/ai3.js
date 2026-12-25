@@ -161,16 +161,24 @@
   }
   const POW3 = [1, 3, 9, 27, 81, 243, 729, 2187];
 
+  // --- 搜索内核(v11.0)-------------------------------------------------------
+  // 后台线程里带着 kernel.js 时,落子 / 连杀 / 搜索交给 WebAssembly(src/engine/kernel.c),下面的盘面数组
+  // 就开在它的内存里,两边看的是同一份。没有它(主线程、不支持的环境)时全用这份 JS —— 同样的节点数
+  // 每一手完全相同,只是慢几倍。绑定在「内核接线」一节。
+  const KX = typeof global.GobanKernel === "function" ? global.GobanKernel() : null;
+  /** 内核内存里的第 k 块(次序见 kernel.c 的 ptr);没有内核就自己开一块 */
+  const view = (k, T, n) => (KX ? new T(KX.memory.buffer, KX.ptr(k), n) : new T(n));
+
   // --- 棋盘状态(单例:worker 里一次只算一个局面)-----------------------------
-  const bd = new Int8Array(N);                 // 0 空 · 1 黑 · 2 白
-  const pat = new Uint8Array(2 * N * 4);       // [(side*N+cell)*4+d]
-  const p4 = new Uint8Array(2 * N);            // [side*N+cell]
-  const score = new Int32Array(2 * N);
-  const cnt = new Int32Array(2 * NP4);         // [side*NP4 + p4] 空点计数
-  const sum = new Float64Array(2);             // 各方空点分值之和
+  const bd = view(5, Int8Array, N);            // 0 空 · 1 黑 · 2 白
+  const pat = view(6, Uint8Array, 2 * N * 4);  // [(side*N+cell)*4+d]
+  const p4 = view(7, Uint8Array, 2 * N);       // [side*N+cell]
+  const score = view(9, Int32Array, 2 * N);
+  const cnt = view(10, Int32Array, 2 * NP4);   // [side*NP4 + p4] 空点计数
+  const sum = view(11, Int32Array, 2);         // 各方空点分值之和
   // v3.1 连珠:黑方的禁手点在搜索里一律视为「黑走不了」。forb[cell] = 1 时黑在这一点的组合型
   // 与分值都记 0(没有五、没有四、不是候选)。精确判定见 fbAt。
-  const forb = new Uint8Array(N);
+  const forb = view(8, Uint8Array, N);
   let renjuB = false;
   // v3.3:「嫌疑点」—— 黑在这一点的模式表够得上禁手(两个方向 ≥ 活三 / 冲四,或有活四、五),
   // 只有它们的 forb 可能是 1。禁手是递归的:双三里那条三算不算活三,要看它的成四点是不是禁手,
@@ -194,6 +202,7 @@
     }
   }
   let stones = 0;
+  let resetFrom = resetFromJs, make = makeJs, unmake = unmakeJs, vcf = vcfJs, vct = vctJs, negamax = negamaxJs;
 
   function lineCode(cell, d, side) {
     const base = (cell * 4 + d) * 8;
@@ -381,7 +390,7 @@
     cellIn(cell);
   }
 
-  function resetFrom(board2d) {
+  function resetFromJs(board2d) {
     stones = 0;
     usp = 0; fsp = 0;
     forb.fill(0);
@@ -422,7 +431,7 @@
     UNDO[u + 6] = score[c]; UNDO[u + 7] = score[N + c];
     usp = u + 8;
   }
-  function make(cell, color) {
+  function makeJs(cell, color) {
     FRAME[fsp++] = usp;
     save(cell, -1);
     cellOut(cell);
@@ -479,7 +488,7 @@
       if (f !== forb[c]) { save(c, 0); cellOut(c); cellIn(c); }
     }
   }
-  function unmake(cell) {
+  function unmakeJs(cell) {
     if (renjuB) fhXor(cell, bd[cell]);
     bd[cell] = 0;
     stones--;
@@ -572,15 +581,15 @@
   const vtK = new Int32Array(VT_N);
   const vtV = new Int32Array(VT_N); // gen(8) << 16 | depth(6) << 10 | (move+1)(9) (0 = no win)
   let vtGen = 1;
-  function resetVcfTT() { if (++vtGen > 250) { vtV.fill(0); vtGen = 1; } }
+  function resetVcfTT() { if (++vtGen > 250) { vtV.fill(0); if (KX) KX.clearVcf(); vtGen = 1; } }
   /**
    * side(0 黑 / 1 白)先走,只用冲四,能否连杀。返回第一手或 −1。
    * 对手每一手都被迫挡在唯一的成五点上;对手若借挡子也成了四,下一手必须是那个挡点。
    */
-  function vcf(side, depth) {
+  function vcfJs(side, depth) {
     const me = side, op = 1 - side, color = side + 1, opColor = 2 - side;
     if (has(me, P_FIVE)) return findCell(me, P_FIVE);
-    // 预算也管 VCF:它最多 6 万次递归,每次都经 make(),普档与 nodeBudget 调用方都会被它拖过线
+    // 预算也管 VCF:它最多 6 万次递归,每次都经 makeJs(),普档与 nodeBudget 调用方都会被它拖过线
     if (depth <= 0 || ++vcfNodes > VCF_NODE_CAP || outOfBudget()) return -1;
     if (count(op, P_FIVE) >= 2) return -1;
     let only = -1;
@@ -608,19 +617,19 @@
         if (only >= 0 && cell !== only) continue;
         const q = p4[off + cell];
         if (pass === 0 ? q < P_B4P : q !== P_B4) continue;
-        make(cell, color); hashXor(cell, color);
+        makeJs(cell, color); hashXor(cell, color);
         let win = -1;
         if (count(me, P_FIVE) >= 2 && !has(op, P_FIVE)) win = cell;          // 活四 / 双四
         else if (count(me, P_FIVE) === 1) {
           const block = findCell(me, P_FIVE);
           if (renjuB && op === 0 && forb[block] && !has(op, P_FIVE)) win = cell; // 黑挡不了(挡点是禁手)
           else if (!has(op, P_FIVE) || block === findCell(op, P_FIVE)) {
-            make(block, opColor); hashXor(block, opColor);
-            if (vcf(side, depth - 1) >= 0) win = cell;
-            unmake(block); hashXor(block, opColor);
+            makeJs(block, opColor); hashXor(block, opColor);
+            if (vcfJs(side, depth - 1) >= 0) win = cell;
+            unmakeJs(block); hashXor(block, opColor);
           }
         }
-        unmake(cell); hashXor(cell, color);
+        unmakeJs(cell); hashXor(cell, color);
         if (win >= 0) {
           if (!aborted) { vtK[ti] = key2; vtV[ti] = (vtGen << 16) | ((depth & 0x3f) << 10) | (win + 1); }
           return win;
@@ -640,7 +649,7 @@
   const vctK = new Int32Array(VCT_N);
   const vctV = new Int32Array(VCT_N); // gen(8) << 16 | depth(6) << 10 | (move+1)(9)
   let vctGen = 1;
-  function resetVctTT() { if (++vctGen > 250) { vctV.fill(0); vctGen = 1; } }
+  function resetVctTT() { if (++vctGen > 250) { vctV.fill(0); if (KX) KX.clearVct(); vctGen = 1; } }
   function vctOut() {
     if (vctNodes > vctCap) return true;
     if (vctDeadline > 0 && (vctNodes & 63) === 0 && nowMs() >= vctDeadline) { vctNodes = vctCap + 1; return true; }
@@ -652,7 +661,7 @@
    * 严格保守(宁可漏算也不误报):对每个活三,枚举对手全部防点(含反手冲四与挡活三点),
    * 仅在所有合法防守下己方均能在剩余深度内取胜时才返回该招。
    */
-  function vct(side, depth) {
+  function vctJs(side, depth) {
     const me = side, op = 1 - side, color = side + 1, opColor = 2 - side;
     if (has(me, P_FIVE)) return findCell(me, P_FIVE);
     if (count(op, P_FIVE) >= 2) return -1;
@@ -689,19 +698,19 @@
         if (only >= 0 && cell !== only) continue;
         const q = p4[off + cell];
         if (pass === 0 ? q < P_B4P : q !== P_B4) continue;
-        make(cell, color); hashXor(cell, color);
+        makeJs(cell, color); hashXor(cell, color);
         let win = -1;
         if (count(me, P_FIVE) >= 2 && !has(op, P_FIVE)) win = cell;
         else if (count(me, P_FIVE) === 1) {
           const block = findCell(me, P_FIVE);
           if (noForbOp && forb[block] && !has(op, P_FIVE)) win = cell;
           else if (!has(op, P_FIVE) || block === findCell(op, P_FIVE)) {
-            make(block, opColor); hashXor(block, opColor);
-            if (vct(side, depth - 1) >= 0) win = cell;
-            unmake(block); hashXor(block, opColor);
+            makeJs(block, opColor); hashXor(block, opColor);
+            if (vctJs(side, depth - 1) >= 0) win = cell;
+            unmakeJs(block); hashXor(block, opColor);
           }
         }
-        unmake(cell); hashXor(cell, color);
+        unmakeJs(cell); hashXor(cell, color);
         if (win >= 0) {
           if (!aborted && vctNodes <= vctCap) { vctK[ti] = key2; vctV[ti] = (vctGen << 16) | ((depth & 0x3f) << 10) | (win + 1); }
           return win;
@@ -724,7 +733,7 @@
       const lim = Math.min(threes.length, 8);
       for (let ti2 = 0; ti2 < lim; ti2++) {
         const cell = threes[ti2];
-        make(cell, color); hashXor(cell, color);
+        makeJs(cell, color); hashXor(cell, color);
         let won = false;
         if (has(me, P_F4) && !has(op, P_FIVE)) {
           // 枚举对手全部合法防点:挡活三(己方 B4+ 方向) + 对手所有反手冲四(op B4+)
@@ -744,16 +753,16 @@
             let allBeat = true;
             for (let di = 0; di < defs.length; di++) {
               const d = defs[di];
-              make(d, opColor); hashXor(d, opColor);
-              const r = vct(side, depth - 2);
-              unmake(d); hashXor(d, opColor);
+              makeJs(d, opColor); hashXor(d, opColor);
+              const r = vctJs(side, depth - 2);
+              unmakeJs(d); hashXor(d, opColor);
               if (r < 0) { allBeat = false; break; }
               if (aborted || vctNodes > vctCap) { allBeat = false; break; }
             }
             if (allBeat && !aborted && vctNodes <= vctCap) won = true;
           }
         }
-        unmake(cell); hashXor(cell, color);
+        unmakeJs(cell); hashXor(cell, color);
         if (won) {
           if (!aborted && vctNodes <= vctCap) { vctK[ti] = key2; vctV[ti] = (vctGen << 16) | ((depth & 0x3f) << 10) | (cell + 1); }
           return cell;
@@ -769,8 +778,8 @@
   // --- 搜索 -------------------------------------------------------------------
   const WIN = 10000000, WIN_MIN = WIN - 1000;
   const MAX_PLY = 64;
-  const killers = new Int16Array(MAX_PLY * 2).fill(-1);
-  const history = new Int32Array(2 * N);
+  const killers = view(13, Int16Array, MAX_PLY * 2).fill(-1);
+  const history = view(12, Int32Array, 2 * N);
 
   /** 空盘时全盘 225 个空点自带的 F1/B1 分值之和(仅用于静态 evaluateBoard 扣除基线)。 */
   const EMPTY_SUM = (function () {
@@ -858,7 +867,7 @@
   let sharp = false;
   let ttStones = -1, ttFor = "";
 
-  function negamax(side, depth, alpha, beta, ply) {
+  function negamaxJs(side, depth, alpha, beta, ply) {
     if (outOfBudget()) return 0;
     const me = side, op = 1 - side;
     if (has(me, P_FIVE)) return WIN - ply;
@@ -901,23 +910,23 @@
       const cell = moves[i];
       // v5.0 LMR: 靠后的非威胁手先浅搜 1 层(空窗),仅当高于 alpha 才全深复搜
       const quiet = !inThreat && depth >= 3 && i >= 3 && p4[me * N + cell] < P_F3 && p4[op * N + cell] < P_F3;
-      make(cell, color); hashXor(cell, color);
+      makeJs(cell, color); hashXor(cell, color);
       // 被逼的一手不耗深度(延伸):挡五是唯一的应手,不该吃掉搜索的视野
       const nd = forced ? depth : depth - 1;
       let sc;
-      if (i === 0) sc = -negamax(1 - side, nd, -beta, -alpha, ply + 1);
+      if (i === 0) sc = -negamaxJs(1 - side, nd, -beta, -alpha, ply + 1);
       else if (quiet) {
         const red = i >= 7 && depth >= 5 ? 2 : 1;
-        sc = -negamax(1 - side, nd - red, -alpha - 1, -alpha, ply + 1);
+        sc = -negamaxJs(1 - side, nd - red, -alpha - 1, -alpha, ply + 1);
         if (sc > alpha) {
-          sc = -negamax(1 - side, nd, -alpha - 1, -alpha, ply + 1);
-          if (sc > alpha && sc < beta) sc = -negamax(1 - side, nd, -beta, -alpha, ply + 1);
+          sc = -negamaxJs(1 - side, nd, -alpha - 1, -alpha, ply + 1);
+          if (sc > alpha && sc < beta) sc = -negamaxJs(1 - side, nd, -beta, -alpha, ply + 1);
         }
       } else {
-        sc = -negamax(1 - side, nd, -alpha - 1, -alpha, ply + 1);
-        if (sc > alpha && sc < beta) sc = -negamax(1 - side, nd, -beta, -alpha, ply + 1);
+        sc = -negamaxJs(1 - side, nd, -alpha - 1, -alpha, ply + 1);
+        if (sc > alpha && sc < beta) sc = -negamaxJs(1 - side, nd, -beta, -alpha, ply + 1);
       }
-      unmake(cell); hashXor(cell, color);
+      unmakeJs(cell); hashXor(cell, color);
       if (aborted) return 0;
       if (sc > best) { best = sc; bestMove = cell; }
       if (sc > alpha) alpha = sc;
@@ -929,6 +938,34 @@
     }
     ttPut(depth, best <= a0 ? UPPER : best >= beta ? LOWER : EXACT, bestMove, best, ply);
     return best;
+  }
+
+  // --- 内核接线(v11.0)-------------------------------------------------------
+  // 标量(散列、计数、上限、代号)两边各有一份:调用前写过去,回来再读。每一手只有几百次这样的调用,
+  // 递归全在内核里,不过这道边界。
+  if (KX) {
+    view(0, Uint8Array, 6561).set(PAT); view(1, Uint8Array, 10000).set(P4OF);
+    view(2, Int32Array, 10).set(VAL); view(3, Int32Array, NP4).set(COMBO); view(4, Int32Array, N * 4).set(zob);
+    const S = view(14, Int32Array, 17), T = view(15, Float64Array, 2);
+    const call = (f, a, b, c, d, e) => {
+      S[0] = renjuB ? 1 : 0; S[1] = h1; S[2] = h2; S[3] = nodes; S[4] = nodeCap; S[5] = aborted ? 1 : 0;
+      S[6] = vcfNodes; S[7] = vtGen; S[8] = vctNodes; S[9] = vctCap; S[10] = vctGen; S[11] = ttGen; S[12] = sharp ? 1 : 0;
+      S[14] = inner[0]; S[15] = inner[1]; S[16] = inner[2];
+      T[0] = deadline; T[1] = vctDeadline;
+      const v = f(a, b, c, d, e);
+      h1 = S[1]; h2 = S[2]; nodes = S[3]; aborted = S[5] === 1; vcfNodes = S[6]; vctNodes = S[8]; stones = S[13];
+      return v;
+    };
+    const lim = (x) => (x > 1e9 ? 1e9 : x < -1e9 ? -1e9 : x);
+    resetFrom = (b) => {
+      for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) bd[r * SZ + c] = b[r][c] === "b" ? 1 : b[r][c] === "w" ? 2 : 0;
+      call(KX.reset);
+    };
+    make = (cell, color) => { call(KX.make, cell, color); };
+    unmake = (cell) => { call(KX.unmake, cell); };
+    vcf = (side, depth) => call(KX.vcf, side, depth);
+    vct = (side, depth) => call(KX.vct, side, depth);
+    negamax = (side, depth, alpha, beta, ply) => call(KX.negamax, side, depth, lim(alpha), lim(beta), ply);
   }
 
   /** 根:逐层加深,每层按上一层的分数重排。返回 {cell, depth, score}。 */
@@ -971,7 +1008,7 @@
       // 才开的那一层几乎搜不完,结果被丢掉;最佳手连续 3 层不变且已过 15% 预算,再算多半也
       // 不会变。自对弈重放:平均等待 1.6 s → 1.0 s,3% 的手选择不同(REVIEW-v1.67 §2.4)。
       if (timeManaged && moveBudgetMs > 0) {
-        const frac = (nowMs() - moveStartMs) / moveBudgetMs;
+        const frac = Math.max((nowMs() - moveStartMs) / moveBudgetMs, nodeCap > 0 ? nodes / nodeCap : 0);
         if (frac >= 0.45 || (sameRun >= 3 && frac >= 0.15)) break;
       }
     }
@@ -1141,10 +1178,16 @@
   }
 
   // --- 档位 -------------------------------------------------------------------
+  /** v10 的 JS 引擎每毫秒约多少节点(开发机实测:自由 330,连珠 175) */
+  const jsRate = (opts) => (opts && opts.renju ? 175 : 330);
   function profileFor(difficulty, opts) {
     if (difficulty === "match") {
       const L = matchLevel(opts && opts.level);
       const p = profileFor(L.base, L.ms && typeof opts.timeMs !== "number" ? Object.assign({}, opts, { timeMs: L.ms }) : opts);
+      // v11.0:内核快了几倍,每一级的强弱不能跟着变 —— 按原来 JS 引擎在这段时间里算得完的量封顶,
+      // 深度、宽度也停在 v10 的「普通」。记录里的级数因此继续有效
+      if (L.base === "normal") { p.maxDepth = 8; p.inner = [10, 7, 6]; }
+      if (!p.nodeBudget) p.nodeBudget = Math.round(p.budgetMs * jsRate(opts));
       return p;
     }
     const extreme = difficulty === "extreme";
@@ -1159,16 +1202,16 @@
     else budget = opts.think === "fast" ? 800 : opts.think === "deep" ? 3500 : 2000;
     return {
       budgetMs: budget,
-      nodeBudget: typeof opts.nodeBudget === "number" && opts.nodeBudget > 0 ? opts.nodeBudget : 0,
+      nodeBudget: typeof opts.nodeBudget === "number" && opts.nodeBudget > 0 ? opts.nodeBudget : easy ? 240 * jsRate(opts) : 0, // 入门不随内核变快
       // v4.0:普通档收窄至浅中层,消除「入门 → 普通」+417 Elo 断崖;v10.0 放回一点(8 层、连冲 8 步);
       // 困难 / 极限保持完整 18 层与 20 步连冲。
       vcfDepth: easy ? 8 : normal ? 10 : 20,
       vcfAttack: easy ? 0 : normal ? 8 : 20,
       vctDepth: easy || normal ? 0 : extreme ? 7 : 5,
       vctCap: easy || normal ? 0 : extreme ? 8000 : 4000,
-      maxDepth: easy ? 6 : normal ? 8 : 18,
+      maxDepth: easy ? 6 : normal ? 12 : 18,
       rootWidth: easy ? 16 : normal ? 16 : extreme ? 30 : 26,
-      inner: easy ? [8, 6, 5] : normal ? [10, 7, 6] : extreme ? [20, 16, 12] : [18, 14, 11],
+      inner: easy ? [8, 6, 5] : normal ? [14, 10, 8] : extreme ? [20, 16, 12] : [18, 14, 11],
       sharp: !easy,
       timeManaged: !easy && !normal && !extreme,
     };
@@ -1805,6 +1848,8 @@
     lastStage: () => lastStage,
     lastInfo: () => lastInfo,
     profileFor,
+    /** 后台线程带没带上 WebAssembly 内核 */
+    kernel: () => !!KX,
     MATCH_MAX, matchBudget, tension, threatHide: (b, s, renju) => onBoard(b, s, renju, threatHide),
     fivePoints: (b, s, renju) => onBoard(b, s, renju, (side) => count(side, P_FIVE)),
     _debug: { sane, fbAt, nodes: () => nodes, PAT, P4OF, resetFrom, make, unmake, p4, pat, cnt, vcf, resetVcfTT, vct, resetVctTT, evaluate, evaluateClean, EMPTY_SUM, bd, score, sum, forb, setRenju: (on) => { renjuB = !!on; }, codes: { DEAD, B1, F1, B2, F2, B3, F3, B4, F4, FIVE }, combos: { P_NONE, P_F2, P_B3, P_22, P_B3P, P_F3, P_F3P, P_33, P_B4, P_B4P, P_43, P_F4, P_FIVE } },

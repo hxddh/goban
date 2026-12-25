@@ -139,12 +139,12 @@ if (!ts) {
     return out;
   }
 
-  const modCtx = { console, Date, performance, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, JSON, Promise, setTimeout, clearTimeout, Int8Array, Int16Array, Int32Array, Uint8Array, Float32Array, Float64Array };
+  const modCtx = { atob, console, Date, performance, Math, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, JSON, Promise, setTimeout, clearTimeout, Int8Array, Int16Array, Int32Array, Uint8Array, Float32Array, Float64Array };
   modCtx.globalThis = modCtx;
   modCtx.window = modCtx;
   vm.createContext(modCtx);
   const SKIP_VM = new Set(["app.js", "ai-worker.js"]);
-  const loadOrder = ["version.js", "i18n.js", "core.js", "sgf.js", "ai-util.js", "ai3.js", "host.js", "state.js", "session.js", "bake.js", "draw.js", "ui.js", "sgfio.js", "engine.js", "swap2.js", "audio.js", "archive.js", "backup.js", "review.js", "stats.js", "practice.js"];
+  const loadOrder = ["version.js", "i18n.js", "core.js", "sgf.js", "ai-util.js", "kernel.js", "ai3.js", "host.js", "state.js", "session.js", "bake.js", "draw.js", "ui.js", "sgfio.js", "engine.js", "swap2.js", "audio.js", "archive.js", "backup.js", "review.js", "stats.js", "practice.js"];
   for (const name of loadOrder) {
     if (SKIP_VM.has(name)) continue;
     const fp = path.join(webDir, name);

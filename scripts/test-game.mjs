@@ -3810,6 +3810,49 @@ const Practice = ctx.GobanPractice;
   assert(!hit(Pz.solutionsFor(bd, "w", "vcf", false)), "B28 反证:自由规则下黑挡得住,这一手不是正解");
 }
 
+// v11.0 搜索内核:WebAssembly 版与 ai3.js 里的 JS 版,同样节点数下每一手、分数、深度、节点数都相同
+{
+  const mk = (withKernel) => {
+    const c = { console, performance, Math, Date, atob };
+    c.globalThis = c.window = c;
+    vm.createContext(c);
+    for (const f of ["core.js", "ai-util.js"].concat(withKernel ? ["kernel.js"] : [], ["ai3.js"])) vm.runInContext(fs.readFileSync(path.join(root, "src/web/js", f), "utf8"), c, { filename: f });
+    return c;
+  };
+  const J = mk(false), W = mk(true);
+  assert(!J.GobanAi3.kernel() && W.GobanAi3.kernel(), "内核:带 kernel.js 时编得出来,不带时用 JS");
+  let q = 20261225;
+  const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647;
+  let n = 0, bad = "";
+  for (let g = 0; g < 10 && !bad; g++) {
+    const renju = g % 2 === 1, tier = ["easy", "normal", "hard", "extreme", "match"][(g >> 1) % 5];
+    const b = Core.emptyBoard();
+    let side = "b";
+    for (let i = 0; i < 5; i++) { const r = 5 + Math.floor(rnd() * 5), c = 5 + Math.floor(rnd() * 5); if (!b[r][c]) { b[r][c] = side; side = Core.opp(side); } }
+    for (let t = 0; t < 40; t++) {
+      const seed = 1 + Math.floor(rnd() * 1e9);
+      const ask = (x) => {
+        let k = seed;
+        const m = x.GobanAi3.aiMove({ board: b, side, difficulty: tier, level: 1 + (t % 9), nodeBudget: 4000, renju, vary: false, rng: () => (k = (k * 16807) % 2147483647) / 2147483647 });
+        return JSON.stringify([m, x.GobanAi3.lastStage(), x.GobanAi3.lastInfo()]);
+      };
+      const a = ask(J), w = ask(W);
+      n++;
+      if (a !== w) { bad = tier + (renju ? " 连珠" : "") + " 第 " + t + " 手 JS " + a + " / 内核 " + w; break; }
+      const m = JSON.parse(a)[0];
+      if (!m) break;
+      b[m.r][m.c] = side;
+      if (Core.findWinRule(b, m.r, m.c, side, renju)) break;
+      if (t % 10 === 5) {
+        const e1 = J.GobanAi3.evalPosition(b, Core.opp(side), { renju, nodeBudget: 1500 }), e2 = W.GobanAi3.evalPosition(b, Core.opp(side), { renju, nodeBudget: 1500 });
+        if (JSON.stringify(e1) !== JSON.stringify(e2)) bad = "局面判读不同";
+      }
+      side = Core.opp(side);
+    }
+  }
+  assert(!bad && n > 150, "内核与 JS 版逐手相同(" + n + " 手,五档、两种规则)" + bad);
+}
+
 if (failed) {
   console.error("\n" + failed + " failed");
   process.exit(1);
