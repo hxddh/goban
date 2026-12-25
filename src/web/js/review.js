@@ -56,6 +56,11 @@
 
   function getData() { return data; }
 
+  /** 人机局里人执的那一色;双人局、打开的棋谱是 null —— 两边都是「自己」(v11.0) */
+  function human() { return (deps.getHuman && deps.getHuman()) || null; }
+  /** 电脑的失着照样检得出、点得开,但不和你的抢眼:芯片、曲线上的点都收成灰的 */
+  function theirs(b) { const h = human(); return !!h && b.color !== h; }
+
   /**
    * Signed advantage from Black's perspective at ply i, compressed to [-1,1].
    *
@@ -132,7 +137,7 @@
       }
     }
     if (blunders.length > MAX_BLUNDERS) {
-      const keep = blunders.slice().sort((a, b) => (b.hard - a.hard) || (b.drop - a.drop)).slice(0, MAX_BLUNDERS);
+      const keep = blunders.slice().sort((a, b) => (theirs(a) - theirs(b)) || (b.hard - a.hard) || (b.drop - a.drop)).slice(0, MAX_BLUNDERS);
       const keepSet = new Set(keep.map((x) => x.i));
       blunders = blunders.filter((x) => keepSet.has(x.i));
     }
@@ -405,15 +410,23 @@
     return bestN >= 3 ? best : null;
   }
 
-  /** 本局「值得记住的一手」:优先可证明战术,其次引擎比较,再次分差最大。 */
+  /**
+   * 本局「值得记住的一手」:输掉的一方先给**定局的那一手** —— 最后一次还没输定、下完就输定了的失着
+   * (v11.0;此前按分差挑,常常落在已经输定之后或早早的一次波动上);其余优先可证明战术,其次引擎比较,再次分差最大。
+   */
   function keyMoves(color) {
     const d = compute();
+    const N = d.adv.length - 1, sgn = color === "b" ? 1 : -1;
+    let turning = -1;
+    if (color && sgn * d.adv[N] <= -0.95) {
+      for (const b of d.blunders) if (b.color === color && b.tier !== "soft" && sgn * d.adv[b.i - 1] > HOPELESS_FLOOR) turning = b.i;
+    }
     // 只从站得住的两档里挑(v1.64):「局势波动」只有静态分差,自己都不算结论,
     // 不该被终局卡说成「本局值得记住的一手」
     const rank = { hard: 0, engine: 1 };
     return d.blunders
       .filter((b) => (!color || b.color === color) && b.tier in rank)
-      .sort((a, b) => (rank[a.tier] - rank[b.tier]) || (b.drop - a.drop) || (b.gap - a.gap))
+      .sort((a, b) => ((b.i === turning) - (a.i === turning)) || (rank[a.tier] - rank[b.tier]) || (b.drop - a.drop) || (b.gap - a.gap))
       .slice(0, 3);
   }
 
@@ -483,8 +496,14 @@
       g.beginPath(); g.moveTo(x(viewIndex), 0); g.lineTo(x(viewIndex), cssH); g.stroke();
     }
     // 失着:站得住的实心,只是波动的空心。朱点外留一圈桌面色,压在黑地白地上都立得住
-    for (const b of data.blunders) {
+    for (const b of data.blunders.slice().sort((a, c) => theirs(c) - theirs(a))) {
       const soft = b.tier === "soft";
+      if (theirs(b)) {
+        if (soft) continue;
+        g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 2.5, 0, Math.PI * 2);
+        g.fillStyle = table; g.fill(); g.strokeStyle = muted; g.lineWidth = 1; g.stroke();
+        continue;
+      }
       g.beginPath(); g.arc(x(b.i), y(adv[b.i]), soft ? 3.5 : 5, 0, Math.PI * 2);
       g.fillStyle = table; g.fill();
       if (soft) { g.strokeStyle = bad; g.lineWidth = 1.25; g.stroke(); continue; }
@@ -507,7 +526,7 @@
   function chip(b, viewIndex) {
     const el = document.createElement("button");
     el.type = "button";
-    el.className = "review-chip tier-" + b.tier + (b.i === viewIndex ? " cur" : "");
+    el.className = "review-chip tier-" + b.tier + (theirs(b) ? " theirs" : "") + (b.i === viewIndex ? " cur" : "");
     el.dataset.i = b.i;
     el.title = b.reason;
     el.textContent = String(b.i);
@@ -523,7 +542,7 @@
     const stat = document.getElementById("review-stat");
     // 头上的数只数站得住的两档;折叠着的「局势波动」由它自己那枚芯片说
     const firmOf = (c) => data.blunders.filter((b) => b.color === c && b.tier !== "soft").length;
-    if (stat) stat.textContent = t("review.side.stat", { b: firmOf("b"), w: firmOf("w") });
+    if (stat) stat.textContent = human() ? t("review.side.statOwn", { n: firmOf(human()) }) : t("review.side.stat", { b: firmOf("b"), w: firmOf("w") });
     const openingEl = document.getElementById("review-opening");
     if (openingEl) {
       if (data.opening) {

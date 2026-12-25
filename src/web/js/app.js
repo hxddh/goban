@@ -1046,6 +1046,7 @@
     getSandbox: () => sandbox,
     getMoveNums: () => showMoveNums,
     getRenju: isRenju,
+    getHuman: () => (mode === "ai" ? humanColor : null),
     getShowCoords: () => !!showCoords,
     winCells: winCellsRule,
     aiMoveAsync: (o) => aiMoveAsync(o),
@@ -1328,7 +1329,8 @@
     if (seekFrom < 0) return false;
     if (!Review.isSideOpen() || viewIndex !== seekFrom || inSandbox()) { seekFrom = -1; return false; }
     const focus = mode === "ai" ? humanColor : (result === "b" ? "w" : result === "w" ? "b" : null);
-    const key = Review.keyMoves(focus)[0] || Review.keyMoves(null)[0];
+    // 人机局只停在自己的失着上;自己没有就留在原处(v11.0,以前会跳到电脑的失着上去)
+    const key = Review.keyMoves(focus)[0] || (mode === "ai" ? null : Review.keyMoves(null)[0]);
     if (!key) return false;
     seekFrom = -1;
     setViewIndex(key.i);
@@ -1484,7 +1486,7 @@
       const rd = Review.getData();
       if (retry) {
         const p = document.createElement("div");
-        p.textContent = t("endcard.retryHint", { n: retry.ply });
+        p.textContent = t(retry.booked ? "endcard.retryBooked" : "endcard.retryHint", { n: retry.ply });
         body.appendChild(p);
       } else if (!key) {
         const p = document.createElement("div");
@@ -2037,6 +2039,7 @@
       // 重下关键一手的结果不进统计、不进对局库;作为一条分支挂到原局上,
       // 导出带评注 SGF 时写成变着。
       if (retry.gameId) Archive.addLine(retry.gameId, retry.ply, history.slice(retry.ply - 1));
+      retry.booked = result === humanColor && Practice.retryWon(retry.gameId, retry.ply);
       showEndCard(endBeatMs());
       return;
     }
@@ -2660,8 +2663,8 @@
         seen.add(sig);
         out.push(g);
       };
-      if (!retry) push({ id: lastArchiveId, history: history, renju: isRenju() });
-      for (const g of Archive.load()) push({ id: g.id, history: g.history, renju: g.ruleSet === "renju" });
+      if (!retry) push({ id: lastArchiveId, history: history, renju: isRenju(), human: mode === "ai" ? humanColor : null, over: result !== "play" });
+      for (const g of Archive.load()) push({ id: g.id, history: g.history, renju: g.ruleSet === "renju", human: g.mode === "ai" ? g.humanColor : null, over: g.result !== "play" });
       return out;
     },
     openSource: (id, ply) => { openArchivedGame(id, ply); },

@@ -2573,6 +2573,47 @@ const Practice = ctx.GobanPractice;
   Practice.init({ getGames: () => [] });
 }
 
+// --- v11.0 闭环:自己棋里的失误先进「今日」,重下成功进复习日程 ---
+{
+  const Pr = Practice.progress, Pz = Practice.puzzles, D = Practice.daily;
+  // 白执人:黑 (7,5)(7,6)(7,7) 连成活三,白第 6 手下到远处不管,黑活四取胜
+  const h = [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c }));
+  const game = (id, human, over) => ({ id, renju: false, human, over, history: h });
+  const of = (g) => { Practice.init({ getGames: () => (g ? [g] : []) }); return Pz.buildCandidates().filter((p) => p.gameId); };
+  const mine = of(game("m1", "w", true)).filter((p) => p.mine);
+  const hold = mine.find((p) => p.type === "hold");
+  assert(!!hold && hold.ply === 6 && hold.side === "w", "没管对方的活三 → 一道「挡杀」(第 " + (hold && hold.ply) + " 手)");
+  const has = (r, c) => hold.solutions.some((s) => s.r === r && s.c === c);
+  assert(has(7, 4) && has(7, 8) && !has(2, 2) && hold.solutions.length <= 6, "挡杀的正解是活三两头那几点,不含当时下的那手 (" + hold.solutions.length + " 个)");
+  assert(hold.solutions.every((s) => { const b = Pz.boardOf ? hold.board.map((x) => x.slice()) : null; b[s.r][s.c] = "w"; return !ctx.GobanAi3.findVCF(b, "b", 12, false); }), "每个正解下完,对方都没有连冲杀");
+  assert(!of(game("m2", "b", true)).some((p) => p.type === "hold" && p.mine), "人执黑时,电脑没挡的那一手不算自己的失误");
+  assert(!of(game("m3", "w", false)).some((p) => p.type === "hold"), "没下完的局不出挡杀题(每落一子都会重算)");
+
+  of(game("m1", "w", true));
+  const cands = Pz.buildCandidates();
+  const own = cands.filter((p) => p.mine).map(Pr.puzzleKey);
+  let missed = 0;
+  for (let d = 1; d <= 60; d++) {
+    const day = Pr.addDays("2026-12-01", d), picked = D.pickDaily(cands, {}, day, 5).map(Pr.puzzleKey);
+    if (!own.slice(0, 3).every((k) => picked.includes(k)) || picked.length !== 5 || new Set(picked).size !== 5) missed++;
+  }
+  assert(own.length >= 1 && missed === 0, "自己没练过的失误,60 个日子天天都在「今日」里 (" + own.length + " 道)");
+  // 反证:练过以后就不再插队
+  let st = Pr.recordAnswer({}, own[0], true, "2026-12-01", "solo");
+  assert(!D.pickDaily(cands, st, "2026-12-01", 5).map(Pr.puzzleKey).includes(own[0]) || own.length > 3, "独立答对之后不再天天出");
+
+  const saved = ctx.GobanHost, mem = {};
+  ctx.GobanHost = { storageGet: (k) => mem[k] || null, storageSet: (k, v) => { mem[k] = v; return true; } };
+  assert(Practice.retryWon("m1", 6) === true, "重下第 6 手赢了 → 记进复习日程");
+  const it = JSON.parse(mem["goban.v12.practice"]).items[Pr.puzzleKey(hold)];
+  const now = new Date(), p2 = (n) => String(n).padStart(2, "0"), today = now.getFullYear() + "-" + p2(now.getMonth() + 1) + "-" + p2(now.getDate());
+  assert(it && it.ok && it.streak === 1 && it.due === Pr.addDays(today, 3), "三天后到期 (" + (it && it.due) + ")");
+  assert(D.pickDaily(cands, { items: { [Pr.puzzleKey(hold)]: it } }, it.due, 5).map(Pr.puzzleKey).includes(Pr.puzzleKey(hold)), "到期那天在「今日」里");
+  assert(Practice.retryWon("m1", 2) === false && Practice.retryWon(null, 6) === false, "那一手不是题、或没有原局时不记");
+  ctx.GobanHost = saved;
+  Practice.init({ getGames: () => [] });
+}
+
 // --- 每日 = 到期复习队列 ---
 {
   const Pr = Practice.progress, Pz = Practice.puzzles, D = Practice.daily;

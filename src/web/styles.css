@@ -312,6 +312,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .review-chip.tier-hard { background: var(--hover); }
 .review-chip.tier-soft { border-color: var(--card-border); border-style: dashed; color: var(--muted); }
 .review-chip.more { border-color: transparent; color: var(--muted); }
+.review-chip.theirs { border-color: transparent; border-style: solid; background: transparent; color: var(--muted); }
 .review-chip.cur { background: var(--bad); border: var(--hair) solid var(--bad); color: var(--bg); }
 [data-theme="day"] .review-chip.cur, [data-theme="notebook"] .review-chip.cur { color: var(--panel); }
 .rs-lines { margin: 8px 0 0; padding: 0; list-style: none; }
