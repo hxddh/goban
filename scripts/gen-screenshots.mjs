@@ -178,7 +178,7 @@ for (let attempt = 0; attempt < 8; attempt++) {
     if (o) { txt = o; break; }
   }
   await page.waitForTimeout(800);
-  const blunders = /黑 (\d+)/.exec(txt.replace(/\s+/g, " "));
+  const blunders = /你的失着 (\d+)/.exec(txt.replace(/\s+/g, " "));
   if (!blunders || blunders[1] === "0")
     console.warn("⚠ 这一局没判出失着，复盘图证明不了什么 —— 换个更散的走法重跑");
   // 停在第一处失着上:虚子、红圈、解释都在场,这张图才说明得了复盘

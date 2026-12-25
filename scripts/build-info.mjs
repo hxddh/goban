@@ -6,8 +6,8 @@
  * artifact said which SDK had produced it. `package-manifest.zon` records
  * artifact / target / version / app_id / executable / optimize / web_engine /
  * web_layer / signing / subsystem / asset_count / frontend / capabilities —
- * and no SDK version. CI installs `@native-sdk/cli` unpinned (deliberately:
- * every build takes the current release), so "which SDK" is a fact about the
+ * and no SDK version. CI installed `@native-sdk/cli` unpinned until v11.0
+ * (now pinned to 0.11.1: 0.20 drops the webview this app lives in), so "which SDK" is a fact about the
  * *moment of the build* that only the build can record. Finding it took a
  * bisect over published npm versions; this file makes the next one a `cat`.
  *

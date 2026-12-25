@@ -229,7 +229,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   report("S3 复盘面板:局势波动默认折叠成一枚「+N」、展开才列;头上只数可证明 / 引擎比较",
     st.modals === 0 && st.soft.length >= 1 && st.soft.every((i) => !st.chips.includes(i)) && st.firm.every((i) => st.chips.includes(i))
       && !!st.more && st.more.includes(String(st.soft.length)) && st.soft.every((i) => expanded.includes(i))
-      && st.stat.replace(/\D+/g, " ").trim() === st.firmB + " " + st.firmW,
+      && st.stat.replace(/\D+/g, " ").trim() === String(st.firmB), // v11.0:人机局只数自己(执黑)的
     JSON.stringify({ st, expanded, errs: page.__errors }));
   await page.close();
 }
@@ -1055,7 +1055,8 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     sessionToasts.length === 0 && kinds.size <= 20 &&
     swap2.said === 1 && !swap2.toast && swap2.bar && swap2.aiWhite &&
     /^从第 \d+ 手重下$/.test(labels.end) && /^从第 \d+ 手重下$/.test(labels.review) && !practiceBtn &&
-    practice.controls.length <= 6 && practice.label === "练习" && practice.source === "" &&
+    practice.controls.length <= 6 && practice.label === "练习" && /^(来自你的对局.*)?$/.test(practice.source) && // v11.0:刚输的这一局若出得了题,排在「今日」第一题(S25 有确定的一局)
+    
     games.title === "对局" && games.gone.length === 0 && JSON.stringify(games.buttons) === JSON.stringify(["sgf-import", "sgf-paste", "slots-close"]) &&
     misc.backupInSettings && misc.helpRows === 6 &&
     retryBg.wood !== retryBg.notebook;
@@ -1568,6 +1569,59 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   const ok = out.land[0] > 0 && out.land[1] > out.land[0] && near(out.late[0], out.land[0]) && near(out.late[1], out.land[1]) && out.ghost < out.empty - 60 &&
     out.slip.join() === "2,false" && out.undo.join() === "2,true" && page.__errors.length === 0;
   report("S26 v10.0 落子的手感:声音等子落定 · 轮到你时虚子一直在 · 手滑收回不算悔棋,应了手再退才算", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  await page.close();
+}
+
+// ---- S28. v11.0 第一眼就位 · 面板不压棋盘 · 自己的失误自己练 ----
+{
+  const page = await newPage();
+  const out = { boot: {}, panels: {} };
+  await page.addInitScript(() => {
+    window.__rects = [];
+    const f = () => {
+      const e = document.getElementById("board");
+      if (e && getComputedStyle(e).visibility === "visible") {
+        const r = e.getBoundingClientRect(), k = [r.x, r.y, r.width].map(Math.round).join();
+        if (window.__rects[window.__rects.length - 1] !== k) window.__rects.push(k);
+      }
+      requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+  });
+  for (const [w, h] of [[1360, 860], [1000, 820], [760, 860]]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.reload({ waitUntil: "load" }); await page.waitForTimeout(900);
+    out.boot[w] = await page.evaluate(() => window.__rects);
+  }
+  for (const [w, h] of [[1360, 860], [1280, 800], [1600, 1000]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(500);
+    out.panels[w] = [];
+    for (const [btn, sel, close] of [["btn-new", "#new-sheet", "btn-new"], ["settings-btn", "#settings-modal .modal", "settings-close"], ["sgf-slots", "#slots-modal .modal", "slots-close"], ["open-help", "#help-modal .modal", "help-close"]]) {
+      await page.evaluate((b) => document.getElementById(b).click(), btn); await page.waitForTimeout(260);
+      out.panels[w].push(await page.evaluate((q) => {
+        const r = document.querySelector(q).getBoundingClientRect(), b = document.getElementById("board").getBoundingClientRect();
+        return { at: [r.left, r.top, r.width].map(Math.round).join(), clear: r.left >= b.right, inside: r.right <= innerWidth && r.bottom <= innerHeight };
+      }, sel));
+      await page.evaluate((b) => document.getElementById(b).click(), close); await page.waitForTimeout(80);
+    }
+  }
+  // 一局存进对局库:白执人,第 6 手没管黑的活三
+  await page.evaluate(() => {
+    const h = [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c }));
+    GobanArchive.add({ history: h, ruleSet: "free", mode: "ai", difficulty: "normal", humanColor: "w", result: "b", startedAt: 1, endedAt: 2, durationMs: 1 });
+  });
+  await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(600);
+  out.daily = await page.evaluate(() => [document.getElementById("practice-source").textContent, document.getElementById("practice-task").textContent]);
+  await page.evaluate(() => document.getElementById("practice-source-open").click()); await page.waitForTimeout(4500);
+  await page.evaluate(() => { const m = document.querySelector("#review-side-chips [data-more]"); if (m) m.click(); }); await page.waitForTimeout(150);
+  out.chips = await page.evaluate(() => [...document.querySelectorAll("#review-side-chips .review-chip[data-i]")].map((c) => [Number(c.dataset.i), c.classList.contains("theirs")]));
+  out.stat = await page.evaluate(() => document.getElementById("review-stat").textContent);
+  const ok = Object.values(out.boot).every((l) => l.length === 1)
+    && Object.values(out.panels).every((l) => l.length === 4 && new Set(l.map((p) => p.at)).size === 1 && l.every((p) => p.clear && p.inside))
+    && /第 6 手/.test(out.daily[0]) && out.daily[1] === "白先 · 对方有杀，挡住它"
+    && out.chips.some(([i, t]) => i === 6 && !t) && out.chips.every(([i, t]) => t === (i % 2 === 1)) && /^你的失着 \d+$/.test(out.stat)
+    && page.__errors.length === 0;
+  report("S28 v11.0 启动第一眼就是最终位置 · 四张面板同位同宽、不压棋盘 · 自己的失误排「今日」第一题 · 复盘把电脑的失着收成灰的", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
 

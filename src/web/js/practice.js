@@ -544,7 +544,8 @@
     { type: "fork", side: "w", b: [[5,7],[5,9],[7,6],[7,7],[8,5],[9,6],[10,8]], w: [[8,7],[8,9],[9,7],[10,6],[10,7],[10,9]], sol: [[7,9]] },
   ];
 
-  /** deps: { getGames(): [{id, history, renju}], openSource(id, ply) } */
+  /** deps: { getGames(): [{id, history, renju, human?, over?}], openSource(id, ply) }
+   *  human:人机局里人执哪色(双人局没有);over:下完了 */
   let deps = { getGames: () => [], openSource: null };
   let pool = [];
   let idx = 0;
@@ -675,6 +676,28 @@
     return [];
   }
 
+  /**
+   * 挡杀(v11.0):对方还没有成五点,但放着不管就有杀 —— 多半是一条活三。正解是下完之后对方再也
+   * 连冲不出来的每一手。自己有杀时不出题(那是别的题型);冲四只在挡完之后那个杀真的没了才算,
+   * 单单冲一手拖一回合不算挡住。
+   */
+  function holdSolutions(board, side, renju, max) {
+    const oppo = Core.opp(side), out = [];
+    if (winCells(board, side, renju).length || winCells(board, oppo, renju).length) return out;
+    if (!Ai3.findVCF(board, oppo, VCF_DEPTH, !!renju) || Ai3.findVCF(board, side, VCF_DEPTH, !!renju)) return out;
+    for (const { r, c } of nearCells(board, 2)) {
+      if (max && out.length > max) break; // 太多手都挡得住,不成其为题
+      if (forbidden(board, r, c, side, renju)) continue;
+      board[r][c] = side;
+      const four = winCells(board, side, renju)[0];
+      if (four) board[four.r][four.c] = oppo;
+      if (!winCells(board, oppo, renju).length && !Ai3.findVCF(board, oppo, VCF_DEPTH, !!renju)) out.push({ r, c });
+      if (four) board[four.r][four.c] = "";
+      board[r][c] = "";
+    }
+    return out;
+  }
+
   /** How many moves of `side`'s own the forced line takes (its difficulty). */
   function lineDepth(line, side) {
     return line.filter((x) => x.color === side).length;
@@ -727,6 +750,7 @@
       }
       return out;
     }
+    if (type === "hold") return holdSolutions(board, side, renju);
     // defend: valid only when the opponent actually threatens a five
     if (!winCells(board, oppo, renju).length) return [];
     for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) {
@@ -768,6 +792,7 @@
       renju: renju,
       gameId: (meta && meta.gameId) || null,
       ply: (meta && typeof meta.ply === "number") ? meta.ply : null,
+      mine: !!(meta && meta.mine),
     };
   }
 
@@ -777,13 +802,15 @@
       const h = g && g.history;
       if (!Array.isArray(h) || !h.length) return "0";
       const last = h[h.length - 1];
-      return (g.id || "") + ":" + h.length + "." + last.r + "." + last.c + (g.renju ? "R" : "");
+      return (g.id || "") + ":" + h.length + "." + last.r + "." + last.c + (g.renju ? "R" : "") + (g.over ? "x" : "") + (g.human || "");
     }).join("|");
   }
 
   /** Scanning a full shelf costs ~180ms and usually finds nothing new. */
   let gamePuzzleCache = { sig: null, out: [] };
-  const FROM_GAMES_MAX = 24;
+  const FROM_GAMES_MAX = 24, MINE_MAX = 48;
+  /** 每局最多几道「挡杀」,从终局往回数 —— 最靠近输掉那一刻、又还挡得住的几手 */
+  const HOLD_PER_GAME = 2, HOLD_TRIES = 5;
 
   /**
    * 一局派生出的题只取决于它的手顺与规则,所以按局缓存(v1.63.1)。此前缓存键是
@@ -793,10 +820,11 @@
   const perGameCache = new Map();
   const PER_GAME_CACHE_MAX = 256;
 
+  let holdQuota = Infinity, holdLeft = false, warming = false;
   function puzzlesOfGame(g) {
     const history = g.history;
     const renju = !!g.renju;
-    const sig = (g.id || "") + (renju ? "R" : "") + ":" + history.map((m) => m.r * 15 + m.c).join(",");
+    const sig = (g.id || "") + (renju ? "R" : "") + (g.over ? "x" : "") + (g.human || "") + ":" + history.map((m) => m.r * 15 + m.c).join(",");
     const hit = perGameCache.get(sig);
     if (hit) return hit;
     const out = [];
@@ -806,7 +834,7 @@
       const side = (i - 1) % 2 === 0 ? "b" : "w";
       const pre = Core.boardAfter(history, i - 1);
       const played = history[i - 1];
-      const meta = { renju: renju, gameId: g.id || null, ply: i };
+      const meta = { renju: renju, gameId: g.id || null, ply: i, mine: !g.human || side === g.human };
       if (Core.wouldWinRule(pre, played.r, played.c, side, renju)) continue; // played the win
       let p = null;
       if (winCells(pre, side, renju).length) {
@@ -845,6 +873,25 @@
         }
       }
     }
+    // v11.0:没管对方的活三。模拟新手输掉的棋里九成五有这一类失误,而此前九成的输棋一道自己的题都出不来。
+    // 只看下完的局(正在下的每落一子都会重来一遍)
+    if (g.over && holdQuota <= 0) { holdLeft = true; return out; }
+    if (g.over) {
+      holdQuota--;
+      let n = 0;
+      for (let i = history.length, tries = 0; i > 4 && n < HOLD_PER_GAME && tries < HOLD_TRIES; i--) {
+        const side = (i - 1) % 2 === 0 ? "b" : "w", played = history[i - 1];
+        if ((g.human && side !== g.human) || out.some((p) => p.ply === i)) continue;
+        const after = Core.boardAfter(history, i);
+        if (winCells(after, side, renju).length || !Ai3.findVCF(after, Core.opp(side), VCF_DEPTH, !!renju)) continue;
+        tries++;
+        const pre = Core.boardAfter(history, i - 1), sols = holdSolutions(pre, side, renju, 6);
+        if (!sols.length || sols.length > 6 || sols.some((m) => m.r === played.r && m.c === played.c)) continue;
+        const p = makePuzzle(pre, side, "hold", SRC_GAME, sols, { renju: renju, gameId: g.id || null, ply: i, mine: true });
+        if (p) { out.push(p); n++; }
+      }
+      out.sort((a, b) => a.ply - b.ply);
+    }
     if (perGameCache.size >= PER_GAME_CACHE_MAX) perGameCache.clear();
     perGameCache.set(sig, out);
     return out;
@@ -858,20 +905,30 @@
     const games = deps.getGames();
     const sig = gamesSig(games);
     if (gamePuzzleCache.sig === sig) return gamePuzzleCache.out;
-    const out = [];
+    // v11.0:自己的失误在前(新的局在前,一局里靠近终局的在前),电脑的失误只用来补位
+    const out = [], rest = [];
     const seen = new Set();
+    // 「挡杀」每局约 20ms。对局库存得多时不一口气算完:这次只算最新的两局,其余的每隔一会儿补一局
+    holdQuota = warming ? 1 : 2; holdLeft = false;
     for (const g of games) {
       if (!g || !Array.isArray(g.history) || g.history.length < 2) continue;
-      for (const p of puzzlesOfGame(g)) {
+      for (const p of puzzlesOfGame(g).slice().reverse()) {
         const key = puzzleKey(p);
         if (seen.has(key)) continue;
         seen.add(key);
-        out.push(p);
-        if (out.length >= FROM_GAMES_MAX) break;
+        (p.mine ? out : rest).push(p);
       }
-      if (out.length >= FROM_GAMES_MAX) break;
+      if (out.length >= MINE_MAX) break;
     }
-    gamePuzzleCache = { sig: sig, out: out };
+    out.length = Math.min(out.length, MINE_MAX);
+    if (out.length < FROM_GAMES_MAX) out.push(...rest.slice(0, FROM_GAMES_MAX - out.length));
+    holdQuota = Infinity;
+    gamePuzzleCache = { sig: holdLeft ? null : sig, out: out };
+    if (holdLeft && !warming && typeof setTimeout === "function") {
+      warming = true;
+      const step = () => { try { fromGames(); } finally { if (holdLeft) setTimeout(step, 120); else warming = false; } };
+      setTimeout(step, 400);
+    }
     return out;
   }
 
@@ -905,7 +962,7 @@
 
   function bySkill(cands) {
     if (skill === "all") return cands;
-    return cands.filter((p) => p.type === skill);
+    return cands.filter((p) => p.type === skill || (skill === "defend" && p.type === "hold"));
   }
 
   function buildPool() {
@@ -1108,6 +1165,21 @@
     return st;
   }
 
+  /** 重下赢了,隔几天在「今日」里再考一次 */
+  const RETRY_DAYS = 3;
+  /**
+   * 重下关键一手赢了(v11.0):那一手若是一道题,就算独立答对一次,RETRY_DAYS 天后到期。
+   * 返回是否记上了;没赢不记 —— 它还没练过,本来就会排在「今日」最前面。
+   */
+  function retryWon(gameId, ply) {
+    const p = gameId ? fromGames().find((x) => x.mine && x.gameId === gameId && x.ply === ply) : null;
+    if (!p) return false;
+    const key = puzzleKey(p), st = recordAnswer(loadProgress(), key, true, todayStr(), "solo");
+    const due = addDays(todayStr(), RETRY_DAYS);
+    if (st.items[key].due < due) st.items[key].due = due;
+    return saveProgress(st);
+  }
+
   function isMastered(it) { return !!(it && it.ok && (it.streak || 0) >= 2); }
   function isDue(it, today) { return !!(it && it.n > 0 && it.due && it.due <= today); }
 
@@ -1227,16 +1299,18 @@
   }
 
   /**
-   * 每日的选题(pure):到期复习的题先进,不够再从其余题里按日期种子补。
-   * 「每日」因此从随机 5 题变成真正的复习队列。
+   * 每日的选题(pure):自己棋里没练过的失误先进(最多 3 道,新的在前),再是到期复习的,
+   * 还不够才从题库里按日期种子补。v11.0 前自己的失误只和一百八十多道题一起抽签,有 3 道时当天
+   * 碰上一道的机会约 8%。
    */
   function pickDaily(candidates, st, dateStr, n) {
-    const due = dueItems(candidates, st, dateStr);
-    const dueSet = new Set(due.map(puzzleKey));
-    const rest = candidates.filter((p) => !dueSet.has(puzzleKey(p)));
-    const picked = pickForDate(due, dateStr, n);
-    if (picked.length < n) return picked.concat(pickForDate(rest, dateStr, n - picked.length));
-    return picked;
+    const items = (st && st.items) || {};
+    const mine = candidates.filter((p) => p.mine && !items[puzzleKey(p)]);
+    const due = pickForDate(dueItems(candidates, st, dateStr), dateStr, n);
+    const own = new Set(mine.concat(due).map(puzzleKey));
+    const rest = candidates.filter((p) => !own.has(puzzleKey(p)));
+    const picked = mine.slice(0, 3).concat(due, mine.slice(3)).slice(0, n);
+    return picked.concat(pickForDate(rest, dateStr, n - picked.length));
   }
 
   /**
@@ -1282,7 +1356,7 @@
         return {
           side: p.side, type: p.type, source: p.source, b: stones.b, w: stones.w,
           sol: p.solutions.map((s) => [s.r, s.c]),
-          renju: !!p.renju, gameId: p.gameId || null, ply: p.ply,
+          renju: !!p.renju, gameId: p.gameId || null, ply: p.ply, mine: !!p.mine,
         };
       });
       saveDaily(st);
@@ -1291,7 +1365,7 @@
     for (const def of st.puzzles) {
       // re-validate through the same predicates as every other puzzle
       const p = makePuzzle(boardOf(def), def.side, def.type, def.source || SRC_BANK, def.sol,
-        { renju: !!def.renju, gameId: def.gameId, ply: def.ply });
+        { renju: !!def.renju, gameId: def.gameId, ply: def.ply, mine: !!def.mine });
       if (p) pool.push(p);
     }
     return { state: st, pool: pool };
@@ -1426,6 +1500,7 @@
     if (cur.type === "fork") return t("practice.task.fork", { who: who });
     if (cur.type === "vcf") return t("practice.task.vcf", { who: who });
     if (cur.type === "forbid") return t("practice.task.forbid", { who: who });
+    if (cur.type === "hold") return t("practice.task.hold", { who: who });
     return t("practice.task.defend", { who: who });
   }
 
@@ -1635,6 +1710,9 @@
       for (const w of winCells(bd, oppo, p.renju)) {
         for (const q of lineStones(w.r, w.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
       }
+    } else if (p.type === "hold") {
+      const oppo = Core.opp(p.side), k = Ai3.findVCF(bd, oppo, VCF_DEPTH, !!p.renju);
+      if (k) for (const q of lineStones(k.r, k.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
     } else if (p.type === "vcf") {
       for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(47,158,94,0.9)" });
     } else if (p.type === "forbid") {
@@ -2180,7 +2258,7 @@
   }
 
   global.GobanPractice = {
-    init, wire, open, openDaily, close, isOpen, cancelPress, redraw, relabel, dailySummary, practiceSummary, dueCount,
+    init, wire, open, openDaily, close, isOpen, cancelPress, redraw, relabel, dailySummary, practiceSummary, dueCount, retryWon,
     // pure daily helpers, exposed for unit tests
     daily: { pickForDate, pickDaily, advanceDaily, prevDayStr, seededRng },
     // pure puzzle predicates + the curated bank, exposed for unit tests

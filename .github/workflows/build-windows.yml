@@ -44,7 +44,7 @@ jobs:
       - name: install Native SDK CLI
         shell: bash
         run: |
-          npm install -g @native-sdk/cli
+          npm install -g @native-sdk/cli@0.11.1
           native --version || true
           echo "SDK_PATH=$(npm root -g)/@native-sdk/cli" >> "$GITHUB_ENV"
       # version 省略 —— setup-zig 读 build.zig.zon 的 minimum_zig_version

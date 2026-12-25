@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <!-- v3.2.1:「不联网」从承诺变成机制。只认应用自己的文件(zero:// 是 macOS 宿主的协议,
        Windows 宿主在 https://*.localhost 上提供,都算 'self');引擎 worker 来自 Blob;
+       'wasm-unsafe-eval' 只放行编译 WebAssembly(搜索内核,字节就在 worker 的源码里),不放行 eval。
        元素上的 style="" 还有几处,所以样式放行 inline。connect-src 只有自己:页面发不出任何请求。 -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' zero:; script-src 'self' zero:; style-src 'self' zero: 'unsafe-inline'; img-src 'self' zero: data: blob:; font-src 'self' zero: data:; connect-src 'self' zero:; worker-src blob:; child-src blob:; media-src 'self' zero: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' zero:; script-src 'self' zero: 'wasm-unsafe-eval'; style-src 'self' zero: 'unsafe-inline'; img-src 'self' zero: data: blob:; font-src 'self' zero: data:; connect-src 'self' zero:; worker-src blob:; child-src blob:; media-src 'self' zero: blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <title data-i18n="app.name">五子棋</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -161,7 +162,6 @@
           <button type="button" class="tool-btn primary" id="practice-next" hidden data-i18n="practice.next">下一题</button>
         </div>
         <div class="practice-foot-row">
-          <span class="spacer"></span>
           <button type="button" class="text-link" id="practice-close" data-i18n="practice.back">回到对局</button>
         </div>
       </section>
@@ -293,7 +293,7 @@
           <tr><td data-i18n="help.hint">H · 提示</td><td data-i18n="help.hint.d">提示一手（虚线十字，不自动落子）</td></tr>
           <tr><td data-i18n="help.arrows">← → · Home / End · M</td><td data-i18n="help.arrows.d">复盘与回看：上一手 / 下一手 · 开局 / 终局 · M 切换手数</td></tr>
           <tr><td data-i18n="help.kb">棋盘聚焦 · 方向键</td><td data-i18n="help.kb.d">方向键移动交叉点，Enter 落子，Esc 离开；播报坐标与禁手</td></tr>
-          <tr><td data-i18n="help.undo">Z / ⌘Z</td><td data-i18n="help.undo.d">悔棋（以本应用为准）</td></tr>
+          <tr><td data-i18n="help.undo">Z / ⌘Z</td><td data-i18n="help.undo.d">悔棋</td></tr>
           <tr><td data-i18n="help.new">N / ⌘N</td><td data-i18n="help.new.d">新局</td></tr>
           <tr><td data-i18n="help.esc">Esc · ?</td><td data-i18n="help.esc.d">Esc 关闭弹层、离开复盘与练习；? 打开本说明</td></tr>
         </table>

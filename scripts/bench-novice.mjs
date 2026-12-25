@@ -33,10 +33,10 @@ const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
 function load(seed) {
   const M = Object.defineProperties({}, Object.getOwnPropertyDescriptors(Math));
   M.random = rngOf(seed ^ 0x5f3759df);
-  const ctx = { console, performance, Math: M, Date };
+  const ctx = { console, performance, Math: M, Date, atob };
   ctx.globalThis = ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
-  for (const f of ["core.js", "ai-util.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
+  for (const f of ["core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
   return ctx;
 }
 function rngOf(seed) {

@@ -41,7 +41,7 @@ jobs:
         run: node scripts/test-game.mjs
       - name: install Native SDK CLI
         run: |
-          npm install -g @native-sdk/cli
+          npm install -g @native-sdk/cli@0.11.1
           native --version || true
           echo "SDK_PATH=$(npm root -g)/@native-sdk/cli" >> "$GITHUB_ENV"
       # SDK 只交 appkit_host.m,不交它自己的链接需求 —— 那份 linkFramework 清单在

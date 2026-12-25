@@ -1,6 +1,19 @@
-# Goban 路线图 — v10.0.0(本版) · 历史版本
+# Goban 路线图 — v11.0.0(本版) · 历史版本
 
-## v10.0.0 · 本版内容 —— 对面坐着一个人
+## v11.0.0 · 本版内容 —— 顶级对手
+
+依据、量法与落地结果见 [REVIEW-v11.0](REVIEW-v11.0.md),改动见 [release-notes/v11.0.0](../.github/release-notes/v11.0.0.md)。
+
+| 项 | 做了什么 | 闸门 |
+|---|---|---|
+| 搜索内核 | WebAssembly,快约 4 倍,编不出来退回 JS | `test-game`(逐手相同);CI `kernel`(产物与源码一致)、`webview`(真 macOS / Windows) |
+| 评估网络 | 自对弈训练,自由规则的普通 / 困难 / 极限;入门、「相当」、复盘不变 | `test-game`「评估网络」;`test-strength` |
+| 自己的失误自己练 | 「今日」先出自己的失误;新题型「挡住对方的杀」;重下赢了三天后再考 | `test-game`;`test-surface` S28 |
+| 精致 | 启动一次就位;四张面板同位同宽、不压棋盘;右列分层级 | `test-surface` S28 S19 S22 |
+
+不做:新模式、积分、自动更新、改布局。
+
+## v10.0.0 —— 对面坐着一个人
 
 依据、量法与落地结果见 [REVIEW-v9.0](REVIEW-v9.0.md),改动见 [release-notes/v10.0.0](../.github/release-notes/v10.0.0.md)。
 

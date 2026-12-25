@@ -2573,6 +2573,47 @@ const Practice = ctx.GobanPractice;
   Practice.init({ getGames: () => [] });
 }
 
+// --- v11.0 闭环:自己棋里的失误先进「今日」,重下成功进复习日程 ---
+{
+  const Pr = Practice.progress, Pz = Practice.puzzles, D = Practice.daily;
+  // 白执人:黑 (7,5)(7,6)(7,7) 连成活三,白第 6 手下到远处不管,黑活四取胜
+  const h = [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c }));
+  const game = (id, human, over) => ({ id, renju: false, human, over, history: h });
+  const of = (g) => { Practice.init({ getGames: () => (g ? [g] : []) }); return Pz.buildCandidates().filter((p) => p.gameId); };
+  const mine = of(game("m1", "w", true)).filter((p) => p.mine);
+  const hold = mine.find((p) => p.type === "hold");
+  assert(!!hold && hold.ply === 6 && hold.side === "w", "没管对方的活三 → 一道「挡杀」(第 " + (hold && hold.ply) + " 手)");
+  const has = (r, c) => hold.solutions.some((s) => s.r === r && s.c === c);
+  assert(has(7, 4) && has(7, 8) && !has(2, 2) && hold.solutions.length <= 6, "挡杀的正解是活三两头那几点,不含当时下的那手 (" + hold.solutions.length + " 个)");
+  assert(hold.solutions.every((s) => { const b = Pz.boardOf ? hold.board.map((x) => x.slice()) : null; b[s.r][s.c] = "w"; return !ctx.GobanAi3.findVCF(b, "b", 12, false); }), "每个正解下完,对方都没有连冲杀");
+  assert(!of(game("m2", "b", true)).some((p) => p.type === "hold" && p.mine), "人执黑时,电脑没挡的那一手不算自己的失误");
+  assert(!of(game("m3", "w", false)).some((p) => p.type === "hold"), "没下完的局不出挡杀题(每落一子都会重算)");
+
+  of(game("m1", "w", true));
+  const cands = Pz.buildCandidates();
+  const own = cands.filter((p) => p.mine).map(Pr.puzzleKey);
+  let missed = 0;
+  for (let d = 1; d <= 60; d++) {
+    const day = Pr.addDays("2026-12-01", d), picked = D.pickDaily(cands, {}, day, 5).map(Pr.puzzleKey);
+    if (!own.slice(0, 3).every((k) => picked.includes(k)) || picked.length !== 5 || new Set(picked).size !== 5) missed++;
+  }
+  assert(own.length >= 1 && missed === 0, "自己没练过的失误,60 个日子天天都在「今日」里 (" + own.length + " 道)");
+  // 反证:练过以后就不再插队
+  let st = Pr.recordAnswer({}, own[0], true, "2026-12-01", "solo");
+  assert(!D.pickDaily(cands, st, "2026-12-01", 5).map(Pr.puzzleKey).includes(own[0]) || own.length > 3, "独立答对之后不再天天出");
+
+  const saved = ctx.GobanHost, mem = {};
+  ctx.GobanHost = { storageGet: (k) => mem[k] || null, storageSet: (k, v) => { mem[k] = v; return true; } };
+  assert(Practice.retryWon("m1", 6) === true, "重下第 6 手赢了 → 记进复习日程");
+  const it = JSON.parse(mem["goban.v12.practice"]).items[Pr.puzzleKey(hold)];
+  const now = new Date(), p2 = (n) => String(n).padStart(2, "0"), today = now.getFullYear() + "-" + p2(now.getMonth() + 1) + "-" + p2(now.getDate());
+  assert(it && it.ok && it.streak === 1 && it.due === Pr.addDays(today, 3), "三天后到期 (" + (it && it.due) + ")");
+  assert(D.pickDaily(cands, { items: { [Pr.puzzleKey(hold)]: it } }, it.due, 5).map(Pr.puzzleKey).includes(Pr.puzzleKey(hold)), "到期那天在「今日」里");
+  assert(Practice.retryWon("m1", 2) === false && Practice.retryWon(null, 6) === false, "那一手不是题、或没有原局时不记");
+  ctx.GobanHost = saved;
+  Practice.init({ getGames: () => [] });
+}
+
 // --- 每日 = 到期复习队列 ---
 {
   const Pr = Practice.progress, Pz = Practice.puzzles, D = Practice.daily;
@@ -3808,6 +3849,87 @@ const Practice = ctx.GobanPractice;
   const ln = Pz.forcedLine(bd, "w", { r: 7, c: 6 }, true);
   assert(ln.length === 1 && ln[0].color === "w", "B28 演示线停在冲四,不替黑下禁手 (" + ln.length + " 手)");
   assert(!hit(Pz.solutionsFor(bd, "w", "vcf", false)), "B28 反证:自由规则下黑挡得住,这一手不是正解");
+}
+
+// v11.0 搜索内核:WebAssembly 版与 ai3.js 里的 JS 版,同样节点数下每一手、分数、深度、节点数都相同
+{
+  const mk = (withKernel) => {
+    const c = { console, performance, Math, Date, atob };
+    c.globalThis = c.window = c;
+    vm.createContext(c);
+    for (const f of ["core.js", "ai-util.js"].concat(withKernel ? ["kernel.js"] : [], ["ai3.js"])) vm.runInContext(fs.readFileSync(path.join(root, "src/web/js", f), "utf8"), c, { filename: f });
+    return c;
+  };
+  const J = mk(false), W = mk(true);
+  assert(!J.GobanAi3.kernel() && W.GobanAi3.kernel(), "内核:带 kernel.js 时编得出来,不带时用 JS");
+  let q = 20261225;
+  const rnd = () => (q = (q * 16807) % 2147483647) / 2147483647;
+  let n = 0, bad = "";
+  for (let g = 0; g < 10 && !bad; g++) {
+    const renju = g % 2 === 1, tier = ["easy", "normal", "hard", "extreme", "match"][(g >> 1) % 5];
+    const b = Core.emptyBoard();
+    let side = "b";
+    for (let i = 0; i < 5; i++) { const r = 5 + Math.floor(rnd() * 5), c = 5 + Math.floor(rnd() * 5); if (!b[r][c]) { b[r][c] = side; side = Core.opp(side); } }
+    for (let t = 0; t < 40; t++) {
+      const seed = 1 + Math.floor(rnd() * 1e9);
+      const ask = (x) => {
+        let k = seed;
+        const m = x.GobanAi3.aiMove({ board: b, side, difficulty: tier, level: 1 + (t % 9), nodeBudget: 4000, renju, vary: false, rng: () => (k = (k * 16807) % 2147483647) / 2147483647 });
+        return JSON.stringify([m, x.GobanAi3.lastStage(), x.GobanAi3.lastInfo()]);
+      };
+      const a = ask(J), w = ask(W);
+      n++;
+      if (a !== w) { bad = tier + (renju ? " 连珠" : "") + " 第 " + t + " 手 JS " + a + " / 内核 " + w; break; }
+      const m = JSON.parse(a)[0];
+      if (!m) break;
+      b[m.r][m.c] = side;
+      if (Core.findWinRule(b, m.r, m.c, side, renju)) break;
+      if (t % 10 === 5) {
+        const e1 = J.GobanAi3.evalPosition(b, Core.opp(side), { renju, nodeBudget: 1500 }), e2 = W.GobanAi3.evalPosition(b, Core.opp(side), { renju, nodeBudget: 1500 });
+        if (JSON.stringify(e1) !== JSON.stringify(e2)) bad = "局面判读不同";
+      }
+      side = Core.opp(side);
+    }
+  }
+  assert(!bad && n > 150, "内核与 JS 版逐手相同(" + n + " 手,五档、两种规则)" + bad);
+}
+
+// --- 评估网络(v11.0):带不带 SIMD 的两份内核算得一样;只有普通 / 困难 / 极限用它,入门、「相当」、复盘的评分不变 ---
+{
+  const load = (files, patch) => {
+    const c = { console, Date, performance, atob, WebAssembly };
+    c.globalThis = c.window = c;
+    vm.createContext(c);
+    for (const f of files) {
+      let src = fs.readFileSync(path.join(root, "src/web/js", f), "utf8");
+      if (f === "kernel.js" && patch) src = src.replace(/const B64 = \[\s*"[^"]*",/, "const B64 = [");
+      vm.runInContext(src, c);
+    }
+    return c;
+  };
+  const files = ["core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js"];
+  const A = load(files), B = load(files, true), P = load(files.filter((f) => f !== "net.js"));
+  const Core = A.GobanCore, rng = A.GobanAiUtil && ((seed) => () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; });
+  let n = 0, simd = 0, weak = 0, strong = 0, score = 0;
+  for (const renju of [false, true]) for (const [diff, level] of [["normal"], ["hard"], ["easy"], ["match", 11], ["match", 13]]) {
+    const b = Core.emptyBoard();
+    let side = "b";
+    for (let i = 0; i < 26; i++) {
+      const o = () => ({ board: b, side, difficulty: diff, level, nodeBudget: 6000, vary: false, renju, rng: rng(i * 97 + 5) });
+      const m = A.GobanAi3.aiMove(o()), m2 = B.GobanAi3.aiMove(o()), m3 = P.GobanAi3.aiMove(o());
+      if (!m) break;
+      n++;
+      if (m.r !== m2.r || m.c !== m2.c) simd++;
+      if (m.r !== m3.r || m.c !== m3.c) { if (diff === "easy" || diff === "match") weak++; else strong++; }
+      const sc = [A, B, P].map((c) => c.GobanAi3.searchScore(b, side, { nodeBudget: 800, renju })); // 三份都问:它会清掉上一手留下的表
+      if (sc[0] !== sc[1] || sc[0] !== sc[2]) score++;
+      b[m.r][m.c] = side;
+      if (Core.findWinRule(b, m.r, m.c, side, renju)) break;
+      side = Core.opp(side);
+    }
+  }
+  assert(n > 150 && !simd, "评估网络:带 SIMD 与不带的内核逐手相同(" + n + " 手,不同 " + simd + ")");
+  assert(!weak && !score && strong > 0, "评估网络:入门、「相当」、复盘评分不变(" + weak + " / " + score + "),普通、困难在用(换了 " + strong + " 手)");
 }
 
 if (failed) {
