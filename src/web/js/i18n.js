@@ -526,8 +526,8 @@
       "diff.normal.title": "Normal: always blocks direct threats, reads forcing fours and builds attacks from shape",
       "diff.hard": "Hard",
       "diff.hard.title": "Hard: sees four-threes and double threes, builds wins and stops yours; thinks about 2s a move",
-      "diff.extreme": "Extreme",
-      "diff.extreme.title": "Extreme: thinks the full 2.5s on every move — the toughest opponent",
+      "diff.extreme": "Expert",
+      "diff.extreme.title": "Expert: thinks the full 2.5s on every move — the toughest opponent",
       "set.color": "Play as",
       "set.rule": "Rules",
       "rule.free": "Free",
@@ -639,7 +639,7 @@
       "diff.easy.full": "Easy",
       "diff.normal.full": "Normal",
       "diff.hard.full": "Hard",
-      "diff.extreme.full": "Extreme",
+      "diff.extreme.full": "Expert",
 
       "practice.src.game": "your games",
       "practice.src.builtin": "built-in",
@@ -718,7 +718,7 @@
 
       "color.alt": "Alt",
       "side.white.title": "White: the computer moves first. In freestyle the first move is a big edge — White plays about one level harder",
-      "color.alt.title": "Swap colours every game: you move first in one, the computer in the next. Default on Even, Hard and Extreme",
+      "color.alt.title": "Swap colours every game: you move first in one, the computer in the next. Default on Even, Hard and Expert",
       "review.renjuNote": "Renju: wins, better moves and the advantage curve all follow the forbidden-move rule",
       // —— v1.63: the learning loop ——
       "review.engineReason": "there was a better move",
