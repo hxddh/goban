@@ -29,8 +29,11 @@ export const PLAYERS = {
 const HABITS = { undo: { undo: 0.7 }, quit: { quit: 0.7 } };
 const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
-function load() {
-  const ctx = { console, performance, Math, Date };
+/** 页面代码里的 Math.random 也走种子:三手交换的开局用它,不换掉的话同一条命令每次量到的局都不同(44%–51%) */
+function load(seed) {
+  const M = Object.defineProperties({}, Object.getOwnPropertyDescriptors(Math));
+  M.random = rngOf(seed ^ 0x5f3759df);
+  const ctx = { console, performance, Math: M, Date };
   ctx.globalThis = ctx.window = ctx.self = ctx;
   vm.createContext(ctx);
   for (const f of ["core.js", "ai-util.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
@@ -157,7 +160,7 @@ function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoard(), h 
 }
 
 function run(job) {
-  const G = load(), P = PLAYERS[job.player], rnd = rngOf(job.seed), o = { renju: job.rule === "renju", ms: job.ms, missLog: { all: 0, plain: 0 }, quality: { quiet: 0, loose: 0, far: 0, four: 0, idle: 0 } };
+  const G = load(job.seed), P = PLAYERS[job.player], rnd = rngOf(job.seed), o = { renju: job.rule === "renju", ms: job.ms, missLog: { all: 0, plain: 0 }, quality: { quiet: 0, loose: 0, far: 0, four: 0, idle: 0 } };
   const out = { ...job, q: o.quality, w: 0, l: 0, d: 0, gift: 0, made: 0, plies: [], miss: o.missLog };
   const count = (g, me) => {
     if (g.first === "w") out.w++; else if (g.first === "l") out.l++; else out.d++;
