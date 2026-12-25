@@ -1005,6 +1005,14 @@ if (runShard(1)) {
       b.click();
     }, theme);
     await page.waitForTimeout(300);
+    // 等棋盘停稳再量:机器忙时首次排版晚于 300ms,按旧位置算出的鼠标坐标会指到别的格子
+    await page.evaluate(async () => {
+      const at = () => { const r = document.getElementById("board").getBoundingClientRect(); return [r.x, r.y, r.width, window.GobanDraw.geometry().step].join(); };
+      for (let same = 0, last = at(), t0 = performance.now(); same < 5 && performance.now() - t0 < 8000;) {
+        await new Promise((ok) => setTimeout(ok, 80));
+        const now = at(); same = now === last ? same + 1 : 0; last = now;
+      }
+    });
     const geo = await page.evaluate(() => {
       const c = document.getElementById("board");
       const r = c.getBoundingClientRect();
