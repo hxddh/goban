@@ -2363,7 +2363,7 @@ const Practice = ctx.GobanPractice;
   const appNoC = fs.readFileSync(path.join(root, "src/web/js/app.js"), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
   const endCalls = [...appNoC.matchAll(/Audio2\.playEnd\(/g)].length;
-  assert(/function playEndSound[\s\S]{0,400}?playEnd\("draw"\)[\s\S]{0,200}?playEnd\("loss"\)/.test(appNoC),
+  assert(/function playEndSound[\s\S]{0,400}?playEnd\("draw", d\)[\s\S]{0,200}?playEnd\("loss", d\)/.test(appNoC),
     "playEndSound 里赢/输/和三条都在");
   {
     // recordGameEnd() 标记「一局结束了」。除定义处外，每个调用点附近都必须配音。
@@ -2792,10 +2792,10 @@ const Practice = ctx.GobanPractice;
   assert(C3.profileFor("hard", {}).timeManaged && !C3.profileFor("extreme", {}).timeManaged
     && !C3.profileFor("normal", {}).timeManaged && !C3.profileFor("easy", {}).timeManaged,
     "C3 时间管理只用于困难(极限时间用满)");
-  // v4.0:普档重新校准至 240ms(maxDepth 6 / vcfAttack 6),平滑 入门→普通→困难 阶梯,仍在 600ms 落子节奏以内
+  // v10.0:普档 240 → 400ms(maxDepth 8 / vcfAttack 8),仍在 500ms 落子节奏以内 —— 变强,不变慢
   {
     const pn = C3.profileFor("normal", {}).budgetMs;
-    assert(pn === 240 && pn < 600, "C3 普档预算 240ms,仍在 600ms 落子节奏以内 (" + pn + "ms)");
+    assert(pn === 400 && pn < 500, "C3 普档预算 400ms,仍在 500ms 落子节奏以内 (" + pn + "ms)");
   }
   // 预算管到 VCF:nodeBudget 2000 的普档在 200 个中盘局面上最多超几个节点(v1.65 评审前 VCF 不查预算,最坏 2622)
   {
@@ -3152,7 +3152,7 @@ const Practice = ctx.GobanPractice;
   for (let i = 0; i < 400; i++) many = S.seenAdd(many, H([7, 7], [i % 7, (i * 3) % 15], [14 - (i % 5), i % 15], [(i * 7) % 6, 14]), "w", false);
   assert(Object.keys(many).length <= S.SEEN_MAX, "不重样:存的条数封顶 (" + Object.keys(many).length + ")");
   // 换一手:平静时换,换出来的不是下过的;有四要挡时不换
-  const calm = C.emptyBoard(), before = H([7, 7], [6, 8], [8, 8]); before.forEach((m, i) => { calm[m.r][m.c] = i % 2 ? "w" : "b"; });
+  const calm = C.emptyBoard(), before = H([7, 7], [6, 8], [9, 7]); before.forEach((m, i) => { calm[m.r][m.c] = i % 2 ? "w" : "b"; });
   const ask = (b, avoid) => A.aiMove({ board: b, humanColor: "b", side: "w", difficulty: "match", level: 9, rng: () => 0.99, avoid });
   const a = ask(calm), had = S.seenMoves(S.seenAdd({}, before.concat({ r: a.r, c: a.c }), "w", false), before, false), b = ask(calm, had);
   assert(had.some((m) => m.r === a.r && m.c === a.c) && !had.some((m) => m.r === b.r && m.c === b.c) && !calm[b.r][b.c], "不重样:下过的那一手(连同对称的)换成别的 (" + [a.r, a.c, b.r, b.c] + ")");
@@ -3168,7 +3168,11 @@ const Practice = ctx.GobanPractice;
   assert(b0.l > w0.l && b0.l <= MAX && w0.l >= 1, "相当:执白起步比执黑低 (" + b0.l + "/" + w0.l + ")");
   let e = b0; const path1 = [];
   for (const r of [1, 1, -1, 1, 0, -1]) { e = S.matchNext(e, r, MAX); path1.push(e.l); }
-  assert(JSON.stringify(path1) === JSON.stringify([7, 9, 8, 9, 9, 8]), "相当:转向之前一步两级,之后一级,和棋不动 (" + path1 + ")");
+  assert(JSON.stringify(path1) === JSON.stringify([7, 9, 9, 10, 10, 9]), "相当:转向之前一步两级;之后赢一局升一级、输两局才退一级,和棋不动 (" + path1 + ")");
+  // v10.0:连输到第三局起一局退一级;赢一局就清零
+  let f = { l: 8, s: 1, d: 1, v: 9 }; const path2 = [];
+  for (const r of [-1, -1, -1, -1, 1, -1]) { f = S.matchEntry({ free: { b: S.matchNext(f, r, MAX) } }, "b", "free"); path2.push(f.l); }
+  assert(JSON.stringify(path2) === JSON.stringify([8, 7, 6, 5, 6, 6]), "相当:连输到第三局起退得快,存取之后零头不丢 (" + path2 + ")");
   let lo = b0, hi = b0; for (let i = 0; i < 40; i++) { lo = S.matchNext(lo, -1, MAX); hi = S.matchNext(hi, 1, MAX); }
   assert(lo.l === 1 && hi.l === MAX, "相当:两头封住 (" + lo.l + "/" + hi.l + ")");
   const st = { free: { b: { l: 9, s: 1, d: 1, v: 9 } }, renju: { b: { l: 4, s: 1, d: -1, v: 9 } } };
@@ -3211,6 +3215,16 @@ const Practice = ctx.GobanPractice;
     if (open33(A.aiMove({ board: fork, side: "w", difficulty: "match", level: 4, nodeBudget: 3000, rng }))) left++;
     if (open33(A.aiMove({ board: fork, side: "w", difficulty: "normal", nodeBudget: 3000, rng }))) normalLeft++; }
   assert(left >= 4 && normalLeft === 0, "相当 4 级常看不出两线会合,「普通」每次都防住 (还做得成杀 " + left + " / " + normalLeft + ",各 30 次)");
+  // v10.0:弱不等于乱下 —— 没有威胁的局面里,每一级都贴着已有的子走,也不随手冲四
+  let far = 0, rush = 0;
+  const calm3 = mk([[7, 7], [8, 8], [6, 9]], [[6, 8], [8, 6], [9, 9]]);
+  const three = mk([[2, 3], [7, 7], [8, 9]], [[2, 4], [2, 5], [2, 6], [7, 8]]); // 白在边上有个眠三:冲四没有下文
+  for (let l = 1; l <= 10; l++) for (let i = 1; i <= 12; i++) { let k = i * 104729 + l; const rng = () => (k = (k * 16807) % 2147483647) / 2147483647;
+    const m = A.aiMove({ board: calm3, side: "w", difficulty: "match", level: l, nodeBudget: 1500, rng });
+    if (![-1, 0, 1].some((y) => [-1, 0, 1].some((x) => calm3[m.r + y] && calm3[m.r + y][m.c + x]))) far++;
+    const q = A.aiMove({ board: three, side: "w", difficulty: "match", level: l, nodeBudget: 1500, rng });
+    if (q.r === 2 && q.c >= 7 && q.c <= 8) rush++; }
+  assert(far <= 6 && rush <= 30, "相当 1–10 级:安静的局面贴着子下、不随手冲四 (离群 " + far + " · 白冲 " + rush + ",各 120 次)");
   assert(A.tension(four, "w", false) === 0 && A.tension(seen3, "w", false) === 2 && A.tension(mk([[7, 7]], [[6, 6]]), "b", false) === 1,
     "落子节奏:该挡 0 · 有活三 2 · 平静 1");
   assert(A.matchBudget(MAX) === 2500 && A.matchBudget(1) === 240 && A.profileFor("match", { level: 12 }).budgetMs === 600, "相当:时间预算随级别");

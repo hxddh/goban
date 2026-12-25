@@ -79,7 +79,7 @@
   /*
    * 「相当」的级别(v7.0)。执黑、执白各记一条:自由规则下同样强弱的对手,执黑赢约七成、执白不到三成,
    * 合着记永远调不准。规则也分开记(先手优势不一样大),没下过的规则从自由规则的那一条起。
-   * 一条 = { l: 级别, s: 步长, d: 上一次的方向, v: 级别表版本 }:赢一局升、输一局降;第一次转向之前一步两级,尽快找到位置。
+   * 一条 = { l: 级别, s: 步长, d: 上一次的方向, o: 欠着的半级, k: 连输几局, v: 级别表版本 }:赢一局升、输一局降;第一次转向之前一步两级,尽快找到位置。
    * 级别从不显示。存储键 goban.v12.match = { free: {b, w}, swap2: {...}, renju: {...} }。
    */
   const MATCH_V = 9; // 级别表的版本,写在每一条里
@@ -91,18 +91,28 @@
     const e = goodEntry(at(rule)) ? at(rule) : goodEntry(at("free")) ? at("free") : { l: MATCH_START[c], s: 2 };
     // v9.0 换了弱法,同一级比 v7–v8 难下:旧的一条退两级、步长回到两级,几局之内就找回来。11 级以上没变
     if (goodEntry(at(rule)) || goodEntry(at("free"))) if (e.v !== MATCH_V && e.l < 11) return { l: Math.max(1, e.l - 2), s: 2, d: 0, v: MATCH_V };
-    return { l: e.l, s: e.s === 2 ? 2 : 1, d: e.d === 1 || e.d === -1 ? e.d : 0, v: MATCH_V };
+    return { l: e.l, s: e.s === 2 ? 2 : 1, d: e.d === 1 || e.d === -1 ? e.d : 0, o: e.o === 1 ? 1 : 0, k: Number.isInteger(e.k) && e.k > 0 ? Math.min(e.k, 9) : 0, v: MATCH_V };
   }
   /**
    * 这一局怎么算(v9.0):输就是输,哪怕用过提示、悔过棋;用过之后赢的不算赢。
    * 以前用过就整局不算,输了爱悔棋的人只有赢的局在推级别,越推越难(REVIEW-v8.0)。
    */
   function matchScore(won, assisted) { return won > 0 && assisted ? 0 : won; }
-  /** 一局之后的下一条。won:1 赢 · -1 输 · 0 和(不动) */
+  /**
+   * 一局之后的下一条。won:1 赢 · -1 输 · 0 和(不动)。
+   * v10.0:赢一局升一级,输一局只退半级,连输到第三局起一局退一级 —— 停下来的地方是你赢四成上下:
+   * 它总比你强一点,但不会一直压着你打。级别是整数,欠着的半级记在 o 里,连输几局记在 k 里。
+   * 找位置的头几局(步长 2)照旧对称地退。
+   */
   function matchNext(e, won, max) {
     if (!won) return e;
-    const s = e.s === 2 && (!e.d || e.d === won) ? 2 : 1;
-    return { l: Math.max(1, Math.min(max, e.l + won * s)), s: s, d: won, v: MATCH_V };
+    const s = e.s === 2 && (!e.d || e.d === won) ? 2 : 1, k = won < 0 ? (e.k || 0) + 1 : 0;
+    let l = e.l, o = e.o || 0;
+    if (won > 0) l += s;
+    else if (s === 2) l -= 2;
+    else if (k >= 3) l -= 1;
+    else if (o) { l -= 1; o = 0; } else o = 1;
+    return { l: Math.max(1, Math.min(max, l)), s: s, d: won, o: o, k: k, v: MATCH_V };
   }
 
   /**

@@ -72,6 +72,7 @@ function assert(cond, msg) {
   }
 }
 
+const HARD_NODES = Number(process.env.HARD_NODES) || 60000;
 const C1HARD = { eng: Ai, difficulty: "hard", nodeBudget: 80000 };
 const C1NORM = { eng: Ai, difficulty: "normal", nodeBudget: 8000 };
 const C2HARD = { eng: Ai2, difficulty: "hard", nodeBudget: 80000 };
@@ -145,7 +146,42 @@ const C2HARD = { eng: Ai2, difficulty: "hard", nodeBudget: 80000 };
   const EASY = { eng: Tier.engineFor("easy"), difficulty: "easy", timeMs: 240 };
   const HARD = { eng: Tier.engineFor("hard"), difficulty: "hard", timeMs: 600 };
   series("hard(B) beats easy(W) within 2 games", HARD, EASY, "b");
-  series("hard(W) beats easy(B) within 2 games", EASY, HARD, "w");
+}
+
+// v10.0:困难对入门。原来是空盘、vary:false 打两局,困难执白 —— 两局几乎逐手相同,量到的是一条线,不是强弱。
+// 现在 20 个随机的均势开局(5 子,双方都没有现成的杀),各执黑执白一次;种子和节点数写死,结果可复现。
+{
+  const LINES = [[0, 1], [1, 0], [1, 1], [1, -1]];
+  const quiet = (b) => { // 没有哪条线上三子以上同色连在一起
+    for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) if (b[r][c]) for (const [dr, dc] of LINES) {
+      let n = 1; for (let k = 1; k < 5; k++) { const x = (b[r + dr * k] || [])[c + dc * k]; if (x === b[r][c]) n++; else if (x) break; }
+      if (n >= 3) return false;
+    }
+    return true;
+  };
+  const opening = (g) => {
+    let k = g * 7919 + 3; const rnd = () => (k = (k * 16807) % 2147483647) / 2147483647;
+    for (;;) {
+      const b = Core.emptyBoard(); b[7][7] = "b";
+      for (let i = 1; i < 5; i++) { let r, c; do { r = 4 + Math.floor(rnd() * 7); c = 4 + Math.floor(rnd() * 7); } while (b[r][c]); b[r][c] = i % 2 ? "w" : "b"; }
+      if (quiet(b)) return b;
+    }
+  };
+  let won = 0; const lost = [];
+  for (let g = 1; g <= 20; g++) for (const hard of ["b", "w"]) {
+    let k = g * 48271 + 7; const rng = () => (k = (k * 16807) % 2147483647) / 2147483647;
+    const b = opening(g); let turn = "w", winner = null;
+    for (let n = 0; n < 160 && !winner; n++) {
+      const h = turn === hard;
+      const m = Ai3.aiMove({ board: b, side: turn, difficulty: h ? "hard" : "easy", nodeBudget: h ? HARD_NODES : 25000, vary: false, rng });
+      if (!m || b[m.r][m.c]) { winner = "ERR"; break; }
+      b[m.r][m.c] = turn;
+      if (Core.findWin(b, m.r, m.c, turn)) winner = turn;
+      turn = Core.opp(turn);
+    }
+    if (winner === hard) won++; else lost.push(g + hard + ":" + winner);
+  }
+  assert(won >= 34, "hard beats easy in ≥ 34 of 40 games from varied openings — got " + won + (lost.length ? " (" + lost.join(" ") + ")" : ""));
 }
 
 

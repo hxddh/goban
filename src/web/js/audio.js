@@ -19,7 +19,7 @@
  *
  * API(v3.3):
  *   init(isEnabled)            —— 接上「声音」开关
- *   playMove(color, accent?)   —— color 'b'|'w';accent 省略 = 普通一手,
+ *   playMove(color, accent?, delayMs?) —— delayMs = 子还要多久碰到盘面; color 'b'|'w';accent 省略 = 普通一手,
  *                                 'threat' = 关键的威胁手(冲四 / 活三),略实、略亮,
  *                                 'win' = 成五那一手,略沉、略长。差别刻意很小。
  *                                 每一手都带一点随机的音高 / 滤波 / 力度起伏。
@@ -108,15 +108,23 @@
     threat: { gain: 1.15, bp: 1.08, cents: 20, dur: 1 },
     win: { gain: 1.25, bp: 0.92, cents: -60, dur: 1.33 },
   };
+  /**
+   * delayMs 毫秒之后(子碰到盘面的那一刻)在时间轴上是几点(v10.0)。声音从排上到真的响还要经过
+   * 输出缓冲,按设备报的延迟提前这么多;排不进去就立刻响。
+   */
+  function when(ctx, delayMs) {
+    const lag = Math.min(0.12, (ctx.baseLatency || 0) + (ctx.outputLatency || 0));
+    return ctx.currentTime + Math.max(0, (delayMs || 0) / 1000 - lag);
+  }
   function jitter(span) { return (Math.random() * 2 - 1) * span; }
 
   // A stone on a wooden board is a percussive click (bandpassed noise) plus a
   // short woody body resonance — far more tactile than a bare sine beep.
-  function playMove(color, accent) {
+  function playMove(color, accent, delayMs) {
     if (!enabled()) return;
     try {
       const ctx = ensureAudio();
-      const t0 = ctx.currentTime;
+      const t0 = when(ctx, delayMs);
       const a = ACCENT[accent] || { gain: 1, bp: 1, cents: 0, dur: 1 };
       const vel = a.gain * (1 + jitter(0.12));
       const cents = a.cents + jitter(45);
@@ -166,13 +174,14 @@
    * 音频图逐个音符相同(noise, osc, 523.25, 659.25, 783.99, 1046.5, 523.25,
    * 659.25, 783.99),那不是设计,是 place() 里 playWinSound() 无条件触发。
    *
+   * @param {number} [delayMs] 最后一子还要多久落定
    * @param {'win'|'loss'|'draw'} outcome 站在**用户**的角度,不是站在赢家的角度
    */
-  function playEnd(outcome) {
+  function playEnd(outcome, delayMs) {
     if (!enabled()) return;
     try {
       const ctx = ensureAudio();
-      const t0 = ctx.currentTime;
+      const t0 = when(ctx, delayMs);
       let tc, chord, sustain, peak;
       if (outcome === "loss") {
         tc = motif(ctx, t0, [392, 329.63, 261.63], 0.1,
