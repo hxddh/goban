@@ -883,7 +883,7 @@
         const side = (i - 1) % 2 === 0 ? "b" : "w", played = history[i - 1];
         if ((g.human && side !== g.human) || out.some((p) => p.ply === i)) continue;
         const after = Core.boardAfter(history, i);
-        if (winCells(after, side, renju).length || !Ai3.findVCF(after, Core.opp(side), VCF_DEPTH, renju)) continue;
+        if (winCells(after, side, renju).length || !Ai3.findVCF(after, Core.opp(side), VCF_DEPTH, !!renju)) continue;
         tries++;
         const pre = Core.boardAfter(history, i - 1), sols = holdSolutions(pre, side, renju, 6);
         if (!sols.length || sols.length > 6 || sols.some((m) => m.r === played.r && m.c === played.c)) continue;

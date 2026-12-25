@@ -1841,7 +1841,12 @@
       root.style.setProperty("--col-w", w + "px");
       appEl.classList.toggle("narrow", w < 200); // 一行排不下四个按钮:两行两列
       root.style.setProperty("--col-top", top + "px");
-      const under = top + bar.offsetHeight + 18;
+      const under = top + bar.offsetHeight + 28;
+      // v11.0:新局 / 设置 / 对局 / 快捷键都开在这一列里,同宽同位,不压棋盘;这一列太窄(< 240)时才往左借
+      const popW = Math.max(244, Math.min(304, W - x)), popX = Math.min(x - 6, W - 4 - popW), popY = top + bar.offsetHeight + 12;
+      root.style.setProperty("--pop-x", popX + "px");
+      root.style.setProperty("--pop-w", popW + "px");
+      root.style.setProperty("--pop-y", popY + "px");
       dock.style.left = x + "px"; dock.style.top = under + "px"; dock.style.width = w + "px";
       dock.style.maxHeight = Math.max(80, top + board - under - document.getElementById("timeline-row").offsetHeight - 12) + "px";
     } else if (side) {
@@ -3063,6 +3068,9 @@
   Draw.onMaterial(() => { Draw.paintFittings(themeId); Practice.redraw(); });
   sync();
   layoutDock();
+  // v11.0:第一眼就是最终的位置和大小(此前先按样式表估一个 778px,再滑到 842)。在这之前 #app 不可见、不带过渡
+  void appEl.offsetWidth;
+  appEl.classList.add("ready");
   saveSettings();
   if (!resumed) saveGame();
   maybeAiTurn();
