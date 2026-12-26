@@ -1792,17 +1792,18 @@
    *
    * 棋盘画布比盘面上下各多出 OVER:边上的子和影子才不会被裁掉。
    */
-  const FLANK = 158, CARD_W = 216, CARD_GAP = 12, OVER = 8 / 836;
+  const FLANK = 158, CARD_W = 216, CARD_GAP = 8, OVER = 8 / 836;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
+  const TUCK = 10;
   function layoutDock() {
     const dock = document.getElementById("dock"), root = document.documentElement;
     const css = getComputedStyle(appEl);
     const px = (name, dflt) => { const v = parseFloat(css.getPropertyValue(name)); return isNaN(v) ? dflt : v; };
     const set = (name, v) => root.style.setProperty(name, typeof v === "number" ? v + "px" : v);
     const W = window.innerWidth, H = window.innerHeight;
-    const edge = px("--edge", 10), chrome = px("--chrome-h", 50), side = px("--side", 22), firstPaint = !lastLayout;
+    const edge = px("--edge", 6), chrome = px("--chrome-h", 50), side = px("--side", 22), firstPaint = !lastLayout;
     const lights = px("--inset-left", 0);
     const shown = (id) => { const c = document.getElementById(id); return !!c && !c.hidden && getComputedStyle(c).display !== "none"; };
     let face = H - 2 * edge;                                    // 盘面的高,也是棋盘(连边)的宽
@@ -1813,7 +1814,7 @@
     appEl.classList.toggle("col", col);
     appEl.classList.toggle("head", !col && W >= 760);
     appEl.classList.toggle("slim", !col && W < 760);
-    let x = W / 2, y, sl = edge, sr = edge, st = edge, sb = edge, dockH = 0;
+    let x = W / 2, y, sb = edge, dockH = 0;
     if (col) {
       y = H / 2;
       const card = shown("end-card") || shown("review-side") || shown("practice-modal");
@@ -1822,30 +1823,28 @@
         x = W - cardR - face / 2;
       }
       const gx = Math.round(x + face / 2 + CARD_GAP), cy = Math.round(side + 34 + 12);
-      const cw = Math.min(280, W - gx - side), popW = Math.max(250, Math.min(316, W - gx - side));
+      const cw = Math.min(280, W - gx - side), popW = Math.max(246, Math.min(316, W - gx - side));
       set("--col-x", W - side - cw); set("--col-w", cw); set("--col-y", cy);
       set("--pop-w", popW); set("--pop-x", W - side - popW);
       set("--flank", Math.floor(x - face / 2));
       appEl.classList.toggle("tight", x - face / 2 < FLANK - side);   // 左边让窄了:结果在卡片里,座位先收起
     } else {
-      st = chrome;
       dockH = Math.ceil(dock.getBoundingClientRect().height);
       sb = edge + dockH;
-      face = Math.min(W - 2 * edge, H - chrome - sb);
+      face = Math.min(W - 2 * edge, H - (chrome - TUCK) - sb);     // 盘面没有外框:边可以伸到顶栏那一行下面一点
       set("--sheet-w", Math.max(face, Math.min(692, W - 24)));
-      if (dockH) sl = sr = Math.floor((W - face) / 2);          // 下面有一条时,盘面收成一块棋盘
-      y = st + (H - st - sb) / 2;
+      y = chrome - TUCK + (H - chrome + TUCK - sb) / 2;
     }
     face = Math.max(150, Math.floor(face));
     // 画布两边各多出一样的整数,中心落在整像素上,格线才清楚
-    const board = face + 2 * Math.round(face * OVER), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const board = face + 2 * Math.min(edge, Math.round(face * OVER)), dpr = Math.min(window.devicePixelRatio || 1, 2);
     const snap = (v) => Math.round((v - board / 2) * dpr) / dpr + board / 2;
     x = snap(x); y = snap(y);
     const g = Draw.pitchFor(Math.round(board * dpr)), pad = g.pad / dpr, pitch = g.step / dpr;
     set("--board-size", board); set("--board-x", x); set("--board-y", y);
-    set("--sf-l", sl); set("--sf-r", sr); set("--sf-t", st); set("--sf-b", sb);
+    set("--sf-b", sb);
     set("--pitch", pitch); set("--grid-w", pitch * 14);
-    set("--grid-x", (((x - board / 2 + pad - sl) % pitch) + pitch) % pitch); set("--grid-y", (((y - board / 2 + pad - st) % pitch) + pitch) % pitch);
+    set("--grid-x", (((x - board / 2 + pad) % pitch) + pitch) % pitch); set("--grid-y", (((y - board / 2 + pad) % pitch) + pitch) % pitch);
     set("--rim", Math.max(14, Math.min(24, Math.round(H - sb - (y - board / 2 + pad + pitch * 14)) - 3)));
     const sig = [board, x, y].join("/");
     // 棋盘的位置和大小带 .28s 过渡。过渡中不重画,画布由浏览器拉伸,停下来按最终尺寸画一次(B32)

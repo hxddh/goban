@@ -109,6 +109,29 @@ function gifted(G, h, me, renju) {
 }
 
 /**
+ * 人赢的这一局,电脑的败着是不是本来守得住(v14.0):对手的威胁(再走一手就成活四)已经摆在盘上,
+ * 有一手能守,它却走了别的。gifted 只数「根本没管那条活三」;挡错了边、挡完还是输的也算在这里。
+ */
+export function wasted(G, h, me, renju) {
+  const C = G.GobanCore, A = G.GobanAi3, ai = C.opp(me);
+  const wins = (b, budget) => { const d = A.diagnosePosition(b, me, { renju, vctBudget: budget }); return !!(d.ownFive || d.ownOpenFour || d.ownVcf || d.ownFork || d.ownVct); };
+  let lock = -1;
+  for (let i = h.length - 1; i >= 0; i--) if ((i % 2 ? "w" : "b") === me) { if (!wins(C.boardAfter(h, i), 20000)) break; lock = i; }
+  if (lock < 1) return false;
+  const b = C.boardAfter(h, lock - 1);
+  if (!A.threatHide(b, me, renju)) return false;
+  for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) {
+    if (b[r][c] || (renju && ai === "b" && C.renjuForbidden(b, r, c))) continue;
+    let near = false;
+    for (let i = -2; i <= 2 && !near; i++) for (let j = -2; j <= 2; j++) if (b[r + i] && b[r + i][c + j]) { near = true; break; }
+    if (!near) continue;
+    b[r][c] = ai; const ok = !wins(b, 20000); b[r][c] = "";
+    if (ok) return true;
+  }
+  return false;
+}
+
+/**
  * 它下得像不像人(v10.0):没有威胁、可以随便选点时,这一手挨不挨着子、在好点里排第几。
  * v9 用随机数让棋,安静的局面里两成的子周围一颗子都没有,三成排在二十名以外。
  */
@@ -161,14 +184,17 @@ export function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoar
 
 function run(job) {
   const G = load(job.seed), P = PLAYERS[job.player], rnd = rngOf(job.seed), o = { renju: job.rule === "renju", ms: job.ms, missLog: { all: 0, plain: 0 }, quality: { quiet: 0, loose: 0, far: 0, four: 0, idle: 0 } };
-  const out = { ...job, q: o.quality, w: 0, l: 0, d: 0, gift: 0, made: 0, plies: [], miss: o.missLog };
-  const count = (g, me) => {
+  const out = { ...job, q: o.quality, w: 0, l: 0, d: 0, gift: 0, made: 0, waste: 0, firm: 0, firmWaste: 0, plies: [], miss: o.missLog };
+  const count = (g, me, level) => {
     if (g.first === "w") out.w++; else if (g.first === "l") out.l++; else out.d++;
     out.plies.push(g.h.length);
-    if (g.x === "w" && !g.undone) { if (gifted(G, g.h, me, o.renju)) out.gift++; else out.made++; }
+    if (g.x === "w" && !g.undone) { if (gifted(G, g.h, me, o.renju)) out.gift++; else out.made++;
+      const bad = wasted(G, g.h, me, o.renju);
+      if (bad) out.waste++;
+      if (level > 2) { out.firm++; if (bad) out.firmWaste++; } } // 最弱两级本来就漏,另算
   };
   if (!job.follow) {
-    for (let i = 0; i < job.games; i++) count(game(G, P, job.color, job.ai, rnd, o), job.color);
+    for (let i = 0; i < job.games; i++) count(game(G, P, job.color, job.ai, rnd, o), job.color, job.ai.level || 9);
     return out;
   }
   // 跟随:与应用里同一套函数算下一级。三手交换的执色是挑出来的,黑白各跟各的
@@ -181,7 +207,7 @@ function run(job) {
     (st[job.rule] = st[job.rule] || {})[me] = S.matchNext(e, S.matchScore(g.first === "w" ? 1 : g.first === "l" ? -1 : 0, false), G.GobanAi3.MATCH_MAX);
     run0 = g.first === "l" ? run0 + 1 : 0; maxLoss = Math.max(maxLoss, run0);
     if (i < 15) continue;
-    sum += e.l; count(g, me);
+    sum += e.l; count(g, me, e.l);
   }
   return Object.assign(out, { level: sum / job.games, maxLoss, shapes: shapes.size, all: job.games + 15 });
 }
@@ -219,12 +245,14 @@ async function main() {
     const w = sum(g, (r) => r.w), n = sum(g, (r) => r.w + r.l + r.d), gift = sum(g, (r) => r.gift), wins = gift + sum(g, (r) => r.made), plies = g.flatMap((r) => r.plies);
     const row = (rows[player + color] = { p: pct(w, n), level: follow ? sum(g, (r) => r.level) / g.length : 0 });
     all.gift += gift; all.wins += wins; all.plies.push(...plies); all.miss += sum(g, (r) => r.miss.all); all.plain += sum(g, (r) => r.miss.plain);
-    console.log((player + " " + name[color] + (ai && ai.level ? " L" + ai.level : "")).padEnd(11), String(row.p).padStart(3) + "%", `(${w}/${n}，未分 ${sum(g, (r) => r.d)}) · 送 ${gift}/${wins} · 手数 ${med(plies)}`,
+    console.log((player + " " + name[color] + (ai && ai.level ? " L" + ai.level : "")).padEnd(11), String(row.p).padStart(3) + "%", `(${w}/${n}，未分 ${sum(g, (r) => r.d)}) · 送 ${gift}/${wins} · 守得住没守 ${sum(g, (r) => r.waste)} · 手数 ${med(plies)}`,
       follow ? `· 平均 ${row.level.toFixed(1)} 级 · 最长连败 ${Math.max(...g.map((r) => r.maxLoss))} · 不重样 ${sum(g, (r) => r.shapes)}/${sum(g, (r) => r.all)}` : "");
     if (follow && (row.p < 30 || row.p > 50)) fails.push(`${player}${name[color]} 胜率 ${row.p}%,不在 30–50%`);
   }
   const gift = pct(all.gift, all.wins), len = med(all.plies), seen = pct(all.plain, all.miss);
   console.log(`赢的局里电脑送的占 ${gift}% · 手数中位 ${len} · 漏看的活三里一眼可见的占 ${seen}% · ${rule}${habit ? " · " + habit : ""} · ${ms ? "真实时限" : "节点数"} · ${Math.round((Date.now() - t0) / 1000)}s`);
+  const firm = pct(sum(res, (r) => r.firmWaste), sum(res, (r) => r.firm));
+  console.log(`威胁摆在眼前、守得住却没守的:三级以上 ${firm}%(${sum(res, (r) => r.firmWaste)}/${sum(res, (r) => r.firm)}) · 全部 ${pct(sum(res, (r) => r.waste), all.wins)}%`);
   const q = {}; for (const k of ["quiet", "loose", "far", "four", "idle"]) q[k] = sum(res, (r) => r.q[k]);
   const loose = pct(q.loose, q.quiet), far = pct(q.far, q.quiet);
   console.log(`电脑的安静手 ${q.quiet}:周围没有子的 ${loose}% · 二十名以外 ${far}% · 每局冲四 ${(q.four / sum(res, (r) => r.plies.length)).toFixed(1)} 次,没换来赢棋的 ${pct(q.idle, q.four)}%`);
@@ -237,6 +265,7 @@ async function main() {
       if (lv.some((v, i) => i && v < lv[i - 1] - 0.5) || lv[3] - lv[0] < 0.5) fails.push(`${name[color]} 级别没有按强弱排开: ${lv.map((v) => v.toFixed(1)).join(" / ")}`);
     }
     if (seen > 15) fails.push(`一眼可见的漏看占 ${seen}%,超过 15%`);
+    if (firm > 10) fails.push(`守得住却没守的占 ${firm}%,超过 10%`);
     if (gift > 50) fails.push(`赢的局里电脑送的占 ${gift}%,超过 50%`);
     if (len > 45) fails.push(`手数中位 ${len},超过 45`);
   }

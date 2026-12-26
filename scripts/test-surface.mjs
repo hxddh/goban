@@ -1548,7 +1548,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     await page.waitForTimeout(250);
     const shot = (await page.screenshot({ clip: { x: 0, y: 0, width: 1180, height: 860 } })).toString("base64");
     out[th] = await page.evaluate(async (shot) => {
-      const cs = getComputedStyle(document.body), rgb = cs.backgroundColor.match(/\d+/g).slice(0, 3).map(Number), sf = document.getElementById("surface"), r = sf.getBoundingClientRect();
+      const sf = document.getElementById("surface"), r = sf.getBoundingClientRect();
       const layers = []; for (let e = document.getElementById("board"); e; e = e.parentElement) if (e.id !== "board" && getComputedStyle(e).backgroundImage !== "none") layers.push(e.id || e.tagName);
       const img = new Image(); img.src = "data:image/png;base64," + shot; await img.decode();
       const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0);
@@ -1557,14 +1557,14 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
       const x = Math.round(r.left + gx + pitch / 2), d = g.getImageData(x, 0, 1, img.height).data, col = [];
       for (let y = 200; y < r.bottom - 20; y++) { const q = (((y - r.top - gy) % pitch) + pitch) % pitch; if (q > 3 && q < pitch - 3) col.push(0.2126 * d[y * 4] + 0.7152 * d[y * 4 + 1] + 0.0722 * d[y * 4 + 2]); }
       const jump = Math.max(...col.slice(1).map((v, i) => Math.abs(v - col[i])));
-      return { layers, url: /url\(/.test(getComputedStyle(sf).backgroundImage), tint: Math.max(...rgb) - Math.min(...rgb), cover: Math.round((100 * r.width * r.height) / (innerWidth * innerHeight)),
+      return { layers, url: /url\(/.test(getComputedStyle(sf).backgroundImage), frame: getComputedStyle(sf).boxShadow !== "none" || parseFloat(getComputedStyle(sf).borderRadius) > 0, cover: Math.round((100 * r.width * r.height) / (innerWidth * innerHeight)),
         jump: Math.round(jump * 10) / 10, range: Math.round(Math.max(...col) - Math.min(...col)) };
     }, shot);
   }
   const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), q = c.getBoundingClientRect(), s = q.width / c.width, f = document.getElementById("surface").getBoundingClientRect();
     return { grid: Math.round(14 * g.step * s), rim: Math.round((Math.min(q.left - f.left, q.top - f.top) + g.pad * s) / (g.step * s) * 100) / 100 }; });
-  const ok = size.grid >= 770 && size.rim >= 0.5 && Object.values(out).every((o) => !o.layers.length && !o.url && o.tint <= 14 && o.cover >= 90 && o.jump <= 2.5 && o.range <= 30) && page.__errors.length === 0;
-  report("S25 v12.0 窗口就是棋盘:盘面占窗口 ≥ 90% · 没有纹理和条纹 · 边只是一线素色 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
+  const ok = size.grid >= 770 && size.rim >= 0.5 && Object.values(out).every((o) => !o.layers.length && !o.url && o.cover === 100 && !o.frame && o.jump <= 2.5 && o.range <= 30) && page.__errors.length === 0;
+  report("S25 v14.0 窗口就是盘面:铺满、没有外框和阴影 · 没有纹理和条纹 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
   await page.close();
 }
 
