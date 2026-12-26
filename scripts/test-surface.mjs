@@ -914,7 +914,8 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     if (w === 1280) break;
   }
   const inReview = await st();
-  const n0 = inReview.pos;
+  // 复盘在后台找到失着会跳到那一手(seekBlunder),慢机器上正好落在按 Z 前后;悔棋会让总手数变少,守总手数
+  const n0 = inReview.pos, total = (pos) => +pos.split(" / ")[1];
   await page.keyboard.press("z"); await page.waitForTimeout(250);
   const afterZ = (await st()).pos;
   await page.keyboard.press("Escape"); await page.waitForTimeout(500);
@@ -964,7 +965,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const ok =
     !/复盘|Review/.test(browsing) &&
     Object.values(still).every((v) => v.end === v.review) &&
-    inReview.reviewing && !inReview.undo && afterZ === n0 &&
+    inReview.reviewing && !inReview.undo && total(afterZ) === total(n0) &&
     !afterEsc.reviewing && afterEsc.end && /胜|负|平/.test(afterEsc.status) && !/复盘/.test(afterEsc.status) && afterEsc.pos.split(" / ")[0] === afterEsc.pos.split(" / ")[1] &&
     !afterClose.reviewing && afterClose.end && afterClose.pos.split(" / ")[0] === afterClose.pos.split(" / ")[1] &&
     rule.now === "renju" && rule.inSheet && !rule.inSettings &&
