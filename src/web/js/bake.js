@@ -46,12 +46,12 @@
           const rim = ss(0.915, 0.965, r) * (1 - ss(0.972, 0.998, r)) * up, low = ss(0.86, 0.985, r);
           if (white) {
             const li = 0.6 + 0.415 * Math.pow(cl((nl + 0.62) / 1.62, 0, 1), 1.15), sp = soft * 0.085 + wide * 0.018;
-            const thin = Math.pow(ss(0.7, 1, r), 1.7) * (0.55 + 0.75 * dn), bounce = low * Math.pow(dn, 1.4) * 0.1;
-            c[0] = (0.88 * li + sp) * (1 - thin * 0.2); c[1] = (0.845 * li + sp) * (1 - thin * 0.27); c[2] = (0.775 * li + sp) * (1 - thin * 0.37);
+            const thin = Math.pow(ss(0.7, 1, r), 1.7) * (0.35 + 0.6 * dn), bounce = low * Math.pow(dn, 1.4) * 0.1;
+            c[0] = (0.9 * li + sp) * (1 - thin * 0.17); c[1] = (0.872 * li + sp) * (1 - thin * 0.21); c[2] = (0.815 * li + sp) * (1 - thin * 0.27);
             for (let j = 0; j < 3; j++) c[j] += bounce * WOOD[j] + rim * 0.07;
           } else {
-            const li = tone * (0.55 + 0.75 * cl(nl, 0, 1)), sp = soft * 0.03 + wide * 0.0115, bounce = low * Math.pow(dn, 1.5) * 0.05;
-            c[0] = 0.003 * li + sp + rim * 0.06; c[1] = 0.003 * li + sp * 0.99 + rim * 0.059; c[2] = 0.0033 * li + sp * 0.975 + rim * 0.0576;
+            const li = tone * (0.55 + 0.75 * cl(nl, 0, 1)), sp = soft * 0.024 + wide * 0.0135, bounce = low * Math.pow(dn, 1.5) * 0.05;
+            c[0] = 0.003 * li + sp + rim * 0.03; c[1] = 0.003 * li + sp * 0.99 + rim * 0.0295; c[2] = 0.0033 * li + sp * 0.975 + rim * 0.029;
             for (let j = 0; j < 3; j++) c[j] += bounce * WOOD[j];
           }
           r0 += c[0]; g0 += c[1]; b0 += c[2]; n++;
@@ -70,8 +70,8 @@
         const x = (px + 0.5 - half) / rr, y = (py + 0.5 - half) / rr;
         let a = 1;
         for (let i = 0; i < N; i++) {
-          const h = (i + 0.5) / N, r = Math.hypot(x - 0.13 * h - z * 0.3, y - 0.36 * h - z * 0.5), pen = (0.04 + 0.36 * h) * wide, R = 1 - 0.13 * h;
-          a *= 1 - (1 - ss(R - pen, R + pen, r)) * 0.051 * (1 - 0.35 * lift);
+          const h = (i + 0.5) / N, r = Math.hypot(x - 0.13 * h - z * 0.3, y - 0.36 * h - z * 0.5), pen = (0.05 + 0.44 * h) * wide, R = 1 - 0.13 * h;
+          a *= 1 - (1 - ss(R - pen, R + pen, r)) * 0.046 * (1 - 0.35 * lift);
         }
         a *= 1 - Math.exp(-Math.max(Math.hypot(x - 0.004, y - 0.018) - 0.975, 0) * 24) * 0.5 * (1 - lift);   // 脚边那一圈
         const i = (py * W + px) * 4;

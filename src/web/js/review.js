@@ -225,7 +225,7 @@
         const played = history[b.i - 1];
         let best = null;
         try {
-          best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: stale });
+          best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, bg: true, isStale: stale });
         } catch (_) { best = null; }
         if (stale()) return d;
         // null 不是「引擎也这么走」:worker 出错或被重建时悬着的请求以 null 了结。
@@ -247,7 +247,7 @@
               after[played.r][played.c] = b.color;
               const oppC = b.color === "b" ? "w" : "b";
               try {
-                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: stale });
+                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, bg: true, isStale: stale });
                 if (stale()) return d;
                 b.punish = reply || null;
               } catch (_) { b.punish = null; }
@@ -499,14 +499,14 @@
     g.clearRect(0, 0, cssW, cssH);
     const adv = data.adv;
     const n = adv.length;
-    const pad = 4;
-    const x0 = pad + 16;
+    const pad = 8; // 点最大半径 6.5:顶到头的那一点也要画得全
+    const x0 = 20;
     const w = Math.max(1, cssW - x0 - pad);
     const h = cssH - pad * 2;
     curveX0 = x0; curveW = w;
     const x = (i) => x0 + (n <= 1 ? 0 : (i / (n - 1)) * w);
     const y = (v) => pad + (1 - (v + 1) / 2) * h; // +1 top (black), −1 bottom (white)
-    const css = getComputedStyle(document.documentElement);
+    const css = getComputedStyle(cv); // 直接画在盘面上时朱色深一点,画在卡片上时不用
     const token = (name) => css.getPropertyValue(name).trim();
     const bad = token("--red"), muted = token("--muted"), table = token("--panel"), ink = token("--text");
     const mid = y(0), viewIndex = deps.getViewIndex();
@@ -524,7 +524,7 @@
     g.globalAlpha = 1; g.lineWidth = 1.5; g.lineJoin = g.lineCap = "round";
     g.beginPath(); trace(); g.stroke();
     for (const [cy, fill] of [[mid - h / 4, "#1d1d1f"], [mid + h / 4, "#fdfcf9"]]) {
-      g.beginPath(); g.arc(pad + 4, cy, 4, 0, Math.PI * 2);
+      g.beginPath(); g.arc(8, cy, 4, 0, Math.PI * 2);
       g.fillStyle = fill; g.fill(); g.strokeStyle = muted; g.lineWidth = 0.75; g.stroke();
     }
     // 正在看的那一手

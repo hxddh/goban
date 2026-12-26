@@ -12,7 +12,7 @@
   const BOARD_LUM = { wood: 178, notebook: 242 };
 
   /** Stone radius as a fraction of the grid pitch. THE radius — see paintStone. */
-  const STONE_R = 0.46;
+  const STONE_R = 0.455;
   /** A preview stone is the real stone muted toward neutral grey by this much.
    *  Not made transparent: see paintStone. */
   const GHOST_GREY = "#8a8a8a";
@@ -33,7 +33,7 @@
     wood: {
       style: "stone",
       boardMid: "#d3ae7f",
-      line: "#42260c", lineA: 0.72, glint: "rgba(255, 240, 212, 0.26)", star: "#5b3c1a",
+      line: "#5a3816", lineA: 0.66, glint: "rgba(255, 240, 212, 0.26)", star: "#5b3c1a",
       lastB: "#ff5c4d",
       lastW: "#ff3b30",
       hint: "rgba(60, 34, 12, 0.85)",
@@ -44,7 +44,7 @@
     notebook: {
       style: "pencil",
       paper: "#f6f2e9",
-      line: "#3e4c66", lineA: 0.62, star: "#5f6c88",
+      line: "#4a5a78", lineA: 0.56, star: "#5f6c88",
       pencil: "#2a2f3c", pencilB: "#454b57", pencilW: "#282e3c", fill: "#fffefc",
       lastB: "#ff5c4d", lastW: "#d8402f",
       hint: "rgba(39, 76, 118, 0.9)",
@@ -265,13 +265,10 @@
   }
 
   /**
-   * 子落在哪:交叉点旁边一点点,像手放的(最多偏格距的 2%)。同一个点每次都一样,
-   * 所以虚子、真子、朱点、圈、手数都从这里取位置,对得齐。
+   * 子落在哪:正落在交叉点上(v14.0)。v8–v13 每颗故意偏一点,像手放的,但连成线时五颗参差不齐,
+   * 看棋反而费眼。虚子、真子、朱点、圈、手数都从这里取位置。
    */
-  function spot(r, c, pad, step) {
-    const j = (k) => { const q = Math.sin(r * 91.7 + c * 47.3 + k * 13.1) * 43758.5453; return (q - Math.floor(q) - 0.5) * 0.04; };
-    return { x: pad + (c + j(1)) * step, y: pad + (r + j(2)) * step };
-  }
+  function spot(r, c, pad, step) { return { x: pad + c * step, y: pad + r * step }; }
 
   function easeOutCubic(t) {
     const t1 = 1 - t;
@@ -825,7 +822,7 @@
     }
 
     // v3.3 复盘标记:让棋盘自己说「哪里」(坐标默认关,此前解释只能靠字母数字)。
-    //   细线  对手借红圈那一点连起来的威胁(两端),细而淡的朱砂 —— 穿过棋子也不抢子的轮廓
+    //   细线  对手借红圈那一点连起来的威胁(两端),朱砂,从棋子下面穿过去,只在子与子之间露出来
     //   红圈  对手接下来的落点:朱砂空心环 —— 与赢棋那五圈同一个颜色,意思也近
     //   虚子   本该下的那一颗(v6;此前是蓝绿色圆点),小一圈、没有影子;只是「可再看」时更淡
     const rm = m.reviewMarks;
@@ -834,14 +831,16 @@
       const px = (p) => at(p).x, py = (p) => at(p).y;
       ctx.save();
       if (rm.line && rm.line.length === 2) {
-        ctx.globalAlpha = 0.42;
+        ctx.globalCompositeOperation = "destination-over"; // 从子的下面走(v14.0);压在子上又暗又脏
+        ctx.globalAlpha = 0.85;
         ctx.strokeStyle = vermilion;
-        ctx.lineWidth = Math.max(1.2, step * 0.035);
+        ctx.lineWidth = Math.max(2, step * 0.055);
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(px(rm.line[0]), py(rm.line[0]));
         ctx.lineTo(px(rm.line[1]), py(rm.line[1]));
         ctx.stroke();
+        ctx.globalCompositeOperation = "source-over";
         ctx.globalAlpha = 1;
       }
       if (rm.punish && !board[rm.punish.r][rm.punish.c] && !(rm.best && rm.best.r === rm.punish.r && rm.best.c === rm.punish.c)) {

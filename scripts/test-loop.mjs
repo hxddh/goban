@@ -468,8 +468,8 @@ const CJK = /[\u4e00-\u9fff]/;
   for (const [r, c] of GAME) { await click(r, c); await page.waitForTimeout(100); }
   await page.waitForTimeout(1300); // v3.0:终局卡在赢的那一刻之后才进来
   const st = await page.evaluate(() => {
-    const card = document.getElementById("end-card"), board = document.getElementById("surface"); // 画布比盘面多出一圈透明边,量盘面
-    const a = card.getBoundingClientRect(), b = board.getBoundingClientRect();
+    const card = document.getElementById("end-card"); // 盘面铺满窗口,不能压的是格线那一块(v14.0)
+    const a = card.getBoundingClientRect(), b = (() => { const c = document.getElementById("board"), r = c.getBoundingClientRect(), g = window.GobanDraw.pitchFor(c.width), k = g.pad * r.width / c.width; return { left: r.left + k, right: r.right - k, top: r.top + k, bottom: r.bottom - k }; })();
     return { shown: !card.hidden && a.height > 0, inView: a.bottom <= innerHeight + 1 && a.top >= 0,
       overlap: !(a.bottom <= b.top + 1 || a.top >= b.bottom - 1 || a.right <= b.left + 1 || a.left >= b.right - 1),
       title: document.getElementById("end-card-title").textContent };
@@ -510,7 +510,7 @@ const CJK = /[\u4e00-\u9fff]/;
   await page.waitForFunction(() => { const d = window.GobanReview.getData(); return d && d.deepened && !document.getElementById("end-card").hidden; }, null, { timeout: 30000 });
   await page.waitForTimeout(600);
   out.end = await grid();
-  out.line = await page.evaluate(() => { const e = document.querySelector("#end-card .endcard-key"), r = e.getBoundingClientRect(), b = document.getElementById("board").getBoundingClientRect(), a = document.querySelector(".end-card-actions").getBoundingClientRect();
+  out.line = await page.evaluate(() => { const e = document.querySelector("#end-card .endcard-key"), r = e.getBoundingClientRect(), b = (() => { const c = document.getElementById("board"), r = c.getBoundingClientRect(), g = window.GobanDraw.pitchFor(c.width), k = g.pad * r.width / c.width; return { left: r.left + k, right: r.right - k, top: r.top + k, bottom: r.bottom - k }; })(), a = document.querySelector(".end-card-actions").getBoundingClientRect();
     return { text: e.textContent.replace(/\s+/g, " "), seen: r.width > 40 && r.height > 10, clear: r.bottom <= b.top + 2 && r.right <= a.left, turning: window.GobanReview.getData().turning.ply }; });
   await page.evaluate(() => document.getElementById("end-card-review").click()); await page.waitForTimeout(600);
   const at = () => page.evaluate(() => Number(document.getElementById("replay-pos").textContent.split("/")[0]));
@@ -534,6 +534,28 @@ const CJK = /[\u4e00-\u9fff]/;
   await page.waitForTimeout(300);
   const body = await text(page, "end-card-body"), retry = await hidden(page, "end-card-retry");
   report("15 找不到单独一手时照实说,不硬指一手、也不给「重下」", /一步步被压过去/.test(body) && retry && page.__errors.length === 0, JSON.stringify({ body, retry, errs: page.__errors }));
+  await page.close();
+}
+
+// ---- 16. 后台分析给人让路(v14.0):v13 里正找转折点时点「电脑应手」要等 6 秒 ----
+{
+  const page = await newPage();
+  await page.waitForFunction(() => window.GobanEngine.state() === "ready", null, { timeout: 8000 });
+  const LONG = [[7,7],[8,6],[8,7],[9,7],[7,5],[7,8],[7,6],[9,8],[7,4],[7,3],[8,8],[9,6],[9,9],[6,6],[10,10],[11,11],[9,5],[6,5],[6,7],[8,9],[5,7],[4,7],[5,8],[8,5],[4,9],[3,10],[5,9],[5,10],[5,6],[5,5],[6,9],[3,9],[4,10],[7,10],[6,11],[6,8],[10,7],[6,4],[8,2],[3,7],[4,6],[3,8],[3,6],[3,11]]; // 熟手对「相当」的一盘,找转折点要算四五秒
+  const st = await page.evaluate(async (long) => {
+    const E = window.GobanEngine, moves = long.map(([r, c], i) => ({ r, c, color: i % 2 ? "w" : "b" })), live = () => false, now = () => Math.round(performance.now());
+    const t0 = now(), ask = (o) => { const s = now(); return o().then((r) => ({ ms: now() - s, at: now() - t0, got: !!r })); };
+    const board = window.GobanCore.boardAfter(moves, 12);
+    const move = () => E.moveAsync({ board, side: "b", difficulty: "hard", timeMs: 600, isStale: live });
+    const alone = await ask(move);
+    const back = ask(() => E.turningPointAsync({ moves, loser: "b", renju: false, isStale: live }));
+    await new Promise((r) => setTimeout(r, 400));
+    const [a, b] = await Promise.all([ask(move), ask(() => E.evalPositionAsync({ board, toMove: "b", isStale: live }))]);
+    return { alone, a, b, back: await back, diag: E.diagnostics() };
+  }, LONG);
+  report("16 后台正在分析时点「电脑应手」:一秒内有回答,分析随后照样算完",
+    st.a.got && st.a.ms <= Math.max(1000, st.alone.ms + 400) && st.b.got && st.back.got && st.back.at > st.a.at && /jobs=0:fallbacks=0/.test(st.diag) && page.__errors.length === 0,
+    JSON.stringify({ st, errs: page.__errors }));
   await page.close();
 }
 

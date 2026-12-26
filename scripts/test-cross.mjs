@@ -1287,7 +1287,7 @@ if (runShard(1)) {
     // 线在共享规则说的位置上,且两侧是干净盘面(否则说明它按自己那套小数格距在画)
     if (!(r.lineDelta > 12)) bad.push(tag + ":共享格距处没有网格线 Δ" + r.lineDelta);
     if (Math.abs(r.ratio - r.want) > 0.005) bad.push(tag + ":位图比 " + r.ratio + " ≠ " + r.want);
-    if (r.r !== 0.46) bad.push(tag + ":STONE_R 变了 " + r.r);
+    if (r.r !== 0.455) bad.push(tag + ":STONE_R 变了 " + r.r);
     // 画布自己不画盘面(透明),盘面在它底下 —— 少了就变回「面板上的几个圆片」
     if (!r.clear) bad.push(tag + ":画布上又画了一层盘面");
     if (!r.bed) bad.push(tag + ":练习棋盘底下没有盘面");
@@ -3289,7 +3289,7 @@ if (runShard(2)) {
     bad.length === 0, JSON.stringify({ bad, seen }));
 }
 
-// AX 最外圈格线离盘面的边和圆角都够远(v1.62 立,v12.0 改:带圆角的是 #surface,画布透明、不裁)。
+// AX 最外圈格线离窗口的边够远(v1.62 立,v14.0 改:盘面铺满窗口,没有圆角)。
 // 边线上放得下整颗子,角上也不被圆角切到。
 {
   const bad = [], seen = {};
@@ -3307,7 +3307,7 @@ if (runShard(2)) {
     const g = await geo(page);
     seen[w + "x" + h] = g;
     if (g.余量 < 4) bad.push(w + "x" + h + ": 外圈格线离圆角只剩 " + g.余量 + "px —— 会被裁 " + JSON.stringify(g));
-    if (g.圆角 <= 0) bad.push(w + "x" + h + ": 盘面没有圆角");
+    if (g.圆角 !== 0) bad.push(w + "x" + h + ": 盘面铺满窗口,不该有圆角(v14.0)");
     if (g.格线内缩 < g.子半径 - 1) bad.push(w + "x" + h + ": 边线上的子会伸出盘面 " + JSON.stringify(g));
 
     // 反证：把圆角撑到大于格线内缩，这条判据必须当场翻脸
@@ -3321,7 +3321,7 @@ if (runShard(2)) {
     if (page.__errors.length) bad.push(w + "x" + h + " errs " + page.__errors.join("|"));
     await page.close();
   }
-  report("AX 盘面带圆角、边线放得下整颗子，最外圈格线在两档窗口下都没被裁",
+  report("AX 盘面铺满窗口、边线放得下整颗子，最外圈格线在两档窗口下都没被裁",
     bad.length === 0, JSON.stringify({ bad, seen }));
 }
 }

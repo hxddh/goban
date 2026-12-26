@@ -1038,6 +1038,7 @@
    *   own    一条条看时自己的进攻占多大分量(小 = 只顾着挡)
    *   guard  一条条看时提前破坏对手布局的分量(小 = 对手容易做出双三、四三)
    *   loose  一条条看时能放宽到多好的点:只在不低于最好那点 (1 - loose) 的几个里挑(v10.0,见 REVIEW-v9.0)
+   *   hold   对手的活三摆在盘上时,认真找一手守得住的(v14.0,见 holding);最弱两级不找
    *   miss   漏看活三的倾向(再乘「这条线有多难看见」,见 hideOf),0 = 从不漏
    *   ms     覆盖 base 的每手时间
    * 对手已经成四,任何一级都会挡;自己能成五,任何一级都会下。
@@ -1046,15 +1047,15 @@
    */
   const MATCH = [null,
     { base: "easy", plain: 1, own: 0.12, guard: 0.12, loose: 0.6, miss: 1.4 },
-    { base: "easy", plain: 1, own: 0.25, guard: 0.15, loose: 0.6, miss: 0.35 },
-    { base: "easy", plain: 1, own: 0.35, guard: 0.2, loose: 0.55, miss: 0.12 },
-    { base: "easy", plain: 1, own: 0.5, guard: 0.3, loose: 0.5, miss: 0.05 },
-    { base: "easy", plain: 1, own: 0.6, guard: 0.4, loose: 0.5, miss: 0.03 },
-    { base: "easy", plain: 1, own: 0.7, guard: 0.5, loose: 0.45, miss: 0.02 },
-    { base: "normal", plain: 1, own: 0.9, guard: 0.6, loose: 0.4, miss: 0.01 },
-    { base: "normal", plain: 0.85, own: 1, guard: 0.7, loose: 0.35, miss: 0.01 },
-    { base: "normal", plain: 0.6, own: 1, guard: 0.8, loose: 0.3, miss: 0 },
-    { base: "normal", plain: 0.3, own: 1, guard: 0.8, loose: 0.25, miss: 0 },
+    { base: "easy", plain: 1, own: 0.25, guard: 0.1, loose: 0.65, miss: 0.35 },
+    { base: "easy", plain: 1, own: 0.15, guard: 0, loose: 0.8, miss: 0, hold: 1 },
+    { base: "easy", plain: 1, own: 0.25, guard: 0.04, loose: 0.7, miss: 0, hold: 1 },
+    { base: "easy", plain: 1, own: 0.35, guard: 0.12, loose: 0.6, miss: 0, hold: 1 },
+    { base: "easy", plain: 1, own: 0.5, guard: 0.3, loose: 0.5, miss: 0, hold: 1 },
+    { base: "normal", plain: 1, own: 0.9, guard: 0.6, loose: 0.4, miss: 0, hold: 1 },
+    { base: "normal", plain: 0.85, own: 1, guard: 0.7, loose: 0.35, miss: 0, hold: 1 },
+    { base: "normal", plain: 0.6, own: 1, guard: 0.8, loose: 0.3, miss: 0, hold: 1 },
+    { base: "normal", plain: 0.3, own: 1, guard: 0.8, loose: 0.25, miss: 0, hold: 1 },
     { base: "normal", plain: 0 },
     { base: "hard", plain: 0, ms: 600 },
     { base: "hard", plain: 0 },
@@ -1120,6 +1121,33 @@
     return best;
   }
 
+  /**
+   * 对手的威胁已经摆在盘上(再走一手就成活四)时,哪些手真的守得住(v14.0)。
+   * 以前看见了活三就挡最近的一头,挡错边、挡完照样输的占了玩家赢局的三成(REVIEW-v14.0)。
+   * 守得住 = 走完之后对手没有活四点、双三四三、连续冲四,也没有五步内的连续活三。一手都没有就返回 []。
+   */
+  function holding(side) {
+    const op = 1 - side, out = [];
+    for (let cell = 0; cell < N; cell++) {
+      if (bd[cell] || (renjuB && side === 0 && forb[cell]) || score[side * N + cell] + score[op * N + cell] <= 0) continue;
+      make(cell, side + 1); hashXor(cell, side + 1);
+      if (!wins(op, side)) out.push(cell);
+      unmake(cell); hashXor(cell, side + 1);
+    }
+    aborted = false;
+    return out;
+  }
+  /** 轮到 op 走,op 有没有算得出的必胜。先冲一个四、活三还在,不算守住 —— 那只是拖一手 */
+  function wins(op, side) {
+    if (has(op, P_FIVE) || has(op, P_F4)) return true;
+    if ((has(op, P_43) || has(op, P_33)) && forkCells(op).length) return true;
+    vcfNodes = VCF_NODE_CAP - 3000; resetVcfTT(); aborted = false;
+    if (vcf(op, 12) >= 0) return true;
+    if (has(side, P_FIVE)) return false;
+    vctNodes = 0; vctCap = 4000; resetVctTT(); aborted = false;
+    return vct(op, 5) >= 0;
+  }
+
   /** 周围一圈有没有子 */
   function touches(cell) {
     const r = (cell / SZ) | 0, c = cell % SZ;
@@ -1140,10 +1168,12 @@
   function plainMove(side, lv, rnd) {
     const op = 1 - side;
     const blind = has(op, P_F4) && rnd() < Math.min(0.97, lv.miss * threatHide(op));
+    // 对手的活三看见了,就只在守得住的几手里挑;自己先能成活四则不用守
+    const keep = lv.hold && !blind && has(op, P_F4) && !has(side, P_F4) ? new Set(holding(side)) : null;
     let must = -1, mustSc = 0, top = 0;
     const quiet = [];
     for (let cell = 0; cell < N; cell++) {
-      if (bd[cell] || (renjuB && side === 0 && forb[cell])) continue;
+      if (bd[cell] || (renjuB && side === 0 && forb[cell]) || (keep && keep.size && !keep.has(cell))) continue;
       const deny = !(renjuB && op === 0 && forb[cell]); // 对手下不了的点不用抢
       let v = 0, m = 0, any = false; // m:活四以上 —— 看见了就会下、就会挡,不准只在安静的地方
       for (let d = 0; d < 4; d++) {
@@ -1375,6 +1405,11 @@
       easySkipOwnF4 = false;
       const rest = cands.filter((c) => p4[side * N + c] < P_F4);
       if (rest.length) { cands = rest; lastStage = "easy-miss4"; }
+    }
+    // 「相当」照搜索下的那些手也一样:眼前的活三要守得住(v14.0)
+    if (difficulty === "match" && matchLevel(opts.level).hold && has(op, P_F4) && !has(side, P_F4)) {
+      const keep = holding(side);
+      if (keep.length) { const both = cands.filter((c) => keep.includes(c)); cands = both.length ? both : keep; }
     }
     if (cands.length === 1) { lastStage = lastStage || "forced"; return toRC(cands[0]); }
     // 4) 搜索

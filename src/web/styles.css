@@ -1,42 +1,36 @@
 /*
  * v12:窗口就是棋盘。
  *
- * 盘面(#surface)铺满窗口,只留一线边;棋盘画布是透明的,画在盘面正中。没有桌子,也没有框。
+ * 盘面(#surface)铺满整个窗口;棋盘画布是透明的,画在盘面正中。没有桌子,也没有框。
  * 窄窗口:顶上一行 —— 双方在中间,动作在右边;结果、练习也写在这一行里,不占棋盘。
  * 宽窗口(#app.col):盘面铺到顶,双方与动作浮在棋盘两侧,棋盘用满高度。
  *
  * 颜色只许写在这里:
  *   边    --bg   --ink 系(--text --muted)
- *   盘面  --surface --surface-edge
+ *   盘面  --surface
  *   面    --panel(浮在盘面上的卡片、菜单)  --glass(还需要一块底的按钮)  --pri(主按钮)
  *         都随盘面带一点色:枫木是暖白和深褐的墨,练习本是纸白和铅笔的蓝灰(v13.0)
  *   朱    --red(实心)--bad(字)          朱是唯一的彩色:最后一手、失着
  * 主按钮是墨,不是彩色。棋盘上没有纹理和条纹。
  *
+ * v14.0:整个窗口就是盘面。没有外框、灰底和阴影;字和图标都直接写在盘面上,下棋时动作按钮退后一步。
+ *
  * v13.0:下棋时盘面上没有别的「东西」—— 双方、图标直接写在盘面上,不垫底。一处只有一个实心按钮,其余是字。
  */
 
 :root, [data-theme="wood"] {
-  --bg: #e6e1da;
-  --surface: radial-gradient(90% 80% at 32% 6%, rgba(255,246,226,.10), rgba(255,246,226,0)), linear-gradient(164deg, #dcba8e, #d3ae7f 50%, #c8a170);
-  --surface-edge:
-    inset 0 1px 0 rgba(255,244,220,.42), inset 1px 0 0 rgba(255,244,220,.16), inset 0 -1px 0 rgba(96,58,20,.26), inset -1px 0 0 rgba(96,58,20,.14),
-    0 .5px 0 #b48d5e, 0 1.5px 0 #a98152, 0 2px 0 #966f42, 0 4px 3px rgba(70,42,12,.22), 0 9px 22px rgba(70,42,12,.20);
-  --radius-surface: 16px;
+  --bg: #d3ae7f;
+  --surface: radial-gradient(120% 95% at 30% 0%, #dfbf95, #d4b083 48%, #c9a475);
   --rule: transparent;
-  --muted: #5d5851; --on-surface: #4a3114;
+  --muted: #5d5851; --on-surface: #4a3114; --on-ink: #2a1b0a; --on-red: #b3200f; --on-bad: #7a160b; --on-good: #123f20;
   --panel: #fcf7ee; --glass: #fffaf2; --pri: #2b241d;
   --cast: 70,48,20;
 }
 [data-theme="notebook"] {
-  --bg: #e8e6e1;
-  --surface: linear-gradient(164deg, #f9f6ef, #f6f2e9 50%, #f2eee4);
-  /* 下面压着的几页 */
-  --surface-edge:
-    0 0 0 .5px rgba(84,70,44,.16), 0 2.5px 0 -.5px #efebe1, 0 3px 0 -.5px #cfc9bc, 0 5px 0 -1px #ebe6db, 0 5.5px 0 -1px #c8c1b3, 0 8px 22px rgba(72,60,36,.14);
-  --radius-surface: 12px;
+  --bg: #f6f2e9;
+  --surface: radial-gradient(120% 95% at 30% 0%, #faf7f1, #f6f2ea 50%, #f1ede3);
   --rule: rgba(104,136,184,.22);
-  --muted: #5c5954; --on-surface: #434a5b;
+  --muted: #5c5954; --on-surface: #434a5b; --on-ink: #232a3a; --on-red: #c92a1a; --on-bad: #a3231a; --on-good: #1f6e3d;
   --panel: #fdfbf6; --glass: #fffefb; --pri: #2c3242;
   --cast: 62,54,40;
 }
@@ -44,7 +38,7 @@
 :root {
   --text: #1d1d1f; --pri-fg: #fffaf2;
   --seg-on: #fffefc; --seg-fg: #1d1d1f;
-  --accent: #1d1d1f; --red: #d9301f; --bad: #b8281a; --good: #1f6e3d; --on: #34a853;
+  --accent: #1d1d1f; --red: #d9301f; --bad: #b8281a; --good: #1f6e3d; --off: #b9ac9b;
 
   /* 字:一种字体。一屏不超过六种字号字重(闸门 S19) */
   --font-num: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -52,7 +46,7 @@
   --lh-tight: 1.2; --lh-ui: 1.35; --lh-text: 1.6;
 
   /* 尺寸 */
-  --chrome-h: 50px; --edge: 10px; --side: 22px;   /* --edge:盘面离窗口边;--side:宽窗口里浮着的东西离窗口边 */
+  --chrome-h: 50px; --edge: 6px; --side: 22px;   /* --edge:棋盘(连边)离窗口边;--side:宽窗口里浮着的东西离窗口边 */
   --ctl-h: 34px; --btn-h: 34px;
   --radius-xs: 3px; --radius-sm: 8px; --radius-md: 9px; --radius-lg: 18px; --radius-btn: 11px; --radius-tile: 14px;
   --hair: 1px;
@@ -70,7 +64,7 @@
 }
 @media (min-resolution: 2dppx) { :root { --hair: .5px; } }
 /* 小窗口:留白还给棋盘 */
-@media (max-height: 700px), (max-width: 640px) { :root { --chrome-h: 44px; --edge: 7px; --side: 14px; } :root, [data-theme] { --radius-surface: 12px; } }
+@media (max-height: 700px), (max-width: 640px) { :root { --chrome-h: 44px; --edge: 4px; --side: 14px; } }
 
 /* ---- 底 ---- */
 * { box-sizing: border-box; }
@@ -134,15 +128,18 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
 
 /* ---- 盘面 ---- */
 #surface {
-  position: absolute; left: var(--sf-l, 10px); right: var(--sf-r, 10px); top: var(--sf-t, 50px); bottom: var(--sf-b, 10px);
-  border-radius: var(--radius-surface); box-shadow: var(--surface-edge);
+  position: absolute; inset: 0;
   /* 练习本的方格一直印到纸边,与棋盘的十五路对齐(--pitch / --grid-x / --grid-y 由 layoutDock 给) */
   background:
     linear-gradient(90deg, var(--rule) var(--hair), transparent var(--hair)) var(--grid-x, 0) 0 / var(--pitch, 56px) 100%,
     linear-gradient(var(--rule) var(--hair), transparent var(--hair)) 0 var(--grid-y, 0) / 100% var(--pitch, 56px),
     var(--surface);
-  transition: left var(--dur-panel) var(--ease), right var(--dur-panel) var(--ease), bottom var(--dur-panel) var(--ease);
 }
+/* 直接写在盘面上的字:都用刻线那一路的深色,对比度够 */
+.chrome, #app:not(.col) .dock, .side-h { --muted: var(--on-surface); --text: var(--on-ink); --red: var(--on-red); --bad: var(--on-bad); --good: var(--on-good); color: var(--text); }
+.chrome .icon-btn, #app:not(.col) .review-tools .icon-btn { color: var(--on-surface); }
+#app.playing .chrome-actions { opacity: .78; transition: opacity var(--dur-panel) var(--ease); }
+#app.playing :is(.chrome:hover .chrome-actions, .chrome-actions:hover, .chrome-actions:focus-within) { opacity: 1; }
 
 /* ---- 顶栏:双方在中间,动作在右 ---- */
 .chrome {
@@ -191,7 +188,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 /* 时间线写在棋盘下沿那一条边上;下棋时收起,鼠标到最下沿才出来 */
 .timeline {
   position: absolute; z-index: 5; left: calc(var(--board-x, 50vw) - var(--grid-w, 60vw) / 2); width: var(--grid-w, 60vw);
-  bottom: var(--sf-b, 10px); height: var(--rim, 20px); display: flex; align-items: center; gap: 12px; color: var(--on-surface);
+  bottom: var(--sf-b, 4px); height: var(--rim, 20px); display: flex; align-items: center; gap: 12px; color: var(--on-surface);
   transition: left var(--dur-panel) var(--ease), opacity var(--dur-ui) var(--ease);
 }
 #app.is-empty .timeline, #app.practicing .timeline, #app.reviewing .timeline { visibility: hidden; }
@@ -334,7 +331,6 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 /* ---- 宽窗口:盘面铺到顶,双方与动作浮在棋盘两侧,卡片在右 ---- */
 #app.col .chrome { height: 0; padding: 0; }
 #app.col :is(.icon-btn, .seat.on, .side-h) { color: var(--on-surface); }
-#app.col .seat:not(.on) .seat-name { opacity: .85; }
 #app.col .seat { color: var(--on-surface); }
 #app.col .seats { left: calc(var(--side) - 6px); top: calc(var(--inset-top, 0px) + var(--side)); transform: none; }
 #app.col.tight .side-h, #app.col.tight.ended .seats { visibility: hidden; }
@@ -362,7 +358,7 @@ html.mac-inset #app.col .review-side-head { top: calc(var(--inset-top, 0px) + 12
 #app.col .practice-foot-row { position: fixed; right: var(--side); top: var(--side); }
 #app.col :is(.welcome-bar, .retry-bar, .continue-btn) { left: calc(var(--side) + 2px); top: calc(var(--inset-top, 0px) + var(--side) + 50px); }
 #app.col :is(.welcome-bar, .retry-bar) { flex-direction: column; align-items: flex-start; width: calc(var(--flank, 150px) - var(--side) - 16px); white-space: normal; color: var(--on-surface); }
-#app.col .welcome-bar .tool-btn { height: auto; min-height: 30px; padding: 6px 12px; white-space: normal; text-align: left; border-radius: var(--radius-tile); }
+#app.col .welcome-bar .tool-btn { height: auto; min-height: 30px; padding: 6px 10px; white-space: normal; text-align: left; text-wrap: balance; border-radius: var(--radius-tile); }
 #app.col .dock .skill-select { box-shadow: var(--shadow-0); }
 
 /* ---- 面:菜单、新局、设置、确认、提示条 ---- */
@@ -416,9 +412,9 @@ html.mac-inset #app.col .review-side-head { top: calc(var(--inset-top, 0px) + 12
 #diff-seg button { padding: 0 6px; }
 .pill button.active { background: var(--seg-on); color: var(--seg-fg); font-weight: 600; box-shadow: var(--shadow-0); }
 .switch { position: relative; width: 38px; height: 30px; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
-.switch::before { content: ""; position: absolute; inset: 3.5px 0; border-radius: 999px; background: #8e8e93; transition: background var(--dur-ui) var(--ease); }
+.switch::before { content: ""; position: absolute; inset: 3.5px 0; border-radius: 999px; background: var(--off); transition: background var(--dur-ui) var(--ease); }
 .switch-knob { position: absolute; top: 5.5px; left: 2px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-0); transition: transform var(--dur-ui) var(--ease); }
-.switch[aria-pressed="true"]::before { background: var(--on); }
+.switch[aria-pressed="true"]::before { background: var(--pri); }
 .switch[aria-pressed="true"] .switch-knob { transform: translateX(15px); }
 .data-links { display: inline-flex; gap: 14px; }
 

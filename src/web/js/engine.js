@@ -124,8 +124,52 @@
   /** Budget of the requests already waiting on the worker. */
   function queuedMs() {
     let ms = 0;
-    for (const p of aiPending.values()) ms += p.timeMs || 0;
+    for (const p of aiPending.values()) if (!p.parked) ms += p.timeMs || 0;
     return ms;
+  }
+
+  /**
+   * 后台分析给人让路(v14.0)。复盘的扫描、找转折点这些活要几秒,线程一次只做一件;v13 里这时点「电脑应手」
+   * 要等 6 秒。带 bg 的请求是后台的活:有人在等的时候先停在页面这边(parked),人的那件做完了再发出去;
+   * 已经在算的就停掉重来 —— 它们的结果只取决于局面,重算一遍答案不变。
+   */
+  const YIELD_MS = 600; // 眼前这件后台的活不到这么久,就等它做完,不值得重开线程
+  function post(id) {
+    const p = aiPending.get(id);
+    if (!p || !aiWorker) return;
+    p.parked = false;
+    const ahead = queuedMs() - p.timeMs;
+    aiWorker.postMessage(p.msg);
+    workerJobs++;
+    clearTimeout(p.timer);
+    p.timer = setTimeout(p.late, ahead + p.timeMs + p.graceMs);
+  }
+  /** 登记一件活并发出去(或先停着)。发不出去会抛 */
+  function submit(id, p) {
+    const others = Array.from(aiPending.values());
+    aiPending.set(id, p);
+    if (p.bg) {
+      if (others.some((o) => !o.bg)) { p.parked = true; return; }
+    } else if (!others.some((o) => !o.bg)) {
+      const running = others.filter((o) => !o.parked);
+      if (running.reduce((t, o) => t + o.timeMs, 0) > YIELD_MS) {
+        try { aiWorker.terminate(); } catch (_) {}
+        workerJobs = 0;
+        for (const o of running) { clearTimeout(o.timer); o.parked = true; }
+        try {
+          aiWorker = new Worker(workerBlobUrl);
+          attachWorkerHandlers(aiWorker);
+        } catch (e) { dropWorker(true); return; }
+      }
+    }
+    post(id);
+  }
+  /** 人的活都做完了,把停着的后台活发出去 */
+  function resume() {
+    if (workerState !== "ready" || !aiWorker) return;
+    const all = Array.from(aiPending.entries());
+    if (all.some(([, p]) => !p.bg)) return;
+    for (const [id, p] of all) if (p.parked) try { post(id); } catch (_) { p.reject(new Error("post failed")); }
   }
 
   function rejectAllPending(reason) {
@@ -315,22 +359,21 @@
         const finish = (move) => {
           if (settled) return;
           settled = true;
+          clearTimeout(job.timer);
           aiPending.delete(id);
           resolve(move);
+          resume();
         };
-        // jobs already queued ahead of this one run first: the safety net
-        // must not fire while we are merely waiting our turn
-        const aheadMs = queuedMs();
-        aiPending.set(id, {
+        const job = {
           timeMs: timeMs,
+          graceMs: 2000,
+          bg: !!(opts && opts.bg),
           isStale: isStale,
           resolve: (move) => finish(move),
           // worker died mid-request: capped main-thread fallback
           reject: () =>
             finish(moveSyncSafe(Object.assign({}, payload, { timeMs: cappedMs, think: think }))),
-        });
-        try {
-          w.postMessage({
+          msg: {
             id: id,
             board: payload.board,
             humanColor: payload.humanColor,
@@ -341,19 +384,16 @@
             timeMs: timeMs,
             think: think,
             renju: payload.renju,
-          });
-          workerJobs++;
-        } catch (e) {
-          syncFallbacks++;
-          finish(moveSyncSafe(Object.assign({}, payload, { timeMs: cappedMs, think: think })));
-          return;
-        }
+          },
+        };
         // safety net: budget + margin. If it fires the worker is wedged on
         // this job — rebuild so the NEXT move is full-strength again.
         // Detach this id BEFORE restartWorker: restart resolves remaining
         // pendings with null, which would settle us first and drop the
         // Safe fallback (AI turn stranded with no stone).
-        setTimeout(() => {
+        // Jobs already queued ahead run first: post() adds their budget, so the
+        // net does not fire while we are merely waiting our turn.
+        job.late = () => {
           if (settled) return;
           syncFallbacks++;
           aiPending.delete(id);
@@ -362,7 +402,13 @@
           );
           restartWorker();
           finish(fallback);
-        }, aheadMs + timeMs + 2000);
+        };
+        try {
+          submit(id, job);
+        } catch (e) {
+          syncFallbacks++;
+          finish(moveSyncSafe(Object.assign({}, payload, { timeMs: cappedMs, think: think })));
+        }
       });
     }
     // degraded path
@@ -389,7 +435,7 @@
    * 问后台线程一件不是「走一手」的事。后台不可用时用 fallback 在主线程上算(没有就回 null)。
    * @param {string} cmd
    * @param {object} data 随消息发出去的字段
-   * @param {{estMs:number, graceMs:number, initMs:number, isStale?:() => boolean, ok:(r:any) => boolean, fallback?:() => any}} o
+   * @param {{estMs:number, graceMs:number, initMs:number, bg?:boolean, isStale?:() => boolean, ok:(r:any) => boolean, fallback?:() => any}} o
    */
   async function ask(cmd, data, o) {
     const isStale = typeof o.isStale === "function" ? o.isStale : null;
@@ -405,16 +451,16 @@
         const finish = (res) => {
           if (settled) return;
           settled = true;
+          clearTimeout(job.timer);
           aiPending.delete(id);
           resolve(res);
+          resume();
         };
-        const aheadMs = queuedMs();
-        aiPending.set(id, { timeMs: o.estMs, isStale: isStale, resolve: (res) => finish(o.ok(res) ? res : null), reject: () => finish(null) });
-        try {
-          w.postMessage(Object.assign({ id: id, cmd: cmd }, data));
-          workerJobs++;
-        } catch (_) { finish(null); return; }
-        setTimeout(() => finish(null), aheadMs + o.estMs + o.graceMs);
+        const job = {
+          timeMs: o.estMs, graceMs: o.graceMs, bg: !!o.bg, isStale: isStale, msg: Object.assign({ id: id, cmd: cmd }, data),
+          resolve: (res) => finish(o.ok(res) ? res : null), reject: () => finish(null), late: () => finish(null),
+        };
+        try { submit(id, job); } catch (_) { finish(null); }
       });
     }
     if (!o.fallback) return null;
@@ -430,7 +476,7 @@
   function reviewSweepAsync(opts) {
     const moves = (opts && opts.moves) || [], renju = !!(opts && opts.renju), nodeBudget = (opts && opts.nodeBudget) || 2500;
     return ask("reviewSweep", { moves: moves, renju: renju, nodeBudget: nodeBudget }, {
-      estMs: Math.max(1500, moves.length * 40), graceMs: 4000, initMs: 3000, isStale: opts && opts.isStale, ok: Array.isArray,
+      estMs: Math.max(1500, moves.length * 40), graceMs: 4000, initMs: 3000, bg: true, isStale: opts && opts.isStale, ok: Array.isArray,
       fallback: C3 && typeof C3.reviewSweep === "function" ? () => C3.reviewSweep(moves, { renju: renju, nodeBudget: Math.min(nodeBudget, 1500) }) : null,
     });
   }
@@ -438,7 +484,7 @@
   /** v13.0:输方最后一次还守得住是在哪一手(见 ai3.js)。要算几秒,没有后台线程就不算 —— 不能卡住界面。 */
   function turningPointAsync(opts) {
     return ask("turningPoint", { moves: opts.moves, loser: opts.loser, renju: !!opts.renju }, {
-      estMs: 8000, graceMs: 6000, initMs: 3000, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
+      estMs: 8000, graceMs: 6000, initMs: 3000, bg: true, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
     });
   }
 
