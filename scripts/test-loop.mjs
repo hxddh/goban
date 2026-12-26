@@ -138,7 +138,8 @@ const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], 
   await page.waitForTimeout(1300);
   const clockIdle = await text(page, "clock");
   for (const [r, c] of GAME) { await click(r, c); await page.waitForTimeout(120); }
-  await page.waitForTimeout(900);
+  await page.waitForFunction(() => { const d = window.GobanReview.getData(); return d && d.turning && !document.getElementById("end-card").hidden; }, null, { timeout: 25000 });
+  await page.waitForTimeout(300);
   const status = await text(page, "status");
   const cardHidden = await hidden(page, "end-card");
   const title = await text(page, "end-card-title");
@@ -197,7 +198,7 @@ const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], 
       hidden: !e || e.hidden,
       // v1.74:复盘时时间线那一行就是曲线(不再在面板里)
       curveShown: !!(cv && cv.offsetParent !== null && cv.getBoundingClientRect().height > 0),
-      cur: (document.querySelector("#review-side-chips .review-chip.cur") || {}).textContent || null,
+      cur: (document.querySelector("#review-side-chips .review-chip[aria-current]") || { dataset: {} }).dataset.i || null,
       lines: [...document.querySelectorAll("#review-side-explain .rs-lines li")].map((l) => l.textContent),
       head: (document.querySelector("#review-side-explain .rs-head") || {}).textContent || "",
       actionsHidden: document.getElementById("review-side-actions").hidden,
@@ -363,6 +364,9 @@ async function finishGame(page) {
   for (const [r, c] of GAME) { await click(r, c); await page.waitForTimeout(100); }
   // v3.0:终局卡在「赢的那一刻」之后(约 0.9 秒)才进来
   await page.waitForTimeout(1300);
+  // v13.0:再要几秒找决定胜负的那一手
+  await page.waitForFunction(() => { const d = window.GobanReview.getData(); return d && !d.seeking && (d.turning || d.deepened); }, null, { timeout: 25000 });
+  await page.waitForTimeout(200);
 }
 const CJK = /[\u4e00-\u9fff]/;
 
@@ -489,6 +493,47 @@ const CJK = /[\u4e00-\u9fff]/;
   }));
   report("13 棋盘上按 Esc:离开棋盘(兑现播报里的「Esc 离开」),不弹出别的东西",
     !st.focused && !st.popover, JSON.stringify({ st, errs: page.__errors }));
+  await page.close();
+}
+
+// ---- 14. v13.0 输得明白:默认窗口里也说得出那一手和原因;棋盘不为它变小;↑ ↓ 跳失着;找不到时照实说 ----
+{
+  const page = await newPage();
+  await page.setViewportSize({ width: 860, height: 896 });
+  await page.waitForTimeout(400);
+  const click = clicker(page), out = {};
+  const grid = () => page.evaluate(() => Math.round(document.getElementById("board").getBoundingClientRect().width));
+  await toPvp(page);
+  for (const [r, c] of GAME.slice(0, 5)) { await click(r, c); await page.waitForTimeout(80); }
+  out.play = await grid();
+  for (const [r, c] of GAME.slice(5)) { await click(r, c); await page.waitForTimeout(80); }
+  await page.waitForFunction(() => { const d = window.GobanReview.getData(); return d && d.deepened && !document.getElementById("end-card").hidden; }, null, { timeout: 30000 });
+  await page.waitForTimeout(600);
+  out.end = await grid();
+  out.line = await page.evaluate(() => { const e = document.querySelector("#end-card .endcard-key"), r = e.getBoundingClientRect(), b = document.getElementById("board").getBoundingClientRect(), a = document.querySelector(".end-card-actions").getBoundingClientRect();
+    return { text: e.textContent.replace(/\s+/g, " "), seen: r.width > 40 && r.height > 10, clear: r.bottom <= b.top + 2 && r.right <= a.left, turning: window.GobanReview.getData().turning.ply }; });
+  await page.evaluate(() => document.getElementById("end-card-review").click()); await page.waitForTimeout(600);
+  const at = () => page.evaluate(() => Number(document.getElementById("replay-pos").textContent.split("/")[0]));
+  const spots = await page.evaluate(() => [...document.querySelectorAll("#review-side-chips .review-chip")].map((e) => Number(e.dataset.i)));
+  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await page.keyboard.press("End"); out.walk = [];
+  for (let i = 0; i < spots.length; i++) { await page.keyboard.press("ArrowUp"); await page.waitForTimeout(60); out.walk.unshift(await at()); }
+  await page.keyboard.press("ArrowUp"); out.stay = await at();
+  out.spots = spots;
+  report("14 默认窗口的终局写着第几手、为什么,棋盘不变小;复盘里 ↑ 逐处跳失着",
+    out.play === out.end && out.line.seen && out.line.clear && /^第 8 手 白 · ./.test(out.line.text) && out.line.turning > 0
+      && spots.length > 0 && JSON.stringify(out.walk) === JSON.stringify(spots) && out.stay === spots[0] && page.__errors.length === 0,
+    JSON.stringify({ out, errs: page.__errors }));
+  await page.close();
+}
+{
+  const page = await newPage();
+  await page.evaluate(() => { window.GobanEngine.turningPointAsync = async () => ({ ply: 0, best: null, why: "", at: null }); });
+  await finishGame(page);
+  await page.waitForFunction(() => { const d = window.GobanReview.getData(); return d && d.deepened && !document.getElementById("end-card").hidden; }, null, { timeout: 30000 });
+  await page.waitForTimeout(300);
+  const body = await text(page, "end-card-body"), retry = await hidden(page, "end-card-retry");
+  report("15 找不到单独一手时照实说,不硬指一手、也不给「重下」", /一步步被压过去/.test(body) && retry && page.__errors.length === 0, JSON.stringify({ body, retry, errs: page.__errors }));
   await page.close();
 }
 

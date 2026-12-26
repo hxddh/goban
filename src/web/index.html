@@ -128,12 +128,14 @@
         </div>
         <p class="review-hint" id="review-progress" hidden data-i18n="review.deepening">引擎正在逐条比较失着…</p>
         <p class="review-hint" id="review-renju-note" hidden data-i18n="review.renjuNote">禁手档：胜负、更好的一手和优劣曲线都按禁手规则算</p>
-        <div class="review-chips" id="review-side-chips"></div>
         <div class="review-explain" id="review-side-explain"></div>
         <!-- v1.74:局势曲线。失着是线上的红点,点哪儿跳到哪一手 -->
+        <div class="review-line">
         <canvas id="review-curve" class="review-curve" role="img"
-                aria-label="评分曲线，逐手优劣；具体失着见下方" data-i18n-aria="aria.reviewCurve"
+                aria-label="评分曲线，逐手优劣；失着是线上的红点" data-i18n-aria="aria.reviewCurve"
                 title="点击或拖动跳到对应手" data-i18n-title="review.curve.title"></canvas>
+        <div class="review-chips" id="review-side-chips"></div>
+        </div>
         <div class="review-side-actions" id="review-side-actions" hidden>
           <!-- v2.0:「重下」只有一个名字 —— 终局卡、复盘卡、重下线下完,一律「从第 N 手重下」;「练这一手」退役 -->
           <button type="button" class="tool-btn primary" id="review-side-retry"></button>
@@ -304,7 +306,7 @@
         <h3 data-i18n="help.title">快捷键</h3>
         <table class="keys-table">
           <tr><td data-i18n="help.hint">H · 提示</td><td data-i18n="help.hint.d">提示一手（虚线十字，不自动落子）</td></tr>
-          <tr><td data-i18n="help.arrows">← → · Home / End · M</td><td data-i18n="help.arrows.d">复盘与回看：上一手 / 下一手 · 开局 / 终局 · M 切换手数</td></tr>
+          <tr><td data-i18n="help.arrows">← → · ↑ ↓ · Home / End · M</td><td data-i18n="help.arrows.d">复盘与回看：上一手 / 下一手 · 上一处 / 下一处失着 · 开局 / 终局 · M 手数</td></tr>
           <tr><td data-i18n="help.kb">棋盘聚焦 · 方向键</td><td data-i18n="help.kb.d">方向键移动交叉点，Enter 落子，Esc 离开；播报坐标与禁手</td></tr>
           <tr><td data-i18n="help.undo">Z / ⌘Z</td><td data-i18n="help.undo.d">悔棋</td></tr>
           <tr><td data-i18n="help.new">N / ⌘N</td><td data-i18n="help.new.d">新局</td></tr>

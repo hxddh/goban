@@ -37,6 +37,10 @@ self.onmessage = function (ev) {
       self.postMessage({ id: id, result: scores });
       return;
     }
+    if (data.cmd === "turningPoint") {
+      self.postMessage({ id: id, result: self.GobanAi3.turningPoint(data.moves || [], data.loser, { renju: !!data.renju }) });
+      return;
+    }
     if (data.cmd === "evalPosition") {
       const info = typeof self.GobanAi3.evalPosition === "function"
         ? self.GobanAi3.evalPosition(data.board, data.toMove || "b", { renju: !!data.renju, nodeBudget: data.nodeBudget || 5000 })

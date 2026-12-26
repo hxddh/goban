@@ -386,25 +386,18 @@
   }
 
   /**
-   * v4.0:整局复盘搜索扫描(worker 优先,失败时回退主线程同步计算)。
-   * @returns {Promise<number[]|null>}
+   * 问后台线程一件不是「走一手」的事。后台不可用时用 fallback 在主线程上算(没有就回 null)。
+   * @param {string} cmd
+   * @param {object} data 随消息发出去的字段
+   * @param {{estMs:number, graceMs:number, initMs:number, isStale?:() => boolean, ok:(r:any) => boolean, fallback?:() => any}} o
    */
-  async function reviewSweepAsync(opts) {
-    const moves = (opts && opts.moves) || [];
-    const renju = !!(opts && opts.renju);
-    const nodeBudget = (opts && opts.nodeBudget) || 2500;
-    const isStale = opts && typeof opts.isStale === "function" ? opts.isStale : null;
+  async function ask(cmd, data, o) {
+    const isStale = typeof o.isStale === "function" ? o.isStale : null;
     if (workerState === "init" && workerInitPromise) {
-      try {
-        await Promise.race([
-          workerInitPromise,
-          new Promise((r) => setTimeout(r, 3000)),
-        ]);
-      } catch (_) {}
+      try { await Promise.race([workerInitPromise, new Promise((r) => setTimeout(r, o.initMs))]); } catch (_) {}
     }
     if (workerState === "ready" && workerJobs > 0 && !hasLivePending()) restartWorker();
     const w = workerState === "ready" ? aiWorker : null;
-    const estMs = Math.max(1500, moves.length * 40);
     if (w) {
       return new Promise((resolve) => {
         const id = ++aiReqId;
@@ -416,113 +409,48 @@
           resolve(res);
         };
         const aheadMs = queuedMs();
-        aiPending.set(id, {
-          timeMs: estMs,
-          isStale: isStale,
-          resolve: (res) => finish(Array.isArray(res) ? res : null),
-          reject: () => finish(null),
-        });
+        aiPending.set(id, { timeMs: o.estMs, isStale: isStale, resolve: (res) => finish(o.ok(res) ? res : null), reject: () => finish(null) });
         try {
-          w.postMessage({
-            id: id,
-            cmd: "reviewSweep",
-            moves: moves,
-            renju: renju,
-            nodeBudget: nodeBudget,
-          });
+          w.postMessage(Object.assign({ id: id, cmd: cmd }, data));
           workerJobs++;
-        } catch (_) {
-          finish(null);
-          return;
-        }
-        setTimeout(() => {
-          if (settled) return;
-          aiPending.delete(id);
-          finish(null);
-        }, aheadMs + estMs + 4000);
+        } catch (_) { finish(null); return; }
+        setTimeout(() => finish(null), aheadMs + o.estMs + o.graceMs);
       });
     }
-    if (C3 && typeof C3.reviewSweep === "function") {
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          if (isStale && isStale()) { resolve(null); return; }
-          try { resolve(C3.reviewSweep(moves, { renju: renju, nodeBudget: Math.min(nodeBudget, 1500) })); }
-          catch (_) { resolve(null); }
-        }, 20);
-      });
-    }
-    return null;
+    if (!o.fallback) return null;
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (isStale && isStale()) { resolve(null); return; }
+        try { resolve(o.fallback()); } catch (_) { resolve(null); }
+      }, 20);
+    });
   }
 
-  /**
-   * v5.0:盘上试下后台快速局面判读(worker 优先,失败时回退主线程同步计算)。
-   * @returns {Promise<{scoreBlack:number, toMove:string, diag:object}|null>}
-   */
-  async function evalPositionAsync(opts) {
+  /** v4.0:整局复盘搜索扫描。@returns {Promise<number[]|null>} */
+  function reviewSweepAsync(opts) {
+    const moves = (opts && opts.moves) || [], renju = !!(opts && opts.renju), nodeBudget = (opts && opts.nodeBudget) || 2500;
+    return ask("reviewSweep", { moves: moves, renju: renju, nodeBudget: nodeBudget }, {
+      estMs: Math.max(1500, moves.length * 40), graceMs: 4000, initMs: 3000, isStale: opts && opts.isStale, ok: Array.isArray,
+      fallback: C3 && typeof C3.reviewSweep === "function" ? () => C3.reviewSweep(moves, { renju: renju, nodeBudget: Math.min(nodeBudget, 1500) }) : null,
+    });
+  }
+
+  /** v13.0:输方最后一次还守得住是在哪一手(见 ai3.js)。要算几秒,没有后台线程就不算 —— 不能卡住界面。 */
+  function turningPointAsync(opts) {
+    return ask("turningPoint", { moves: opts.moves, loser: opts.loser, renju: !!opts.renju }, {
+      estMs: 8000, graceMs: 6000, initMs: 3000, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
+    });
+  }
+
+  /** v5.0:盘上试下的快速局面判读。@returns {Promise<{scoreBlack:number, toMove:string, diag:object}|null>} */
+  function evalPositionAsync(opts) {
     const board = opts && opts.board;
-    if (!board) return null;
-    const toMove = (opts && opts.toMove) || "b";
-    const renju = !!(opts && opts.renju);
-    const nodeBudget = (opts && opts.nodeBudget) || 5000;
-    const isStale = opts && typeof opts.isStale === "function" ? opts.isStale : null;
-    if (workerState === "init" && workerInitPromise) {
-      try {
-        await Promise.race([
-          workerInitPromise,
-          new Promise((r) => setTimeout(r, 2000)),
-        ]);
-      } catch (_) {}
-    }
-    if (workerState === "ready" && workerJobs > 0 && !hasLivePending()) restartWorker();
-    const w = workerState === "ready" ? aiWorker : null;
-    if (w) {
-      return new Promise((resolve) => {
-        const id = ++aiReqId;
-        let settled = false;
-        const finish = (res) => {
-          if (settled) return;
-          settled = true;
-          aiPending.delete(id);
-          resolve(res);
-        };
-        const aheadMs = queuedMs();
-        aiPending.set(id, {
-          timeMs: 400,
-          isStale: isStale,
-          resolve: (res) => finish(res && typeof res === "object" ? res : null),
-          reject: () => finish(null),
-        });
-        try {
-          w.postMessage({
-            id: id,
-            cmd: "evalPosition",
-            board: board,
-            toMove: toMove,
-            renju: renju,
-            nodeBudget: nodeBudget,
-          });
-          workerJobs++;
-        } catch (_) {
-          finish(null);
-          return;
-        }
-        setTimeout(() => {
-          if (settled) return;
-          aiPending.delete(id);
-          finish(null);
-        }, aheadMs + 3000);
-      });
-    }
-    if (C3 && typeof C3.evalPosition === "function") {
-      return new Promise((resolve) => {
-        setTimeout(() => {
-          if (isStale && isStale()) { resolve(null); return; }
-          try { resolve(C3.evalPosition(board, toMove, { renju: renju, nodeBudget: Math.min(nodeBudget, 3000) })); }
-          catch (_) { resolve(null); }
-        }, 15);
-      });
-    }
-    return null;
+    if (!board) return Promise.resolve(null);
+    const toMove = opts.toMove || "b", renju = !!opts.renju, nodeBudget = opts.nodeBudget || 5000;
+    return ask("evalPosition", { board: board, toMove: toMove, renju: renju, nodeBudget: nodeBudget }, {
+      estMs: 400, graceMs: 2600, initMs: 2000, isStale: opts.isStale, ok: (r) => !!r && typeof r === "object",
+      fallback: C3 && typeof C3.evalPosition === "function" ? () => C3.evalPosition(board, toMove, { renju: renju, nodeBudget: Math.min(nodeBudget, 3000) }) : null,
+    });
   }
 
   /** Diagnostic hook for bug reports: state:jobs:fallbacks:restarts:kernel. */
@@ -532,7 +460,7 @@
   }
 
   global.GobanEngine = {
-    init, warmup, moveAsync, reviewSweepAsync, evalPositionAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
+    init, warmup, moveAsync, reviewSweepAsync, turningPointAsync, evalPositionAsync, moveSync, moveSyncSafe, restartWorker, diagnostics,
     state: () => workerState,
     kernel: () => kernel,
   };

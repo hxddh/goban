@@ -1001,7 +1001,7 @@ const Practice = ctx.GobanPractice;
     const cssNo = fs.readFileSync(path.join(root, "src/web/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const all = (k) => [...cssNo.matchAll(new RegExp(k + ":\\s*(#[0-9a-fA-F]{6})\\s*;", "g"))].map((m) => m[1]);
     const dots = all(src[1]), beds = [...all("--bg"), ...all("--panel")];
-    assert(dots.length === 1 && beds.length === 3, "朱只定义一处;两套窗口底色和卡片底色都找得到(" + dots.length + " / " + beds.length + ")");
+    assert(dots.length === 1 && beds.length === 4, "朱只定义一处;两套窗口底色和两套卡片底色都找得到(" + dots.length + " / " + beds.length + ")");
     const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lm = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
     const rt = (a2, b2) => { const l1 = lm(hx(a2)), l2 = lm(hx(b2)); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
@@ -1905,7 +1905,7 @@ const Practice = ctx.GobanPractice;
   // practice.wrong.<type> / practice.hint.<type>.<level> are assembled from the
   // puzzle type (v1.63); the 题型 gate right below asserts every type has all
   // three strings in both dictionaries.
-  const DYNAMIC = /^(diff|coach|status|result|opening|practice\.kind|practice\.wrong|practice\.explain|practice\.hint|renju\.blocked)\./;
+  const DYNAMIC = /^(diff|coach|status|result|opening|practice\.kind|practice\.wrong|practice\.explain|practice\.hint|renju\.blocked|review\.motif)\.|^review\.ex\.(allowedVct|turned)$/;
   const deadKeys = dictKeys.filter((k) => !DYNAMIC.test(k) && !uses.includes('"' + k + '"'));
   const KNOWN_ORPHANS = ["slots.saved", "practice.src.game", "practice.src.builtin"];
   const fresh = deadKeys.filter((k) => !KNOWN_ORPHANS.includes(k));
@@ -2707,6 +2707,21 @@ const Practice = ctx.GobanPractice;
   const kmSoft = Review.keyMoves(null);
   assert(dn.blunders.some((b) => b.tier === "soft") && kmSoft.every((b) => b.tier !== "soft"),
     "keyMoves 不挑「局势波动」(反证:数据里确实有软失着 " + dn.blunders.filter((b) => b.tier === "soft").length + " 条)");
+}
+
+// --- v13.0 输得明白:从终局往回找最后一次还守得住的那一手 ---
+{
+  // 黑冲四(唯一成五点 L8),白第 8 手没挡;挡住就守得住。这种明摆着的错不能被粗筛漏掉
+  const g = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], [7, 11]].map(([r, c]) => ({ r, c }));
+  const p = ctx.GobanAi3.turningPoint(g, "w", {});
+  assert(p.ply === 8 && p.best && p.best.r === 7 && p.best.c === 11, "漏挡冲四:指到第 8 手,换的那一手就是挡 (" + JSON.stringify(p) + ")");
+  assert(p.why === "five" && p.at && p.at.c === 11, "说得出对手靠什么");
+  // 自己的五放着不下
+  const own = [[7, 3], [0, 0], [7, 4], [2, 0], [7, 5], [4, 0], [7, 6], [7, 7], [14, 14], [6, 0], [12, 12], [1, 0], [11, 3], [3, 0]].map(([r, c]) => ({ r, c }));
+  const q = ctx.GobanAi3.turningPoint(own, "b", {});
+  assert(q.ply === 13 && q.best.r === 7 && q.best.c === 2, "放过自己的五,就是那一手 (" + JSON.stringify(q) + ")");
+  const early = ctx.GobanAi3.turningPoint([], "w", {});
+  assert(early.ply === 0 && early.best === null, "没有可退的就照实回 0");
 }
 
 // --- v1.65 C3 棋型引擎:表、增量、杀、合法性 ---

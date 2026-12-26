@@ -1041,6 +1041,7 @@
     evaluateBoard: (b, me) => window.GobanAi3.evaluateBoard(b, me, { renju: isRenju() }),
     searchScore: (b, me, toMove) => window.GobanAi3.searchScore(b, me, { renju: isRenju(), toMove: toMove, nodeBudget: 4000 }),
     reviewSweepAsync: (o) => Engine.reviewSweepAsync(o),
+    turningPointAsync: (o) => Engine.turningPointAsync(o),
     diagnosePosition: (b, side, renju) => window.GobanAi3.diagnosePosition(b, side, { renju: renju, vctBudget: 4000 }),
     identifyOpening: (h) => (window.GobanAiUtil && window.GobanAiUtil.identifyOpening ? window.GobanAiUtil.identifyOpening(h) : null),
     getSandbox: () => sandbox,
@@ -1492,20 +1493,17 @@
       } else if (!key) {
         const p = document.createElement("div");
         p.className = "muted";
-        p.textContent = t(rd && rd.deepening ? "endcard.analysing" : "endcard.clean");
+        const lost = rd && rd.turning && !rd.turning.ply && rd.turning.color === focusColor;
+        p.textContent = t(lost ? "endcard.pressed" : rd && rd.deepening ? "endcard.analysing" : "endcard.clean");
         body.appendChild(p);
       } else {
         // v6:不再接一句解释 —— 那句说的「虚子」「红圈」只在复盘的盘面上有,终局卡旁边看不到
         const p = document.createElement("div");
         p.className = "endcard-key";
-        p.textContent = glueMove(t("endcard.key", { n: key.i, color: t(key.color === "b" ? "side.black" : "side.white"), reason: key.reason }));
+        const reason = key.reason;
+        p.textContent = glueMove(mode === "ai" ? t("endcard.keyOwn", { n: key.i, reason: reason })
+          : t("endcard.key", { n: key.i, color: t(key.color === "b" ? "side.black" : "side.white"), reason: reason }));
         body.appendChild(p);
-        if (keys.length > 1) {
-          const more = document.createElement("div");
-          more.className = "muted endcard-more";
-          more.textContent = t("endcard.more", { list: keys.slice(1).map((k) => k.i).join(t("list.sep")) });
-          body.appendChild(more);
-        }
       }
     }
     if (retryBtn) {
@@ -1572,7 +1570,6 @@
   function wireReviewSide() {
     const chips = document.getElementById("review-side-chips");
     if (chips) chips.addEventListener("click", (ev) => {
-      if (ev.target.closest("button[data-more]")) { Review.toggleSoft(); sync(); return; }
       const b = ev.target.closest("button[data-i]");
       if (b) setViewIndex(Number(b.dataset.i));
     });
@@ -1810,8 +1807,8 @@
     const shown = (id) => { const c = document.getElementById(id); return !!c && !c.hidden && getComputedStyle(c).display !== "none"; };
     let face = H - 2 * edge;                                    // 盘面的高,也是棋盘(连边)的宽
     const cardL = lights ? lights + 6 : edge, cardR = CARD_W + CARD_GAP + side;   // macOS 的红绿灯在左上角
-    // 复盘:卡片放右边还是放下面,看哪样棋盘更大(下面那一条连间距约 170)
-    const beside = shown("review-side") && W >= 700 && Math.min(face, W - cardL - cardR) > H - chrome - edge - 170;
+    // 复盘:卡片放右边还是放下面,看哪样棋盘更大(下面那一条约 62)
+    const beside = shown("review-side") && W >= 700 && Math.min(face, W - cardL - cardR) > H - chrome - edge - 62;
     const col = beside || (W >= H && (W - face) / 2 >= FLANK);
     appEl.classList.toggle("col", col);
     appEl.classList.toggle("head", !col && W >= 760);
@@ -2959,6 +2956,13 @@
     if (document.activeElement === canvas && handleBoardKey(ev)) return;
     if (ev.key === "ArrowLeft") { ev.preventDefault(); setViewIndex(viewIndex - 1); return; }
     if (ev.key === "ArrowRight") { ev.preventDefault(); setViewIndex(viewIndex + 1); return; }
+    // v13.0:复盘里 ↑ ↓ 跳到上一处 / 下一处失着(曲线上的点)
+    if ((ev.key === "ArrowUp" || ev.key === "ArrowDown") && Review.isSideOpen() && !inSandbox()) {
+      ev.preventDefault();
+      const at = Review.neighbour(viewIndex, ev.key === "ArrowUp" ? -1 : 1);
+      if (at) setViewIndex(at);
+      return;
+    }
     if (ev.key === "Home") { ev.preventDefault(); setViewIndex(0); return; }
     if (ev.key === "End") { ev.preventDefault(); setViewIndex(history.length); return; }
     if ((ev.metaKey || ev.ctrlKey) && k === "z") { ev.preventDefault(); if (inSandbox()) sandboxUndo(); else undo(); }

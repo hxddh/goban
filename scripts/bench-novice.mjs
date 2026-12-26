@@ -30,7 +30,7 @@ const HABITS = { undo: { undo: 0.7 }, quit: { quit: 0.7 } };
 const DIRS = [[0, 1], [1, 0], [1, 1], [1, -1]];
 
 /** 页面代码里的 Math.random 也走种子:三手交换的开局用它,不换掉的话同一条命令每次量到的局都不同(44%–51%) */
-function load(seed) {
+export function load(seed) {
   const M = Object.defineProperties({}, Object.getOwnPropertyDescriptors(Math));
   M.random = rngOf(seed ^ 0x5f3759df);
   const ctx = { console, performance, Math: M, Date, atob };
@@ -39,7 +39,7 @@ function load(seed) {
   for (const f of ["core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js", "session.js", "swap2.js"]) vm.runInContext(fs.readFileSync(path.join(ROOT, f), "utf8"), ctx);
   return ctx;
 }
-function rngOf(seed) {
+export function rngOf(seed) {
   let a = seed >>> 0;
   return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
@@ -123,7 +123,7 @@ function judge(b, m, s, me, Q) {
 }
 
 /** 一局;x: 'w' 人胜 / 'l' 负 / 'd' 和 / 'q' 弃局;first:第一次的结果(悔棋之前;弃局算负) */
-function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoard(), h = []) {
+export function game(G, P, me, ai, rnd, o, habit = {}, b = G.GobanCore.emptyBoard(), h = []) {
   const C = G.GobanCore, A = G.GobanAi3;
   let undone = 0, first = null;
   const fours = [];
@@ -186,7 +186,8 @@ function run(job) {
   return Object.assign(out, { level: sum / job.games, maxLoss, shapes: shapes.size, all: job.games + 15 });
 }
 
-if (!isMainThread) parentPort.on("message", (job) => parentPort.postMessage(run(job)));
+// bench-turning 的线程也会引入这个文件,只有自己开的线程才接活
+if (!isMainThread && workerData === 1) parentPort.on("message", (job) => parentPort.postMessage(run(job)));
 else if (process.argv[1] === fileURLToPath(import.meta.url)) await main();
 
 function pool(jobs) {

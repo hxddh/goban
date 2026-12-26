@@ -156,6 +156,9 @@ jobs:
         run: node scripts/bench-novice.mjs --gate --games=120
       - name: novice ruler (renju)
         run: node scripts/bench-novice.mjs --gate --games=120 --rule=renju
+      # v13.0:「重下」给出的那一手,还守得住的不到七成就不算数
+      - name: turning-point ruler
+        run: node scripts/bench-turning.mjs --gate
       # v9.0:三手交换补上;输了爱悔棋、看着要输就开新局的人,胜率也要落在同一段(v10.0 起 30–50%)
       - name: novice ruler (swap2, undo, quit)
         run: |
