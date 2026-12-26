@@ -296,7 +296,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
 
 // ---- S6. 精修的两条闸门(v1.65)----
 // 一、(v1.74 退役:侧栏里不留空组 —— 侧栏整个退役了)
-// 二、v6 改写:主按钮是墨,不是彩色 —— 底色饱和度低、与桌面对比 ≥ 7;朱(--bad)是唯一高饱和的颜色。
+// 二、v6 改写:主按钮是墨,不是彩色 —— 底色饱和度低、与它所在的卡片对比 ≥ 7(v15.0:桌面是深的,主按钮在卡片上);朱(--bad)是唯一高饱和的颜色。
 //    此前这条守的是「主按钮与强调色同一色相」(日间曾冷蓝、夜盘曾杏色),按钮不再有色相,守法跟着换。
 {
   const page = await newPage();
@@ -308,7 +308,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
       const probe = document.createElement("i"); probe.style.color = "var(--bad)"; document.body.appendChild(probe);
       const L = (c) => { const f = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
       const chroma = (c) => Math.max(...c) - Math.min(...c);
-      const btn = css(document.getElementById("settings-close"), "backgroundColor"), table = css(document.body, "backgroundColor"), bad = css(probe, "color");
+      const btn = css(document.getElementById("settings-close"), "backgroundColor"), table = css(document.querySelector("#settings-modal .modal") || document.querySelector(".modal"), "backgroundColor"), bad = css(probe, "color");
       probe.remove();
       const a = L(btn), b = L(table);
       return { btn: chroma(btn), bad: chroma(bad), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10 };
@@ -782,7 +782,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   await sought(page);
   const b10 = await page.evaluate(() => { const k = document.querySelector("#end-card .endcard-key");
     return { text: k ? k.textContent : "", wrap: k ? getComputedStyle(k).textWrap || "" : "" }; });
-  const overlap = await page.evaluate(() => { const a = document.getElementById("board-wrap").getBoundingClientRect();
+  const overlap = await page.evaluate(() => { const a = document.getElementById("slab").getBoundingClientRect();
     const b = document.getElementById("end-card").getBoundingClientRect();
     return !(b.right <= a.left || b.left >= a.right || b.bottom <= a.top || b.top >= a.bottom); });
   await clickId("end-card-review"); await page.waitForTimeout(1200);
@@ -1167,14 +1167,16 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   // 边框一律走 --hair,不再有写死的 1px 实线;卡片那一块也是
   const solid1 = [...css.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*1px solid[^;]*;/g)].map((m) => m[0]);
   // v12.0:宽窗口里三种卡片是同一张卡片:18px 圆角、18 × 16 内边距、同一档影子、没有框
-  const cardHair = Object.values(cards).every((v) => /^18px \| 18px 16px \| .+ \| 0px \| rgb\(252, 247, 238\)$/.test(v));
+  // v15.0:宽窗口里结果不再是卡片,直接写在右边那一栏的桌面上;卡片只剩练习、复盘两张
+  const plainEnd = /\| none \| 0px \| rgba\(0, 0, 0, 0\)$/.test(cards["end-card"] || ""); delete cards["end-card"];
+  const cardHair = plainEnd && Object.values(cards).every((v) => /^18px \| 18px 16px \| .+ \| 0px \| rgb\(252, 249, 244\)$/.test(v));
   const cardStyles = new Set(Object.values(cards));
   const ok =
     Object.values(screens).every((x) => x.small.length === 0 && x.bold.length === 0 && x.combos.length <= 6 && x.heavy <= 50 && x.titles <= 1) &&
     Object.values(cards).every(Boolean) && cardStyles.size === 1 &&
     shadows.length === 0 && /^0?\.5px$/.test(hair) && solid1.length === 0 && cardHair &&
     practiceGap >= 0 && practiceGap <= 12 && sideH.ls === "normal" && sideH.tt === "none" && dots.length === 0;
-  report("S19 v2.1 界面精修:字 ≥12px · 无 700 · 一屏 ≤6 种字号字重 · 粗字 ≤50% · 三种卡片一个样 · 阴影三档 · Retina 0.5px 描边 · 练习卡片无空行 · 小标题不拉字距 · 中点两边留空", ok,
+  report("S19 v2.1 界面精修:字 ≥12px · 无 700 · 一屏 ≤6 种字号字重 · 粗字 ≤50% · 两种卡片一个样、结果直接写在桌上 · 阴影三档 · Retina 0.5px 描边 · 练习卡片无空行 · 小标题不拉字距 · 中点两边留空", ok,
     JSON.stringify({ screens, cards, shadows, hair, solid1, cardHair, practiceGap, sideH, dots }));
 }
 
@@ -1477,8 +1479,8 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const ok = out.fresh === "match" && out.firstSeat === "相当" && out.play === out.end && L(out.won) === 7 && L(out.undone) === null && L(out.rewon) === null && L(out.hinted) === null &&
     L(out.lost) === 3 && L(out.lostUndo) === 3 && L(out.quitEarly) === null && L(out.quitLost) === 3 &&
     !out.card.next && !/级|Lv|level/i.test(out.card.text) && out.card.seat.trim() === "相当" &&
-    out.b32.cssSteps > 2 && out.b32.bitmapDuring === 1 && out.b32.mid <= 1 && out.b32.grew && out.b32.crisp && page.__errors.length === 0;
-  report("S23 v7.0 棋逢对手:新用户默认「相当」· 赢了升级、悔棋放回、提示过的赢不算 · 输了悔棋、挡不住弃局照记(v9.0) · 界面无级数 · 默认窗口终局棋盘不缩 · 缩放途中不重画", ok,
+    out.b32.cssSteps === 1 && out.b32.bitmapDuring === 1 && out.b32.mid <= 1 && out.b32.grew && out.b32.crisp && page.__errors.length === 0;
+  report("S23 v7.0 棋逢对手:新用户默认「相当」· 赢了升级、悔棋放回、提示过的赢不算 · 输了悔棋、挡不住弃局照记(v9.0) · 界面无级数 · 默认窗口终局、再来一局棋盘都不动不缩 · 不重画", ok,
     JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
 }
@@ -1535,9 +1537,9 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   await page.close();
 }
 
-// ---- S25. v12.0 窗口就是棋盘 ----
-// 盘面外只剩一线素色的边;盘面铺满窗口(≥ 90%),上面没有纹理、没有条纹 —— 枫木只有几层渐变,亮度从头到尾差得很少;
-// 棋盘用满窗口高度,边线上的子完整落在盘面里。
+// ---- S25. v15.0 桌面和板 ----
+// 桌面铺满窗口、比板暗得多、几乎是一片素色(不抢眼);板薄(露出来的厚度 ≤ 4px)、小圆角、有落影;
+// 枫木有真木纹,但只是细纹:相邻处不许跳,从头到尾也差不多亮(没有条纹)。棋盘用满窗口高度,边线上放得下整颗子。
 {
   const page = await newPage();
   await toPvp(page);
@@ -1548,23 +1550,27 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     await page.waitForTimeout(250);
     const shot = (await page.screenshot({ clip: { x: 0, y: 0, width: 1180, height: 860 } })).toString("base64");
     out[th] = await page.evaluate(async (shot) => {
-      const sf = document.getElementById("surface"), r = sf.getBoundingClientRect();
-      const layers = []; for (let e = document.getElementById("board"); e; e = e.parentElement) if (e.id !== "board" && getComputedStyle(e).backgroundImage !== "none") layers.push(e.id || e.tagName);
+      const V = (k) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(k));
+      const sf = document.getElementById("surface").getBoundingClientRect(), el = document.getElementById("slab"), sl = el.getBoundingClientRect(), cs = getComputedStyle(el);
       const img = new Image(); img.src = "data:image/png;base64," + shot; await img.decode();
       const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0);
-      // 盘面左侧空白处竖着取一列(避开练习本的格线):相邻两像素不许跳(条纹),整列亮度差也要小
-      const pitch = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--pitch")), gx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--grid-x")), gy = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--grid-y"));
-      const x = Math.round(r.left + gx + pitch / 2), d = g.getImageData(x, 0, 1, img.height).data, col = [];
-      for (let y = 200; y < r.bottom - 20; y++) { const q = (((y - r.top - gy) % pitch) + pitch) % pitch; if (q > 3 && q < pitch - 3) col.push(0.2126 * d[y * 4] + 0.7152 * d[y * 4 + 1] + 0.0722 * d[y * 4 + 2]); }
-      const jump = Math.max(...col.slice(1).map((v, i) => Math.abs(v - col[i])));
-      return { layers, url: /url\(/.test(getComputedStyle(sf).backgroundImage), frame: getComputedStyle(sf).boxShadow !== "none" || parseFloat(getComputedStyle(sf).borderRadius) > 0, cover: Math.round((100 * r.width * r.height) / (innerWidth * innerHeight)),
-        jump: Math.round(jump * 10) / 10, range: Math.round(Math.max(...col) - Math.min(...col)) };
+      const Y = (d, i) => 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      const spread = (v) => ({ jump: Math.round(10 * Math.max(...v.slice(1).map((q, i) => Math.abs(q - v[i])))) / 10, range: Math.round(Math.max(...v) - Math.min(...v)), mean: Math.round(v.reduce((a, b) => a + b, 0) / v.length) });
+      const pitch = V("--pitch"), gx = V("--grid-x"), gy = V("--grid-y");
+      // 桌:左边空着的地方竖着一列;板:第一、二路线之间横着一条(横过木纹),每处取 8 行的平均,避开刻线
+      const t = g.getImageData(20, 220, 1, 600).data, table = []; for (let y = 0; y < 600; y++) table.push(Y(t, y * 4));
+      const y0 = Math.round(sl.top + gy + pitch / 2), b = g.getImageData(0, y0, img.width, 8).data, board = [];
+      for (let x = Math.ceil(sl.left) + 20; x < sl.right - 20; x++) { const q = (((x - sl.left - gx) % pitch) + pitch) % pitch; if (q < 3 || q > pitch - 3) continue; let s = 0; for (let y = 0; y < 8; y++) s += Y(b, (y * img.width + x) * 4) / 8; board.push(s); }
+      const drops = [...cs.boxShadow.matchAll(/rgb\([^)]*\) 0px (\d+)px 0px 0px/g)].map((m) => +m[1]);   // 板的侧面:几层不带模糊的影
+      return { cover: Math.round((100 * sf.width * sf.height) / (innerWidth * innerHeight)), radius: parseFloat(cs.borderRadius), thick: Math.max(0, ...drops), cast: /rgba\([^)]*\) \d+px \d+px [1-9]\d*px/.test(cs.boxShadow),
+        photo: /maple\.jpg/.test(cs.backgroundImage), table: spread(table), board: spread(board) };
     }, shot);
   }
-  const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), q = c.getBoundingClientRect(), s = q.width / c.width, f = document.getElementById("surface").getBoundingClientRect();
-    return { grid: Math.round(14 * g.step * s), rim: Math.round((Math.min(q.left - f.left, q.top - f.top) + g.pad * s) / (g.step * s) * 100) / 100 }; });
-  const ok = size.grid >= 770 && size.rim >= 0.5 && Object.values(out).every((o) => !o.layers.length && !o.url && o.cover === 100 && !o.frame && o.jump <= 2.5 && o.range <= 30) && page.__errors.length === 0;
-  report("S25 v14.0 窗口就是盘面:铺满、没有外框和阴影 · 没有纹理和条纹 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
+  const size = await page.evaluate(() => { const c = document.getElementById("board"), g = window.GobanDraw.pitchFor(c.width), q = c.getBoundingClientRect(), s = q.width / c.width, f = document.getElementById("slab").getBoundingClientRect();
+    return { grid: Math.round(14 * g.step * s), rim: Math.round((Math.min(q.left - f.left, q.top - f.top) + g.pad * s) / (g.step * s) * 100) / 100, loaded: performance.getEntriesByType("resource").filter((r) => /\/img\//.test(r.name)).map((r) => r.name.split("/").pop() + ":" + (r.decodedBodySize > 1000)).sort().join() }; });
+  const ok = size.grid >= 756 && size.rim >= 0.462 && size.loaded === "grain.png:true,maple.jpg:true" && out.wood.photo && !out.notebook.photo &&
+    Object.values(out).every((o) => o.cover === 100 && o.radius >= 3 && o.radius <= 16 && o.thick >= 2 && o.thick <= 4 && o.cast && o.table.jump <= 5 && o.table.range <= 14 && o.board.mean - o.table.mean >= 90 && o.board.jump <= 8 && o.board.range <= 20) && page.__errors.length === 0;
+  report("S25 v15.0 桌面和板:桌面铺满、素、比板暗得多 · 板薄、小圆角、有落影 · 木纹细、没有条纹 · 棋盘用满窗口高度", ok, JSON.stringify(Object.assign(out, { size, errs: page.__errors })));
   await page.close();
 }
 

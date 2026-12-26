@@ -1150,7 +1150,8 @@ if (runShard(1)) {
       }
       // 文字必须仍然读得出来：拿它和所在面板的亮度差说话
       // v1.74:侧栏与棋谱行退役;文字换成时间线旁的手数,拿它与页面底色比
-      const panel = lum(getComputedStyle(document.body).backgroundColor);
+      // v15.0:手数写在板上,不在桌面上 —— 与板的底色比
+      const panel = lum(getComputedStyle(document.getElementById("slab")).backgroundColor);
       for (const [sel, label] of [[".timeline-pos", "手数"]]) {
         const el = document.querySelector(sel);
         if (!el) { out.text.push([label, "缺元素"]); continue; }
@@ -1278,8 +1279,8 @@ if (runShard(1)) {
         // v8.0:盘面是真的木纹,两侧本来就不一样亮;要守的是「线在这儿,两边都不是线」
         lineDelta: +Math.min(Math.abs(onLine - offL), Math.abs(onLine - offR)).toFixed(1),
         step: p.step, pad: p.pad, r: D.STONE_R, clear: g.getImageData(Math.round(p.pad + 1.5 * p.step), Math.round(p.pad + 1.5 * p.step), 1, 1).data[3] === 0,
-        // v12.0:盘面是 #surface —— 练习棋盘整个落在它里面,底下就有盘
-        bed: (() => { const a = cv.getBoundingClientRect(), b = document.getElementById("surface").getBoundingClientRect(), k = a.width / cv.width * p.pad;
+        // v15.0:盘面是 #slab —— 练习棋盘整个落在它里面,底下就有盘
+        bed: (() => { const a = cv.getBoundingClientRect(), b = document.getElementById("slab").getBoundingClientRect(), k = a.width / cv.width * p.pad;
           return a.left + k > b.left && a.right - k < b.right && a.top + k > b.top && a.bottom - k < b.bottom; })(),
       };
     });
@@ -1287,7 +1288,7 @@ if (runShard(1)) {
     // 线在共享规则说的位置上,且两侧是干净盘面(否则说明它按自己那套小数格距在画)
     if (!(r.lineDelta > 12)) bad.push(tag + ":共享格距处没有网格线 Δ" + r.lineDelta);
     if (Math.abs(r.ratio - r.want) > 0.005) bad.push(tag + ":位图比 " + r.ratio + " ≠ " + r.want);
-    if (r.r !== 0.455) bad.push(tag + ":STONE_R 变了 " + r.r);
+    if (r.r !== 0.462) bad.push(tag + ":STONE_R 变了 " + r.r);
     // 画布自己不画盘面(透明),盘面在它底下 —— 少了就变回「面板上的几个圆片」
     if (!r.clear) bad.push(tag + ":画布上又画了一层盘面");
     if (!r.bed) bad.push(tag + ":练习棋盘底下没有盘面");
@@ -3289,12 +3290,12 @@ if (runShard(2)) {
     bad.length === 0, JSON.stringify({ bad, seen }));
 }
 
-// AX 最外圈格线离窗口的边够远(v1.62 立,v14.0 改:盘面铺满窗口,没有圆角)。
+// AX 最外圈格线离板的边够远(v1.62 立,v15.0 改:棋盘是一块小圆角的板)。
 // 边线上放得下整颗子,角上也不被圆角切到。
 {
   const bad = [], seen = {};
   const geo = (page) => page.evaluate(() => {
-    const cv = document.getElementById("board"), r = cv.getBoundingClientRect(), sf = document.getElementById("surface"), f = sf.getBoundingClientRect();
+    const cv = document.getElementById("board"), r = cv.getBoundingClientRect(), sf = document.getElementById("slab"), f = sf.getBoundingClientRect();
     const g = window.GobanDraw.pitchFor(cv.width), k = r.width / cv.width, radius = parseFloat(getComputedStyle(sf).borderTopLeftRadius) || 0;
     const inset = Math.min(r.left - f.left, r.top - f.top, f.right - r.right, f.bottom - r.bottom) + g.pad * k;
     return { 格线内缩: Math.round(inset), 子半径: Math.round(g.step * k * window.GobanDraw.STONE_R), 圆角: Math.round(radius), 余量: Math.round(inset - radius) };
@@ -3307,21 +3308,21 @@ if (runShard(2)) {
     const g = await geo(page);
     seen[w + "x" + h] = g;
     if (g.余量 < 4) bad.push(w + "x" + h + ": 外圈格线离圆角只剩 " + g.余量 + "px —— 会被裁 " + JSON.stringify(g));
-    if (g.圆角 !== 0) bad.push(w + "x" + h + ": 盘面铺满窗口,不该有圆角(v14.0)");
+    if (g.圆角 > 16) bad.push(w + "x" + h + ": 板的圆角太大(v15.0)");
     if (g.格线内缩 < g.子半径 - 1) bad.push(w + "x" + h + ": 边线上的子会伸出盘面 " + JSON.stringify(g));
 
     // 反证：把圆角撑到大于格线内缩，这条判据必须当场翻脸
     const flipped = await page.evaluate(() => {
-      const sf = document.getElementById("surface"); sf.style.borderRadius = "200px";
+      const sf = document.getElementById("slab"); sf.style.borderRadius = "200px";
       return true;
-    }).then(() => geo(page)).then(async (v) => { await page.evaluate(() => { document.getElementById("surface").style.borderRadius = ""; }); return v.余量;
+    }).then(() => geo(page)).then(async (v) => { await page.evaluate(() => { document.getElementById("slab").style.borderRadius = ""; }); return v.余量;
     });
     if (flipped >= 4) bad.push(w + "x" + h + ": 反证没生效 —— 圆角撑到 200px 余量仍有 " + flipped + "px");
 
     if (page.__errors.length) bad.push(w + "x" + h + " errs " + page.__errors.join("|"));
     await page.close();
   }
-  report("AX 盘面铺满窗口、边线放得下整颗子，最外圈格线在两档窗口下都没被裁",
+  report("AX 板上边线放得下整颗子，最外圈格线在两档窗口下都没被裁",
     bad.length === 0, JSON.stringify({ bad, seen }));
 }
 }
