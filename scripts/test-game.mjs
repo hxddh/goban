@@ -1000,7 +1000,7 @@ const Practice = ctx.GobanPractice;
     assert(src && used, "找得到失着圆点的取色处(扫不到东西的闸门永远是绿的)");
     const cssNo = fs.readFileSync(path.join(root, "src/web/styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
     const all = (k) => [...cssNo.matchAll(new RegExp(k + ":\\s*(#[0-9a-fA-F]{6})\\s*;", "g"))].map((m) => m[1]);
-    const dots = all(src[1]), onBed = all("--on-red"), bg = all("--bg"), beds = [...bg, ...all("--panel")]; // v14.0:画在盘面上的朱各主题自己给
+    const dots = all(src[1]), onBed = all("--desk-red"), bg = all("--bg"), beds = [...bg, ...all("--panel")]; // v15.0:写在桌面上的朱各主题自己给
     assert(dots.length === 1 && beds.length === 4 && onBed.length === 2, "朱只定义一处;两套窗口底色和两套卡片底色都找得到(" + dots.length + " / " + beds.length + ")");
     const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lm = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
@@ -1009,7 +1009,7 @@ const Practice = ctx.GobanPractice;
     assert(weak.length === 0, "失着点在每种底上都过 3:1 (" + weak.join(" ") + ")");
     const [r, g, b] = hx(dots[0]);
     assert(r > g * 1.5 && r > b * 1.5, "失着点是红系 (" + dots[0] + ")");
-    assert(rt("#d6a3a0", beds[0]) < 3, "反证:浅一档的红在窗口底色上确实不合格");
+    assert(rt(dots[0], beds[0]) < 3, "反证:卡片上用的那档深红,画在深桌面上确实不合格");
   }
 
   // ⑬ 成本:判定挂在每一手上,不能把落子拖慢。基准是困难档 2000ms 的预算。

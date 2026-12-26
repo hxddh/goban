@@ -34,7 +34,7 @@
   </defs></svg>
 
   <div id="app">
-    <!-- v12.0:盘面。窗口就是棋盘 —— 这一层铺满窗口,棋盘画布透明,只画线和子 -->
+    <!-- v15.0:桌面。棋盘是放在上面的一块薄板(#slab);画布透明,只画线和子 -->
     <div id="surface" aria-hidden="true"></div>
     <header class="chrome">
       <!-- v2.0:顶栏左边是两个座位 —— 轮到谁,谁的座位亮;电脑想的时候,它的座位里三个点在动;
@@ -68,6 +68,7 @@
          窄窗口放在棋盘下方。侧栏整个退役。 -->
     <div class="stage" id="stage">
       <div id="board-wrap">
+        <div id="slab" aria-hidden="true"></div>
         <!-- v1.63:棋盘可聚焦。方向键移动交叉点、Enter 落子、Esc 离开;下面的 live
              region 播报坐标、占用与禁手原因 —— 此前 AX 树里棋盘只是一张图。 -->
         <canvas id="board" width="900" height="900" tabindex="0" role="application" aria-label="棋盘" data-i18n-aria="aria.board" aria-describedby="board-announce"></canvas>

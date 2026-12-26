@@ -1,8 +1,8 @@
 /**
- * 棋子与影子的材质(v12.0):逐像素按光照算出来,没有图片素材。一扇大的柔光窗在左上。
+ * 棋子与影子的材质(v15.0):逐像素按光照算出来,没有图片素材。一扇大的柔光窗在左上。
  *
- * 黑子是缎面的石:左上一片宽而柔的光,上缘一线收边,下缘映着木色;白子是磨过的贝:中间饱满,
- * 边缘变薄、透一点暖。盘面本身是一片素的木色(styles.css 的 #surface),没有纹理和条纹。
+ * 黑子是哑光的石:左上一片宽而柔的光,下缘映着木色;白子温润,边缘收圆。
+ * 盘面是一块真枫木的扫描(styles.css 的 #slab),不在这里画。
  *
  * 画得慢,所以分两步:主线程先要一张小样(几毫秒),后台线程算好精图再换上 —— 只变清楚,不变样。
  *
@@ -17,42 +17,39 @@
   const core = function () {
     const cl = (x, a, b) => (x < a ? a : x > b ? b : x);
     const ss = (a, b, x) => { const t = cl((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
-    const LK = Math.hypot(0.36, 0.5, 0.79), L = [-0.36 / LK, -0.5 / LK, 0.79 / LK];   // 窗的方向:x 右、y 下、z 朝眼
     /** 可复现的随机数:第 v 颗子的脾气 */
     const rnd = (n) => { const q = Math.sin(n * 127.1 + 311.7) * 43758.5453; return q - Math.floor(q); };
     const lin = (h) => [1, 3, 5].map((i) => Math.pow(parseInt(h.substr(i, 2), 16) / 255, 2.2));
     const ENC = new Uint8ClampedArray(4097);
-    for (let i = 0; i <= 4096; i++) ENC[i] = 255 * Math.pow(i / 4096, 1 / 2.2);
+    for (let i = 0; i <= 4096; i++) { const v = i / 4096; ENC[i] = 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055); }
     const enc = (x) => ENC[x <= 0 ? 0 : x >= 1 ? 4096 : (x * 4096) | 0];
     const image = (w, h) => ({ w: w, h: h, d: new Uint8ClampedArray(w * h * 4) });
-    const WOOD = lin("#d3ae7f");                       // 盘面映到子的下缘
+    const WOOD = lin("#c39869");                       // 盘面映到子的下缘
 
     /** 一颗子:双凸透镜。中间平缓,最外一圈收圆。 */
     function stone(s, variant, rr, SS) {
       const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, S2 = SS * SS, white = s === "w";
-      const j0 = (rnd(variant * 3 + 1) - 0.5) * 0.06, j1 = (rnd(variant * 3 + 2) - 0.5) * 0.06, tone = 1 + 0.12 * (rnd(variant * 3 + 3) - 0.5);
+      const j0 = (rnd(variant * 3 + 1) - 0.5) * 0.06, j1 = (rnd(variant * 3 + 2) - 0.5) * 0.06;
       const lo = Math.floor(half - rr) - 1, hi = Math.ceil(half + rr) + 1, c = [0, 0, 0];
       for (let py = lo; py < hi; py++) for (let px = lo; px < hi; px++) {
         let r0 = 0, g0 = 0, b0 = 0, n = 0;
         for (let q = 0; q < S2; q++) {
           const x = (px + ((q % SS) + 0.5) / SS - half) / rr, y = (py + (((q / SS) | 0) + 0.5) / SS - half) / rr, r = Math.hypot(x, y);
           if (r >= 1) continue;
-          const sl = 0.62 * r + 0.36 * Math.pow(ss(0.8, 1, r), 1.8), k = r > 1e-6 ? sl / r : 0;
-          const nx = x * k, ny = y * k, nz = Math.sqrt(Math.max(1 - nx * nx - ny * ny, 0.002)), nl = nx * L[0] + ny * L[1] + nz * L[2];
-          // 反射:视线翻过去离窗心多远。横向宽、纵向窄,软边 —— 缎面,不是玻璃
-          const rx = 2 * nz * nx + 0.46 + j0, ry = 2 * nz * ny + 0.62 + j1, wx = rx * 0.8 - ry * 0.6, wy = rx * 0.6 + ry * 0.8;
-          const soft = Math.exp(-(wx * wx / 0.3844 + wy * wy / 0.16)), wide = Math.exp(-(wx * wx / 1.5625 + wy * wy / 0.9025));
-          const up = Math.pow(cl(-(x * 0.5 + y * 0.86), 0, 1), 1.6), dn = cl(x * 0.42 + y * 0.9, 0, 1);
-          const rim = ss(0.915, 0.965, r) * (1 - ss(0.972, 0.998, r)) * up, low = ss(0.86, 0.985, r);
+          const sl = 0.44 * r + 0.44 * Math.pow(r, 9), k = r > 1e-6 ? sl / r : 0;
+          const nx = x * k, ny = y * k, nz = Math.sqrt(Math.max(1 - nx * nx - ny * ny, 0.01));
+          const nl = cl(-0.4 * nx - 0.58 * ny + 0.71 * nz, 0, 1), amb = 0.5 + 0.5 * nz;
+          // 左上一片柔窗光:宽、软,没有光点;下缘映一点木色
+          const wx = x + 0.3 + j0, wy = y + 0.38 + j1, u = (wx * 0.82 - wy * 0.57) / 0.62, v = (wx * 0.57 + wy * 0.82) / 0.4, win = Math.exp(-u * u - v * v);
+          const bounce = Math.pow(r, 5) * cl(x * 0.35 + y * 0.94, 0, 1);
           if (white) {
-            const li = 0.6 + 0.415 * Math.pow(cl((nl + 0.62) / 1.62, 0, 1), 1.15), sp = soft * 0.085 + wide * 0.018;
-            const thin = Math.pow(ss(0.7, 1, r), 1.7) * (0.35 + 0.6 * dn), bounce = low * Math.pow(dn, 1.4) * 0.1;
-            c[0] = (0.9 * li + sp) * (1 - thin * 0.17); c[1] = (0.872 * li + sp) * (1 - thin * 0.21); c[2] = (0.815 * li + sp) * (1 - thin * 0.27);
-            for (let j = 0; j < 3; j++) c[j] += bounce * WOOD[j] + rim * 0.07;
+            const li = 0.36 * amb + 0.63 * nl;
+            c[0] = 0.93 * li + win * 0.075; c[1] = 0.905 * li + win * 0.075; c[2] = 0.855 * li + win * 0.075;
+            for (let j = 0; j < 3; j++) c[j] = c[j] * (1 - 0.2 * bounce) + bounce * 0.1 * WOOD[j];
           } else {
-            const li = tone * (0.55 + 0.75 * cl(nl, 0, 1)), sp = soft * 0.024 + wide * 0.0135, bounce = low * Math.pow(dn, 1.5) * 0.05;
-            c[0] = 0.003 * li + sp + rim * 0.03; c[1] = 0.003 * li + sp * 0.99 + rim * 0.0295; c[2] = 0.0033 * li + sp * 0.975 + rim * 0.029;
-            for (let j = 0; j < 3; j++) c[j] += bounce * WOOD[j];
+            const li = 0.8 * amb + 0.9 * nl, rim = Math.pow(r, 14) * cl(-x * 0.5 - y * 0.8, 0, 1) * 0.03;
+            c[0] = 0.012 * li + win * 0.025 + rim; c[1] = 0.0115 * li + win * 0.0255 + rim; c[2] = 0.0112 * li + win * 0.026 + rim;
+            for (let j = 0; j < 3; j++) c[j] += bounce * 0.03 * WOOD[j];
           }
           r0 += c[0]; g0 += c[1]; b0 += c[2]; n++;
         }
@@ -63,19 +60,16 @@
       return im;
     }
 
-    /** 影:贴着脚的紧,往下越远越散。lift 0 = 落在盘上,1 = 拿在手里。 */
+    /** 影:贴着脚的紧,往右下越远越散。四层叠起来。lift 0 = 落在盘上,1 = 拿在手里。 */
     function shadow(rr, lift) {
-      const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, z = 0.55 * lift, wide = 1 + 1.1 * lift, N = 14;
+      const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, far = 1 + 1.6 * lift, wide = 1 + 1.2 * lift;
+      const LAYERS = [[0.008, 0.019, 0.034, 0.4 * (1 - lift)], [0.046, 0.072, 0.091, 0.3], [0.106, 0.167, 0.209, 0.22], [0.171, 0.285, 0.418, 0.13]];
       for (let py = 0; py < W; py++) for (let px = 0; px < W; px++) {
         const x = (px + 0.5 - half) / rr, y = (py + 0.5 - half) / rr;
         let a = 1;
-        for (let i = 0; i < N; i++) {
-          const h = (i + 0.5) / N, r = Math.hypot(x - 0.13 * h - z * 0.3, y - 0.36 * h - z * 0.5), pen = (0.05 + 0.44 * h) * wide, R = 1 - 0.13 * h;
-          a *= 1 - (1 - ss(R - pen, R + pen, r)) * 0.046 * (1 - 0.35 * lift);
-        }
-        a *= 1 - Math.exp(-Math.max(Math.hypot(x - 0.004, y - 0.018) - 0.975, 0) * 24) * 0.5 * (1 - lift);   // 脚边那一圈
+        for (const q of LAYERS) a *= 1 - q[3] / (1 + Math.exp((1.7 * (Math.hypot(x - q[0] * far, y - q[1] * far) - 1)) / (q[2] * wide)));
         const i = (py * W + px) * 4;
-        d[i] = 52; d[i + 1] = 26; d[i + 2] = 6; d[i + 3] = 255 * cl(1 - a, 0, 0.82) * ss(1.88, 1.5, Math.max(Math.abs(x), Math.abs(y)));
+        d[i] = 24; d[i + 1] = 9; d[i + 2] = 0; d[i + 3] = 255 * (1 - a) * ss(1.88, 1.45, Math.max(Math.abs(x), Math.abs(y)));
       }
       return im;
     }

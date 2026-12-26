@@ -8,11 +8,11 @@
 (function (global) {
   const SIZE = (global.GobanCore && global.GobanCore.SIZE) || 15;
 
-  /** 盘面的亮度(#surface 画出来的,这里照抄一份):虚子收边用暗线还是亮线看它 */
-  const BOARD_LUM = { wood: 178, notebook: 242 };
+  /** 盘面的亮度(#slab 画出来的,这里照抄一份):虚子收边用暗线还是亮线看它 */
+  const BOARD_LUM = { wood: 158, notebook: 242 };
 
   /** Stone radius as a fraction of the grid pitch. THE radius — see paintStone. */
-  const STONE_R = 0.455;
+  const STONE_R = 0.462;
   /** A preview stone is the real stone muted toward neutral grey by this much.
    *  Not made transparent: see paintStone. */
   const GHOST_GREY = "#8a8a8a";
@@ -29,16 +29,16 @@
   ];
 
   const THEMES = {
-    /* 枫木(v12.0):素的木色,深棕的刻线 */
+    /* 枫木(v15.0):真枫木染成蜜色,深棕的细线 */
     wood: {
       style: "stone",
-      boardMid: "#d3ae7f",
-      line: "#5a3816", lineA: 0.66, glint: "rgba(255, 240, 212, 0.26)", star: "#5b3c1a",
+      boardMid: "#c39869",
+      line: "#26160e", lineA: 0.68, glint: "rgba(255, 232, 196, 0.16)", star: "#4a301c",
       lastB: "#ff5c4d",
       lastW: "#ff3b30",
       hint: "rgba(60, 34, 12, 0.85)",
       forbid: "rgba(122, 30, 18, 0.9)",
-      reviewMark: "#b3200f",
+      reviewMark: "#9c1508",
     },
     /* 练习本:米白的方格纸上用铅笔画 —— 黑方是涂实的圆,白方是一笔画成的三角 */
     notebook: {
@@ -99,7 +99,13 @@
     document.querySelectorAll("canvas.seat-stone").forEach((cv) => {
       const px = 72, g = cv.getContext("2d");
       cv.width = cv.height = px;
-      paintStone(g, px / 2, px / 2, 21, cv.classList.contains("b") ? "b" : "w", themeId, { dpr: 2 });
+      const black = cv.classList.contains("b");
+      paintStone(g, px / 2, px / 2, 21, black ? "b" : "w", themeId, { dpr: 2 });
+      if (!black) return;                       // 深桌面上的黑子:上缘亮、下缘暗的一圈细边,不然看不见
+      const e = g.createLinearGradient(20, 14, 50, 58);
+      e.addColorStop(0, "rgba(255,248,238,0.62)"); e.addColorStop(1, "rgba(255,248,238,0.24)");
+      g.strokeStyle = e; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(px / 2, px / 2, 20.6, 0, Math.PI * 2); g.stroke();
     });
     document.querySelectorAll("canvas.theme-swatch").forEach((cv) => {
       const w = 288, h = 176, id = cv.closest("[data-theme]").dataset.theme, th = THEMES[id], g = cv.getContext("2d");
@@ -545,36 +551,30 @@
     return _bare;
   }
 
-  /** 只画线、星、坐标;盘面是底下那一层 #surface(styles.css),这里是透明的 */
+  /** 只画线、星、坐标;盘面是底下那块板 #slab(styles.css),这里是透明的 */
   function paintBare(ctx, o) {
     const { themeId, w, pad, step, dpr } = o;
     const th = THEMES[themeId] || THEMES.wood;
     const end = pad + step * (SIZE - 1);
     const hair = dpr >= 2 ? 1 : inkW(dpr);     // 2 倍屏上盘内线只用 1 个物理像素
-    const edgeW = inkW(dpr >= 2 ? 2 : dpr);
     const rule = (color, alpha, lineW, off) => {
       ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = lineW; ctx.lineCap = "butt";
       ctx.beginPath();
       for (let i = 0; i < SIZE; i++) {
         const p = crisp(pad + i * step, lineW) + off;
-        ctx.moveTo(pad, p); ctx.lineTo(end, p);
-        ctx.moveTo(p, pad); ctx.lineTo(p, end);
+        ctx.moveTo(pad, p); ctx.lineTo(end + lineW, p);           // 多一个线宽:四个角才合得上
+        ctx.moveTo(p, pad); ctx.lineTo(p, end + lineW);
       }
       ctx.stroke(); ctx.globalAlpha = 1;
     };
     const dot = (off, k) => {
-      for (const [r, c] of STARS) { ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step + off, Math.max(2, step * 0.049) * k, 0, Math.PI * 2); ctx.fill(); }
+      for (const [r, c] of STARS) { ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step + off, Math.max(1.8, step * 0.039) * k, 0, Math.PI * 2); ctx.fill(); }
     };
     if (th.glint) {                                           // 刻进木头里的线:暗线旁边一丝亮
       rule(th.glint, 1, hair, hair);
       ctx.fillStyle = th.glint; dot(hair, 1.04);
     }
     rule(th.line, th.lineA, hair, 0);
-    ctx.globalAlpha = Math.min(1, th.lineA + 0.1);
-    ctx.strokeStyle = th.line; ctx.lineWidth = edgeW;
-    const e0 = crisp(pad - 1, edgeW), e1 = crisp(end + 1, edgeW);
-    ctx.strokeRect(e0, e0, e1 - e0, e1 - e0);
-    ctx.globalAlpha = 1;
     ctx.fillStyle = th.star; dot(0, 1);
     if (o.coords) {
       ctx.save();

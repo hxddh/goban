@@ -25,7 +25,7 @@
         .{
             .label = "main",
             .title = "五子棋",
-            .width = 860,
+            .width = 1080,
             .height = 896,
             .min_width = 520,
             .min_height = 520,
