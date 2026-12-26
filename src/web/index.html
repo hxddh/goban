@@ -20,14 +20,22 @@
        Chromium 又是第三套),所以那种参差连闸门都测不到 —— 三个平台画的根本
        不是同一组形状。
        现在几何是我们自己的:统一 24×24 viewBox、stroke 2、圆头圆角、
-       currentColor 跟着按钮的文字色走(四套主题不必各写一份)。
+       currentColor 跟着按钮的文字色走。
        <use> 引用而不是七份内联副本 —— 一个图标一处定义,改一次全改。 -->
   <svg class="icon-defs" aria-hidden="true" focusable="false"><defs>
-    <!-- v1.74:侧栏与翻页退役,只剩「⋯」一个图标按钮 -->
-    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor" stroke="none"/></symbol>
+    <!-- v12.0:顶栏的动作都是图标;几何与样图同一份 -->
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5.5 4 9.5l4 4"/><path d="M4.4 9.5h9.1a4.5 4.5 0 0 1 0 9H10"/></symbol>
+    <symbol id="i-hint" viewBox="0 0 24 24"><path d="M9.4 17.2h5.2M10.2 20h3.6"/><path d="M12 3.8a5.7 5.7 0 0 0-3.4 10.3c.5.4.8.9.8 1.5h5.2c0-.6.3-1.1.8-1.5A5.7 5.7 0 0 0 12 3.8Z"/></symbol>
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.5" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></symbol>
+    <symbol id="i-nums" viewBox="0 0 24 24"><path d="M9.5 4.5 7.5 19.5M16.5 4.5l-2 15M5 9.5h15M4 14.5h15"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 14.5V4M8.5 7.2 12 3.8l3.5 3.4"/><path d="M8 10.5H6.5v9h11v-9H16"/></symbol>
   </defs></svg>
 
   <div id="app">
+    <!-- v12.0:盘面。窗口就是棋盘 —— 这一层铺满窗口,棋盘画布透明,只画线和子 -->
+    <div id="surface" aria-hidden="true"></div>
     <header class="chrome">
       <!-- v2.0:顶栏左边是两个座位 —— 轮到谁,谁的座位亮;电脑想的时候,它的座位里三个点在动;
            下完了,赢的一方写「胜」。状态那句话与「你执黑 · 普通」不再显示,只留给读屏(下面两个 sr-only) -->
@@ -44,10 +52,14 @@
       <span class="num" id="clock" hidden>00:00</span>
       <span class="spacer"></span>
       <div class="chrome-actions">
-        <button type="button" class="tool-btn" id="undo" disabled title="悔棋 (Z)" data-i18n="btn.undo" data-i18n-title="btn.undo.title">悔棋</button>
-        <button type="button" class="tool-btn" id="btn-hint" title="提示一手 (H)" data-i18n="btn.hint" data-i18n-title="btn.hint.title">提示</button>
-        <button type="button" class="tool-btn" id="btn-new" title="新局 (N)" aria-haspopup="dialog" aria-expanded="false" data-i18n="btn.new" data-i18n-title="btn.new.title">新局</button>
-        <button type="button" class="icon-btn" id="more-btn" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" data-i18n-title="btn.more" data-i18n-aria="btn.more"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-more"/></svg><span class="badge more-badge" id="more-badge" hidden></span></button>
+        <div class="cap cap-play">
+          <button type="button" class="icon-btn" id="undo" disabled title="悔棋 (Z)" aria-label="悔棋" data-i18n-aria="btn.undo" data-i18n-title="btn.undo.title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-undo"/></svg></button>
+          <button type="button" class="icon-btn" id="btn-hint" title="提示一手 (H)" aria-label="提示" data-i18n-aria="btn.hint" data-i18n-title="btn.hint.title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-hint"/></svg></button>
+        </div>
+        <div class="cap cap-app">
+          <button type="button" class="icon-btn" id="btn-new" title="新局 (N)" aria-label="新局" aria-haspopup="dialog" aria-expanded="false" data-i18n-aria="btn.new" data-i18n-title="btn.new.title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-new"/></svg></button>
+          <button type="button" class="icon-btn" id="more-btn" title="更多" aria-label="更多" aria-haspopup="menu" aria-expanded="false" data-i18n-title="btn.more" data-i18n-aria="btn.more"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-more"/></svg><span class="badge more-badge" id="more-badge" hidden></span></button>
+        </div>
       </div>
     </header>
 
@@ -56,7 +68,6 @@
          窄窗口放在棋盘下方。侧栏整个退役。 -->
     <div class="stage" id="stage">
       <div id="board-wrap">
-        <canvas id="board-front" width="1024" height="24" aria-hidden="true"></canvas>
         <!-- v1.63:棋盘可聚焦。方向键移动交叉点、Enter 落子、Esc 离开;下面的 live
              region 播报坐标、占用与禁手原因 —— 此前 AX 树里棋盘只是一张图。 -->
         <canvas id="board" width="900" height="900" tabindex="0" role="application" aria-label="棋盘" data-i18n-aria="aria.board" aria-describedby="board-announce"></canvas>
@@ -70,10 +81,6 @@
       </div>
       <div class="timeline" id="timeline-row">
         <input type="range" id="timeline" min="0" max="0" value="0" step="1" aria-label="手数" data-i18n-aria="aria.timeline" />
-        <!-- v1.74:复盘时,时间线就是局势曲线 —— 同一行长高,失着是线上的红点,点哪儿跳到哪一手 -->
-        <canvas id="review-curve" class="review-curve" role="img"
-                aria-label="评分曲线，逐手优劣；具体失着见下方" data-i18n-aria="aria.reviewCurve"
-                title="点击或拖动跳到对应手" data-i18n-title="review.curve.title"></canvas>
         <span class="timeline-pos num" id="replay-pos">0 / 0</span>
       </div>
     </div>
@@ -86,7 +93,7 @@
       <section class="end-card" id="end-card" hidden aria-live="polite">
         <div class="end-card-head">
           <strong id="end-card-title"></strong>
-          <button type="button" class="text-link end-card-x" id="end-card-close" aria-label="收起" data-i18n-aria="endcard.close" title="收起" data-i18n-title="endcard.close">×</button>
+          <button type="button" class="icon-btn end-card-x" id="end-card-close" aria-label="收起" data-i18n-aria="endcard.close" title="收起" data-i18n-title="endcard.close"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
         </div>
         <div id="end-card-body" class="end-card-body"></div>
         <div class="muted end-card-time" id="end-card-time"></div>
@@ -104,12 +111,16 @@
         <button type="button" class="text-link" id="retry-back" data-i18n="retry.backBtn">回到原局</button>
       </div>
       <section class="review-side" id="review-side" hidden aria-label="复盘面板" data-i18n-aria="review.side.aria">
+        <!-- 头写在顶栏的位置上:名字居中,三个动作在右 -->
         <div class="review-side-head">
           <span class="side-h" data-i18n="review.side.title">复盘</span>
-          <span class="spacer"></span>
-          <button type="button" class="text-link" id="review-nums" aria-pressed="false" title="显示或隐藏手数 (M)" data-i18n="review.side.nums" data-i18n-title="review.nums.title">手数</button>
-          <button type="button" class="text-link" id="review-export" title="导出带评注 SGF" data-i18n="review.side.export" data-i18n-title="review.exportSgf">导出</button>
-          <button type="button" class="text-link" id="review-side-close" data-i18n="dlg.close">关闭</button>
+          <div class="review-tools">
+            <div class="cap">
+              <button type="button" class="icon-btn" id="review-nums" aria-pressed="false" title="显示或隐藏手数 (M)" aria-label="手数" data-i18n-aria="review.side.nums" data-i18n-title="review.nums.title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-nums"/></svg></button>
+              <button type="button" class="icon-btn" id="review-export" title="导出带评注 SGF" aria-label="导出" data-i18n-aria="review.side.export" data-i18n-title="review.exportSgf"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-export"/></svg></button>
+            </div>
+            <div class="cap"><button type="button" class="icon-btn" id="review-side-close" title="关闭" aria-label="关闭" data-i18n-title="dlg.close" data-i18n-aria="dlg.close"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button></div>
+          </div>
         </div>
         <div class="review-sub">
           <span class="review-stat muted" id="review-stat"></span>
@@ -119,6 +130,10 @@
         <p class="review-hint" id="review-renju-note" hidden data-i18n="review.renjuNote">禁手档：胜负、更好的一手和优劣曲线都按禁手规则算</p>
         <div class="review-chips" id="review-side-chips"></div>
         <div class="review-explain" id="review-side-explain"></div>
+        <!-- v1.74:局势曲线。失着是线上的红点,点哪儿跳到哪一手 -->
+        <canvas id="review-curve" class="review-curve" role="img"
+                aria-label="评分曲线，逐手优劣；具体失着见下方" data-i18n-aria="aria.reviewCurve"
+                title="点击或拖动跳到对应手" data-i18n-title="review.curve.title"></canvas>
         <div class="review-side-actions" id="review-side-actions" hidden>
           <!-- v2.0:「重下」只有一个名字 —— 终局卡、复盘卡、重下线下完,一律「从第 N 手重下」;「练这一手」退役 -->
           <button type="button" class="tool-btn primary" id="review-side-retry"></button>
@@ -162,7 +177,7 @@
           <button type="button" class="tool-btn primary" id="practice-next" hidden data-i18n="practice.next">下一题</button>
         </div>
         <div class="practice-foot-row">
-          <button type="button" class="text-link" id="practice-close" data-i18n="practice.back">回到对局</button>
+          <button type="button" class="icon-btn" id="practice-close" title="回到对局" aria-label="回到对局" data-i18n-title="practice.back" data-i18n-aria="practice.back"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-close"/></svg></button>
         </div>
       </section>
     </div>
@@ -243,12 +258,10 @@
     <div class="modal-bg" id="settings-modal" role="dialog" aria-modal="true" aria-label="设置" data-i18n-aria="settings.title">
       <div class="modal">
         <h3 data-i18n="settings.title">设置</h3>
-        <!-- v6:四块小棋盘,名字写在下面。换主题时棋盘就在左边,看得见 -->
+        <!-- v12.0:两块小棋盘,和盘上同一个画家画的 -->
         <div class="theme-row" id="theme-seg" role="group" aria-label="主题" data-i18n-aria="aria.theme">
-          <button type="button" data-theme="wood" class="active" title="木盘" data-i18n="theme.wood" data-i18n-title="theme.wood.title">木盘</button>
-          <button type="button" data-theme="night" title="夜盘" data-i18n="theme.night" data-i18n-title="theme.night.title">夜盘</button>
-          <button type="button" data-theme="day" title="日间" data-i18n="theme.day" data-i18n-title="theme.day.title">日间</button>
-          <button type="button" data-theme="notebook" title="练习本" data-i18n="theme.notebook" data-i18n-title="theme.notebook.title">练习本</button>
+          <button type="button" data-theme="wood" class="active" title="枫木" data-i18n-title="theme.wood.title"><canvas class="theme-swatch" width="288" height="176" aria-hidden="true"></canvas><span data-i18n="theme.wood">枫木</span></button>
+          <button type="button" data-theme="notebook" title="练习本" data-i18n-title="theme.notebook.title"><canvas class="theme-swatch" width="288" height="176" aria-hidden="true"></canvas><span data-i18n="theme.notebook">练习本</span></button>
         </div>
         <div class="setting-list">
             <div class="setting-row">

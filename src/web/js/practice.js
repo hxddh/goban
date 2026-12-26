@@ -1472,7 +1472,7 @@
         continue;
       }
       g.beginPath();
-      g.arc(x, y, step * 0.2, 0, Math.PI * 2);
+      g.arc(x, y, step * (m.label ? 0.36 : 0.2), 0, Math.PI * 2);
       g.fillStyle = m.color;
       g.fill();
       // 答案点带坐标标号,不只靠颜色(红/绿)分辨

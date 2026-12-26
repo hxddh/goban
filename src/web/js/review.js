@@ -455,8 +455,6 @@
     const adv = data.adv;
     const n = adv.length;
     const pad = 4;
-    // v6:局势画成两块地 —— 黑占优的一段是墨,白占优的一段是贝白,以零线为界;左端一黑一白两颗小子
-    // 说明哪边是谁。此前是一根黄线加 10px 的「黑优 / 白优」,线太细、字太小。
     const x0 = pad + 16;
     const w = Math.max(1, cssW - x0 - pad);
     const h = cssH - pad * 2;
@@ -465,37 +463,31 @@
     const y = (v) => pad + (1 - (v + 1) / 2) * h; // +1 top (black), −1 bottom (white)
     const css = getComputedStyle(document.documentElement);
     const token = (name) => css.getPropertyValue(name).trim();
-    const bad = token("--bad"), muted = token("--muted"), table = token("--bg"), ink = token("--text");
+    const bad = token("--red"), muted = token("--muted"), table = "#fff", ink = token("--text");
     const mid = y(0), viewIndex = deps.getViewIndex();
     const trace = () => {
       g.moveTo(x(0), y(adv[0]));
       for (let i = 1; i < n; i++) g.lineTo(x(i), y(adv[i]));
     };
-    for (const [top, height, color] of [[0, mid, "#0d0f0f"], [mid, cssH - mid, "#f4f1e8"]]) {
-      g.save();
-      g.beginPath(); g.rect(x0, top, w, height); g.clip();
-      g.beginPath(); trace(); g.lineTo(x(n - 1), mid); g.lineTo(x(0), mid); g.closePath();
-      g.fillStyle = color; g.fill();
-      g.restore();
-    }
-    // 轮廓一根细线:深色桌面上的墨、浅色桌面上的白都要看得出边
-    g.strokeStyle = muted; g.lineWidth = 1; g.lineJoin = "round";
-    g.beginPath(); trace(); g.stroke();
+    // v12.0:一根细线,线与零线之间一片淡墨;左端一黑一白两颗小子说明哪边是谁
+    g.beginPath(); trace(); g.lineTo(x(n - 1), mid); g.lineTo(x(0), mid); g.closePath();
+    g.globalAlpha = 0.09; g.fillStyle = ink; g.fill();
     // 零线落在整行物理像素上,否则是两行半调
     const snap = Math.round(mid * dpr) / dpr + 0.5 / dpr;
-    g.globalAlpha = 0.5; g.lineWidth = 1 / dpr;
+    g.globalAlpha = 0.28; g.strokeStyle = ink; g.lineWidth = 1 / dpr;
     g.beginPath(); g.moveTo(x0, snap); g.lineTo(x0 + w, snap); g.stroke();
-    g.globalAlpha = 1;
-    for (const [cy, fill] of [[mid - h / 4, "#0d0f0f"], [mid + h / 4, "#f4f1e8"]]) {
+    g.globalAlpha = 1; g.lineWidth = 1.5; g.lineJoin = g.lineCap = "round";
+    g.beginPath(); trace(); g.stroke();
+    for (const [cy, fill] of [[mid - h / 4, "#1d1d1f"], [mid + h / 4, "#fdfcf9"]]) {
       g.beginPath(); g.arc(pad + 4, cy, 4, 0, Math.PI * 2);
       g.fillStyle = fill; g.fill(); g.strokeStyle = muted; g.lineWidth = 0.75; g.stroke();
     }
     // 正在看的那一手
     if (viewIndex >= 0 && viewIndex < n) {
-      g.strokeStyle = ink; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(x(viewIndex), 0); g.lineTo(x(viewIndex), cssH); g.stroke();
+      g.strokeStyle = ink; g.lineWidth = 1; g.globalAlpha = 0.45;
+      g.beginPath(); g.moveTo(x(viewIndex), 0); g.lineTo(x(viewIndex), cssH); g.stroke(); g.globalAlpha = 1;
     }
-    // 失着:站得住的实心,只是波动的空心。朱点外留一圈桌面色,压在黑地白地上都立得住
+    // 失着:站得住的实心,只是波动的空心。朱点外留一圈白
     for (const b of data.blunders.slice().sort((a, c) => theirs(c) - theirs(a))) {
       const soft = b.tier === "soft";
       if (theirs(b)) {
