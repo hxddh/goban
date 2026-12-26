@@ -1704,6 +1704,79 @@
   }
 
   /**
+   * v13.0:输掉的一方最后一次还守得住,是在哪一手。
+   *
+   * 从终局往回走,在输方每一手**之前**的局面上让引擎替两边接着下:还会输,就再往前退;守住了,再换
+   * 极限档下一遍确认。此前按分差挑,挑出来的点四成五已经救不回来(REVIEW-v13.0),「重下」等于重输一遍。
+   *
+   * 返回 { ply, best, why, at }:
+   *   ply   那一手(0 = 时限之内没找到:是一步步被压过去的)
+   *   best  当时引擎会下的那一手
+   *   why   对手靠什么:five / open4 / vcf / fork / vct / ""(没有现成的杀,是主动权丢了)
+   *   at    对手的那一点;说不出时是对局里他实际的应手
+   * 每手限时而不是限节点:连杀搜索不计节点,限节点时最长要 18 秒。
+   */
+  const TURN_MS = 60, TURN_CHECK_MS = 150, TURN_SPAN = 20, TURN_MAX_MS = 7500, TURN_BEHIND = 1800;
+  function turningPoint(moves, loser, opts) {
+    const renju = !!(opts && opts.renju), foe = Core.opp(loser);
+    const until = nowMs() + TURN_MAX_MS;
+    // 一方已经算出连杀就算他赢,不必下完
+    const play = (n, timeMs, difficulty) => {
+      const b = Core.boardAfter(moves, n), line = [];
+      for (let k = n; k < n + TURN_SPAN && k < N; k++) {
+        if (nowMs() > until + 1000) return { winner: foe, line: line }; // 来不及了:没试完的不算守得住
+        const side = k % 2 ? "w" : "b";
+        const m = aiMove({ board: b, side: side, difficulty: difficulty, renju: renju, timeMs: timeMs, vary: false });
+        if (!m || b[m.r][m.c]) return { winner: null, line: line };
+        b[m.r][m.c] = side; line.push({ r: m.r, c: m.c });
+        if (Core.findWinRule(b, m.r, m.c, side, renju)) return { winner: side, line: line };
+        if (/^(vcf|vct)$/.test(lastStage)) return { winner: side, line: line };
+      }
+      // 没分出胜负:接下来已经明显落后,也不算守住
+      if (searchScore(b, loser, { renju: renju, toMove: (n + line.length) % 2 ? "w" : "b", nodeBudget: 6000 }) < -TURN_BEHIND) return { winner: foe, line: line };
+      return { winner: null, line: line };
+    };
+    const out = { ply: 0, best: null, why: "", at: null };
+    let maybe = null;
+    for (let i = moves.length; i > 0; i--) {
+      if (((i - 1) % 2 ? "w" : "b") !== loser) continue;
+      if (nowMs() > until) break;
+      const pre = Core.boardAfter(moves, i - 1), did = moves[i - 1];
+      if (searchScore(pre, loser, { renju: renju, toMove: loser, nodeBudget: 8000 }) <= -EVAL_WIN) continue;
+      // 放着自己的五不下、对手要成五没去挡:错得明明白白,不拿粗筛去判
+      const d0 = diagnosePosition(pre, loser, { renju: renju, vctBudget: 1 });
+      if (d0.ownFive) {
+        if (Core.findWinRule(Core.boardAfter(moves, i), did.r, did.c, loser, renju)) continue;
+        out.ply = i; out.best = d0.ownFive;
+        break;
+      }
+      // 漏挡的不推演:推演按时间算,机器忙的时候会时对时错。上面已经排除了挡住也必输的
+      if (d0.oppFives.length === 1 && (d0.oppFives[0].r !== did.r || d0.oppFives[0].c !== did.c)) {
+        out.ply = i; out.best = d0.oppFives[0];
+        break;
+      }
+      const first = play(i - 1, TURN_MS, "hard");
+      if (first.winner === foe) continue;
+      const held = play(i - 1, TURN_CHECK_MS, "extreme"), sure = held.winner !== foe && held.line.length > 0;
+      const mine = (sure ? held : first).line[0];
+      if (!mine || (mine.r === did.r && mine.c === did.c)) continue; // 引擎也这么下:错不在这一手
+      if (!sure) { if (!maybe) maybe = { ply: i, best: mine }; continue; }
+      out.ply = i; out.best = mine;
+      break;
+    }
+    // 没有一处经得起第二遍:退而取离终局最近的那一处
+    if (!out.ply && maybe) Object.assign(out, maybe);
+    if (!out.ply) return out;
+    const after = Core.boardAfter(moves, out.ply);
+    const d = diagnosePosition(after, foe, { renju: renju, vctBudget: 20000 });
+    const deep = d.ownFive || d.ownOpenFour || d.ownFork || d.ownVcf || d.ownVct ? null : findVCT(after, foe, 12, renju, 600000);
+    const facts = [["five", d.ownFive], ["open4", d.ownOpenFour], ["vcf", d.ownVcf], ["fork", d.ownFork], ["vct", d.ownVct || deep]];
+    const hit = facts.find((f) => f[1]);
+    if (hit) { out.why = hit[0]; out.at = hit[1]; } else out.at = moves[out.ply] ? { r: moves[out.ply].r, c: moves[out.ply].c } : null;
+    return out;
+  }
+
+  /**
    * v4.0:对当前局面提取确定性的五子棋战术事实(供复盘用五子棋语言解释失着,不编造):
    *   ownFive      己方一步成五点
    *   oppFives     对手一步成五点列表
@@ -1855,6 +1928,7 @@
     evaluateBoard,
     searchScore,
     reviewSweep,
+    turningPoint,
     diagnosePosition,
     evalPosition,
     swap2Add2,

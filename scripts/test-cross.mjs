@@ -2351,7 +2351,6 @@ if (runShard(2)) {
   await page.waitForTimeout(600);
   await page.evaluate(() => { const x = document.getElementById("sgf-review"); if (x && !x.disabled) x.click(); });
   await page.waitForTimeout(900);
-  await page.evaluate(() => { const m = document.querySelector("#review-side-chips [data-more]"); if (m) m.click(); });
   await page.waitForTimeout(150);
   const nums = await page.evaluate(() => [...document.querySelectorAll("#review-side-chips .review-chip[data-i]")]
     .map((x) => Number(x.dataset.i)).filter(Boolean));

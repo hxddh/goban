@@ -204,6 +204,9 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.close();
 }
 
+/** v13.0:终局后要几秒找决定胜负的那一手,找到之前终局卡只说「正在找」 */
+const sought = (page) => page.waitForFunction(() => { const d = window.GobanReview.getData(); return d && !d.seeking && (d.turning || d.deepened || d.deepening); }, null, { timeout: 25000 });
+
 // ---- S3. 复盘只有侧栏一个面(B):局势波动默认折叠、头上的数只数站得住的 ----
 {
   const page = await newPage();
@@ -225,18 +228,18 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
     const firm = d.blunders.filter((b) => b.tier !== "soft").map((b) => b.i);
     const firmB = d.blunders.filter((b) => b.tier !== "soft" && b.color === "b").length;
     const firmW = d.blunders.filter((b) => b.tier !== "soft" && b.color === "w").length;
-    const more = document.querySelector("#review-side-chips [data-more]");
-    return { chips, soft, firm, firmB, firmW, more: more ? more.textContent : null, stat: document.getElementById("review-stat").textContent,
+    return { chips, soft, firm, firmB, firmW, stat: document.getElementById("review-stat").textContent,
              modals: document.querySelectorAll("#review-modal").length };
   });
-  await page.evaluate(() => { const m = document.querySelector("#review-side-chips [data-more]"); if (m) m.click(); });
   await page.waitForTimeout(100);
-  const expanded = await page.evaluate(() => [...document.querySelectorAll("#review-side-chips .review-chip[data-i]")].map((c) => Number(c.dataset.i)));
-  report("S3 复盘面板:局势波动默认折叠成一枚「+N」、展开才列;头上只数可证明 / 引擎比较",
-    st.modals === 0 && st.soft.length >= 1 && st.soft.every((i) => !st.chips.includes(i)) && st.firm.every((i) => st.chips.includes(i))
-      && !!st.more && st.more.includes(String(st.soft.length)) && st.soft.every((i) => expanded.includes(i))
+  const spots = await page.evaluate(() => { const c = document.getElementById("review-curve").getBoundingClientRect();
+    return [...document.querySelectorAll("#review-side-chips .review-chip")].map((e) => { const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      const top = document.elementFromPoint(x, y); return { w: r.width, inside: x > c.left && x < c.right && y > c.top - 1 && y < c.bottom + 1, hit: !!top && top.classList.contains("review-chip"), name: e.getAttribute("aria-label") || "" }; }); });
+  report("S3 复盘面板:每一处失着都是曲线上的一个点,按得到、读得出;头上只数可证明 / 引擎比较",
+    st.modals === 0 && st.soft.length >= 1 && [...st.soft, ...st.firm].every((i) => st.chips.includes(i)) && spots.length >= 1
+      && spots.every((s) => s.inside && s.hit && s.w >= 20 && /第 \d+ 手/.test(s.name)) // v13.0:没有另一排芯片
       && st.stat.replace(/\D+/g, " ").trim() === String(st.firmB), // v11.0:人机局只数自己(执黑)的
-    JSON.stringify({ st, expanded, errs: page.__errors }));
+    JSON.stringify({ st, spots, errs: page.__errors }));
   await page.close();
 }
 
@@ -305,7 +308,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       const probe = document.createElement("i"); probe.style.color = "var(--bad)"; document.body.appendChild(probe);
       const L = (c) => { const f = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
       const chroma = (c) => Math.max(...c) - Math.min(...c);
-      const btn = (getComputedStyle(document.getElementById("settings-close")).backgroundImage.match(/rgb\([^)]*\)/) || ["rgb(255, 0, 0)"])[0].match(/\d+/g).map(Number), table = css(document.body, "backgroundColor"), bad = css(probe, "color");
+      const btn = css(document.getElementById("settings-close"), "backgroundColor"), table = css(document.body, "backgroundColor"), bad = css(probe, "color");
       probe.remove();
       const a = L(btn), b = L(table);
       return { btn: chroma(btn), bad: chroma(bad), ratio: Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10 };
@@ -776,6 +779,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.waitForTimeout(400);
   const over = await page.evaluate(() => !document.getElementById("end-card").hidden);
   const endCount = await count();
+  await sought(page);
   const b10 = await page.evaluate(() => { const k = document.querySelector("#end-card .endcard-key");
     return { text: k ? k.textContent : "", wrap: k ? getComputedStyle(k).textWrap || "" : "" }; });
   const overlap = await page.evaluate(() => { const a = document.getElementById("board-wrap").getBoundingClientRect();
@@ -1013,6 +1017,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.waitForTimeout(500);
   const end = await seats();
   const labels = {};
+  await sought(page);
   labels.end = await page.evaluate(() => document.getElementById("end-card-retry").textContent.trim());
   await page.evaluate(() => document.getElementById("end-card-review").click()); await page.waitForTimeout(900);
   labels.review = await page.evaluate(() => document.getElementById("review-side-retry").textContent.trim());
@@ -1103,7 +1108,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
       const r = e.getBoundingClientRect();
       const cs = getComputedStyle(e);
       if (r.width < 2 || r.height < 2 || cs.visibility === "hidden" || e.offsetParent === null || +cs.opacity === 0) continue;
-      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: parseFloat(cs.fontSize) >= 17 });
+      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: parseFloat(cs.fontSize) >= 17 || !!e.closest(".practice-task") }); // 练习的题目每天不同,长短不该左右这条
     }
     return out;
   });
@@ -1162,7 +1167,7 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   // 边框一律走 --hair,不再有写死的 1px 实线;卡片那一块也是
   const solid1 = [...css.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*1px solid[^;]*;/g)].map((m) => m[0]);
   // v12.0:宽窗口里三种卡片是同一张卡片:18px 圆角、18 × 16 内边距、同一档影子、没有框
-  const cardHair = Object.values(cards).every((v) => /^18px \| 18px 16px \| .+ \| 0px \| rgb\(253, 253, 254\)$/.test(v));
+  const cardHair = Object.values(cards).every((v) => /^18px \| 18px 16px \| .+ \| 0px \| rgb\(252, 247, 238\)$/.test(v));
   const cardStyles = new Set(Object.values(cards));
   const ok =
     Object.values(screens).every((x) => x.small.length === 0 && x.bold.length === 0 && x.combos.length <= 6 && x.heavy <= 50 && x.titles <= 1) &&
@@ -1632,7 +1637,6 @@ async function newGame(page) { await setup(page, {}); await page.waitForTimeout(
   await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(600);
   out.daily = await page.evaluate(() => [document.getElementById("practice-source").textContent, document.getElementById("practice-task").textContent]);
   await page.evaluate(() => document.getElementById("practice-source-open").click()); await page.waitForTimeout(4500);
-  await page.evaluate(() => { const m = document.querySelector("#review-side-chips [data-more]"); if (m) m.click(); }); await page.waitForTimeout(150);
   out.chips = await page.evaluate(() => [...document.querySelectorAll("#review-side-chips .review-chip[data-i]")].map((c) => [Number(c.dataset.i), c.classList.contains("theirs")]));
   out.stat = await page.evaluate(() => document.getElementById("review-stat").textContent);
   const ok = Object.values(out.boot).every((l) => l.length === 1)

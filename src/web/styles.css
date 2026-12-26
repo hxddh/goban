@@ -8,9 +8,12 @@
  * 颜色只许写在这里:
  *   边    --bg   --ink 系(--text --muted)
  *   盘面  --surface --surface-edge
- *   面    --panel(浮在盘面上的卡片、菜单)  --glass(按钮的胶囊)
+ *   面    --panel(浮在盘面上的卡片、菜单)  --glass(还需要一块底的按钮)  --pri(主按钮)
+ *         都随盘面带一点色:枫木是暖白和深褐的墨,练习本是纸白和铅笔的蓝灰(v13.0)
  *   朱    --red(实心)--bad(字)          朱是唯一的彩色:最后一手、失着
  * 主按钮是墨,不是彩色。棋盘上没有纹理和条纹。
+ *
+ * v13.0:下棋时盘面上没有别的「东西」—— 双方、图标直接写在盘面上,不垫底。一处只有一个实心按钮,其余是字。
  */
 
 :root, [data-theme="wood"] {
@@ -22,6 +25,7 @@
   --radius-surface: 16px;
   --rule: transparent;
   --muted: #5d5851; --on-surface: #4a3114;
+  --panel: #fcf7ee; --glass: #fffaf2; --pri: #2b241d;
   --cast: 70,48,20;
 }
 [data-theme="notebook"] {
@@ -32,16 +36,14 @@
     0 0 0 .5px rgba(84,70,44,.16), 0 2.5px 0 -.5px #efebe1, 0 3px 0 -.5px #cfc9bc, 0 5px 0 -1px #ebe6db, 0 5.5px 0 -1px #c8c1b3, 0 8px 22px rgba(72,60,36,.14);
   --radius-surface: 12px;
   --rule: rgba(104,136,184,.22);
-  --muted: #5c5954; --on-surface: #4b5263;
+  --muted: #5c5954; --on-surface: #434a5b;
+  --panel: #fdfbf6; --glass: #fffefb; --pri: #2c3242;
   --cast: 62,54,40;
 }
 
 :root {
-  --text: #1d1d1f; --panel: #fdfdfe; --panel-border: rgba(var(--cast),.10);
-  --glass: linear-gradient(#fff, #fbf9f6);
-  --pri: linear-gradient(#333336, #1c1c1e); --pri-fg: #fff;
-  --seg: rgba(118,118,128,.13); --seg-on: #fff; --seg-fg: #1d1d1f;
-  --hover: rgba(118,118,128,.11); --card-border: rgba(60,54,44,.18); --line: rgba(60,60,67,.14);
+  --text: #1d1d1f; --pri-fg: #fffaf2;
+  --seg-on: #fffefc; --seg-fg: #1d1d1f;
   --accent: #1d1d1f; --red: #d9301f; --bad: #b8281a; --good: #1f6e3d; --on: #34a853;
 
   /* 字:一种字体。一屏不超过六种字号字重(闸门 S19) */
@@ -61,10 +63,10 @@
 }
 :root, [data-theme] {
   /* 用到各主题自己的 --cast,所以跟着 [data-theme] 重新算一遍 */
+  --seg: rgba(var(--cast),.10); --hover: rgba(var(--cast),.08); --line: rgba(var(--cast),.13);
   --shadow-0: 0 0 0 .5px rgba(0,0,0,.05), 0 1px 4px rgba(0,0,0,.12);
-  --shadow-ink: inset 0 .5px 0 rgba(255,255,255,.28), 0 1px 3px rgba(0,0,0,.22);
-  --shadow-1: inset 0 0 0 .5px #fff, 0 0 0 .5px rgba(var(--cast),.10), 0 1px 2px rgba(var(--cast),.06), 0 3px 10px rgba(var(--cast),.09);
-  --shadow-2: 0 0 0 .5px rgba(var(--cast),.10), 0 2px 6px rgba(var(--cast),.08), 0 18px 50px rgba(var(--cast),.24);
+  --shadow-1: 0 0 0 .5px rgba(var(--cast),.20), 0 1px 2px rgba(var(--cast),.05);
+  --shadow-2: 0 0 0 .5px rgba(var(--cast),.14), 0 10px 34px rgba(var(--cast),.16);
 }
 @media (min-resolution: 2dppx) { :root { --hair: .5px; } }
 /* 小窗口:留白还给棋盘 */
@@ -101,12 +103,9 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 
-/* ---- 按钮:白的胶囊,主按钮是一块墨 ---- */
-.tool-btn, .cap {
-  height: var(--btn-h); border: 0; border-radius: 999px;
-  background: var(--glass); box-shadow: var(--shadow-1);
-}
+/* ---- 按钮:主按钮是一块墨;次要的垫一层浅底,在结果、复盘里只是字 ---- */
 .tool-btn {
+  height: var(--btn-h); border: 0; border-radius: 999px; background: var(--glass); box-shadow: var(--shadow-1);
   padding: 0 15px; font-weight: 500; line-height: var(--lh-tight); white-space: nowrap; cursor: pointer;
   transition: filter var(--dur-ui) var(--ease), opacity var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease);
 }
@@ -114,12 +113,14 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
 .tool-btn:active, .icon-btn:active { transform: translateY(1px); }
 .tool-btn:disabled, .icon-btn:disabled { opacity: .35; cursor: default; transform: none; }
 .tool-btn.busy:not(:disabled), .icon-btn.busy:not(:disabled) { opacity: .55; }
-.tool-btn.primary { background: var(--pri); color: var(--pri-fg); font-weight: 600; box-shadow: var(--shadow-ink); }
+.tool-btn.primary { background: var(--pri); color: var(--pri-fg); font-weight: 600; box-shadow: none; }
 .tool-btn.primary:hover { filter: brightness(1.18); }
-.cap { display: inline-flex; align-items: center; flex: none; }
+:is(.end-card-actions, .review-side-actions, .practice-actions) .tool-btn:not(.primary) { padding: 0 11px; background: none; box-shadow: none; }
+:is(.end-card-actions, .review-side-actions, .practice-actions) .tool-btn:not(.primary):hover { background: var(--hover); filter: none; }
+.cap { display: inline-flex; align-items: center; flex: none; height: var(--btn-h); }
 .icon-btn {
   position: relative; display: grid; place-items: center; width: 36px; height: var(--btn-h); padding: 0;
-  border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  border: 0; border-radius: 999px; background: transparent; color: var(--text); cursor: pointer;
   transition: background var(--dur-ui) var(--ease), opacity var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease);
 }
 .icon-btn:hover:not(:disabled), .icon-btn[aria-expanded="true"], .icon-btn[aria-pressed="true"] { background: var(--seg); }
@@ -149,7 +150,7 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
   display: flex; align-items: center; padding: 0 12px 0 calc(var(--inset-left, 0px) + 16px);
 }
 .chrome-label { font-size: var(--fs-name); font-weight: 600; }
-.chrome-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.chrome-actions { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
 .badge {
   min-width: 18px; padding: 1px 5px; border-radius: 999px; text-align: center;
   background: var(--red); color: #fff;
@@ -159,15 +160,14 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
 
 .seats {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  display: inline-flex; align-items: center; height: var(--ctl-h); padding: 3px; border-radius: 999px;
-  background: var(--glass); box-shadow: var(--shadow-1);
+  display: inline-flex; align-items: center; height: var(--ctl-h); padding: 3px;
 }
 .seat {
-  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 14px 0 9px; border-radius: 999px;
+  position: relative; display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px 0 9px;
   color: var(--muted); font-weight: 500; white-space: nowrap;
-  transition: color var(--dur-ui) var(--ease), background var(--dur-ui) var(--ease);
+  transition: color var(--dur-ui) var(--ease);
 }
-.seat.on { color: var(--text); background: rgba(29,29,31,.065); } /* 轮到谁,谁的那一格亮 */
+.seat.on { color: var(--text); font-weight: 600; } /* 轮到谁,谁的名字深 */
 .seat-stone { width: 36px; height: 36px; margin: -9px; flex: none; } /* 画的是盘上那种子;四周留给影子 */
 .seat-tag { font-weight: 600; }
 .seat-sub { position: absolute; left: 31px; right: 14px; bottom: 2px; height: 3px; display: grid; place-items: center; overflow: hidden; }
@@ -213,6 +213,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
   width: 10px; height: 10px; margin-top: -4px; border-radius: 50%; background: currentColor;
 }
 .timeline-pos { font-size: var(--fs-micro); line-height: 1; text-align: right; }
+.review-line { position: relative; min-width: 0; }
 .review-curve { height: 50px; cursor: ew-resize; touch-action: none; }
 
 /* ---- 坞:复盘是棋盘下面的一条;结果、练习写在顶栏那一行;三句小话在顶栏左边 ---- */
@@ -222,7 +223,9 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .end-card-head strong, .rs-head, .popover-h, .modal h3 { font-size: var(--fs-title); font-weight: 600; line-height: 1.4; color: var(--text); text-wrap: pretty; }
 .end-card-time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .end-card-time:empty { display: none; }
-.end-card-actions, .practice-actions { display: flex; gap: 8px; }
+.end-card-actions, .practice-actions, .review-side-actions { display: flex; gap: 2px; }
+:is(.end-card-actions, .practice-actions, .review-side-actions) .primary { margin-left: 8px; }
+.end-card-body, .rs-lines { text-wrap: pretty; }
 .end-card-actions .tool-btn[hidden] + .tool-btn { margin-left: 0; }
 .welcome-bar, .retry-bar, .continue-btn { position: fixed; }
 .welcome-bar, .retry-bar { display: flex; align-items: center; gap: 4px 10px; color: var(--muted); white-space: nowrap; }
@@ -233,23 +236,19 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 
 .review-side-head { position: fixed; inset: 0 0 auto; height: var(--chrome-h); display: grid; place-items: center; pointer-events: none; }
 .side-h { font-size: var(--fs-name); font-weight: 600; }
-.review-tools { position: absolute; right: 12px; display: flex; gap: 8px; pointer-events: auto; }
+.review-tools { position: absolute; right: 12px; display: flex; gap: 2px; pointer-events: auto; }
 .review-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-micro); }
 .review-stat { font-variant-numeric: tabular-nums; }
 .review-opening { white-space: nowrap; }
 .review-hint { margin: 0; color: var(--muted); font-size: var(--fs-micro); }
-.review-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.review-chip { /* 实心 = 正在看;浅底 = 站得住的失着;虚线 = 只是波动 */
-  min-width: 34px; height: 26px; padding: 0 9px; border: var(--hair) solid transparent; border-radius: 999px;
-  background: rgba(217,48,31,.10); color: var(--bad); font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer;
+/* 失着就是曲线上的点:点画在画布上,按钮盖在点上,看不见 */
+.review-chips { position: absolute; inset: 0; pointer-events: none; }
+.review-chip {
+  position: absolute; width: 20px; height: 20px; margin: -10px 0 0 -10px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; pointer-events: auto; cursor: pointer;
 }
-.review-chip.tier-engine { background: transparent; border-color: var(--bad); }
-.review-chip.tier-soft { background: transparent; border-color: var(--card-border); border-style: dashed; color: var(--muted); font-weight: 500; }
-.review-chip.more, .review-chip.theirs { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; }
-.review-chip.cur { background: var(--red); border: var(--hair) solid transparent; color: #fff; font-weight: 600; }
 .rs-head { font-size: var(--fs-name); }
 .rs-lines { margin: 4px 0 0; padding: 0; list-style: none; }
-.review-side-actions { display: flex; gap: 8px; }
 
 .practice-card:not(.show) { display: none; }
 .practice-task { font-size: var(--fs-name); font-weight: 600; line-height: 1.4; text-wrap: pretty; }
@@ -265,37 +264,39 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .practice-feedback.good { color: var(--good); }
 .practice-feedback.bad { color: var(--bad); }
 .practice-actions:not(:has(> :not([hidden]))) { display: none; }
-.practice-foot-row { display: inline-flex; height: var(--btn-h); border-radius: 999px; background: var(--glass); box-shadow: var(--shadow-1); }
+.practice-foot-row { display: inline-flex; height: var(--btn-h); }
 
-/* 棋盘下面的一条:芯片 | 一句话 | 动作,下面一条曲线 */
+/* 窄窗口的复盘:哪一手、为什么写在顶栏,棋盘下面只有一行 —— 曲线和动作 */
 #app:not(.col) .review-side {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 6px 18px;
-  width: min(var(--sheet-w, 692px), calc(100vw - 24px)); margin: 0 auto; padding: 16px 0 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 14px;
+  width: min(var(--sheet-w, 692px), calc(100vw - 24px)); margin: 0 auto; padding: 9px 4px;
 }
-#app:not(.col) .review-sub { display: none; }
-#app:not(.col) .review-hint { grid-column: 1 / -1; }
-#app:not(.col) .review-explain { grid-column: 2; }
-#app:not(.col) .review-chips { max-width: 200px; }
-#app:not(.col) .review-side-actions { grid-column: 3; }
-#app:not(.col) .review-curve { grid-column: 1 / -1; order: 9; }
-#app:not(.col) .rs-lines { line-height: 1.45; }
+#app:not(.col) :is(.review-sub, .review-hint, .side-h) { display: none; }
+#app:not(.col) .review-explain {
+  position: fixed; inset: 0 0 auto; height: var(--chrome-h); padding: 0 calc(118px + var(--inset-left, 0px) / 3) 0 calc(118px + var(--inset-left, 0px) / 3);
+  display: flex; flex-direction: column; justify-content: center; text-align: center; pointer-events: none;
+}
+#app.slim .review-explain { padding-left: calc(14px + var(--inset-left, 0px)); }
+#app:not(.col) .rs-head { line-height: 1.3; }
+#app:not(.col) :is(.rs-head, .rs-lines, .review-explain > div) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#app:not(.col) .rs-lines { margin: 0; font-size: var(--fs-micro); line-height: 1.35; color: var(--muted); }
+#app:not(.col) .rs-lines li { display: inline; }
+#app:not(.col) .rs-lines li + li::before { content: " · "; }
+#app:not(.col) .review-curve { height: 40px; }
 
-/* 顶栏那一行:结果、练习(窗口够宽时)。左右两格一样宽,名字才在正中;右边放不下时往左让 */
+/* 顶栏那一行(窗口够宽时)。练习:左右两格一样宽,题目在正中。结果:左边两行是谁赢、为什么,右边是动作 */
 #app.head .end-card, #app.head .practice-card.show {
   position: fixed; inset: 0 12px auto calc(var(--inset-left, 0px) + 16px); height: var(--chrome-h);
   display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; gap: 0 14px; pointer-events: none;
 }
 #app.head .end-card > *, #app.head .practice-card > * { pointer-events: auto; }
-#app.head .end-card { right: 56px; }
-#app.head .end-card-head { grid-column: 2; grid-row: 1; white-space: nowrap; }
-#app.head .end-card-x, #app.head .end-card-body { display: none; }
-#app.head .end-card-time { position: static; grid-column: 2; }
-#app.head .end-card-head, #app.head .end-card-time { justify-self: center; }
-#app.head .end-card { grid-template-rows: auto auto; align-content: center; }
+#app.head .end-card { right: 54px; grid-template: auto auto / minmax(0, 1fr) auto; align-content: center; gap: 0 16px; }
+#app.head :is(.end-card-x, .end-card-time) { display: none; }
 #app.head .end-card-head strong { font-size: var(--fs-name); line-height: 1.3; }
-#app.head .end-card-time { font-size: var(--fs-micro); line-height: 1.3; }
-#app.head .end-card-actions { grid-column: 3; grid-row: 1 / 3; justify-self: end; }
-#app.head .end-card-main { order: 9; }
+#app.head .end-card-body { grid-row: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-micro); line-height: 1.35; color: var(--muted); }
+#app.head .end-card-body > div { display: inline; }
+#app.head .end-card-actions { grid-column: 2; grid-row: 1 / 3; }
+:is(#app.head, #app.slim) .end-card-main { order: 9; }
 #app.head .practice-card.show { grid-template-rows: auto auto; align-content: center; text-align: center; }
 #app.head .practice-card-head { display: contents; }
 #app.head .practice-card .spacer, #app.head .practice-source-row { display: none; }
@@ -309,19 +310,18 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.head :is(.welcome-bar, .retry-bar, .continue-btn) { left: calc(var(--inset-left, 0px) + 16px); top: calc((var(--chrome-h) - 34px) / 2); min-height: 34px; }
 #app.head.ended .seats, #app.head.ended :is(.cap-play, #btn-new) { display: none; }
 
-#app.head .welcome-bar { max-width: calc(50vw - 100px - var(--inset-left, 0px)); white-space: normal; line-height: 1.3; }
+#app.head .welcome-bar { max-width: calc(50vw - 114px - var(--inset-left, 0px)); white-space: normal; line-height: 1.3; text-wrap: balance; }
 #app.head .welcome-bar .tool-btn { flex: none; }
 
 /* 窄得一行写不下:结果、练习、小话都收进棋盘下面那一条 */
 #app.slim :is(.welcome-bar, .retry-bar, .continue-btn) { position: static; }
 #app.slim :is(.end-card, .practice-card.show, .welcome-bar, .retry-bar) { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 14px; padding: 10px 14px 12px; }
-#app.slim .end-card-x, #app.slim .end-card-body, #app.slim .practice-card .spacer { display: none; }
+#app.slim .end-card-x, #app.slim .end-card-time, #app.slim .practice-card .spacer { display: none; }
+#app.slim .end-card { flex-direction: column; gap: 4px; }
+#app.slim .end-card-body { text-align: center; line-height: var(--lh-ui); color: var(--muted); }
 #app.slim .practice-card-head { display: flex; align-items: center; gap: 12px; }
 #app.slim :is(.practice-task, .practice-feedback) { flex: 1 1 100%; text-align: center; }
 #app.slim .continue-btn { display: block; margin: 8px auto 12px; }
-#app.slim .review-side { grid-template-columns: 1fr; padding: 10px 0; }
-#app.slim .review-side > * { grid-column: 1 !important; }
-#app.slim .review-chips { max-width: none; }
 #app.slim .seats { left: calc(var(--inset-left, 0px) + 12px); transform: translateY(-50%); }
 
 #app.reviewing .seats, #app.reviewing .chrome-actions, #app.reviewing .end-card,
@@ -333,7 +333,10 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 
 /* ---- 宽窗口:盘面铺到顶,双方与动作浮在棋盘两侧,卡片在右 ---- */
 #app.col .chrome { height: 0; padding: 0; }
-#app.col .seats { left: var(--side); top: calc(var(--inset-top, 0px) + var(--side)); transform: none; }
+#app.col :is(.icon-btn, .seat.on, .side-h) { color: var(--on-surface); }
+#app.col .seat:not(.on) .seat-name { opacity: .85; }
+#app.col .seat { color: var(--on-surface); }
+#app.col .seats { left: calc(var(--side) - 6px); top: calc(var(--inset-top, 0px) + var(--side)); transform: none; }
 #app.col.tight .side-h, #app.col.tight.ended .seats { visibility: hidden; }
 html.mac-inset #app.col .seats { top: calc(var(--inset-top, 0px) + 12px); }
 #app.col .chrome-actions, #app.col .review-tools { position: fixed; right: var(--side); top: var(--side); }
@@ -346,18 +349,21 @@ html.mac-inset #app.col .review-side-head { top: calc(var(--inset-top, 0px) + 12
 }
 #app.col .end-card { gap: 8px; }
 #app.col .end-card-head { display: flex; align-items: center; justify-content: space-between; }
-#app.col .end-card-x { margin: -6px -8px -6px 0; color: var(--muted); }
+#app.col .end-card-x { margin: -6px -8px -6px 0; color: var(--muted) !important; }
 #app.col .end-card-time { font-size: var(--fs-micro); }
 #app.col :is(.end-card-actions, .review-side-actions) { flex-wrap: wrap; margin-top: 6px; }
 #app.col :is(.end-card-actions, .review-side-actions, .practice-actions) .tool-btn { flex: 1 1 auto; }
 #app.col .end-card-main, #app.col #review-side-retry { flex: 1 1 100% !important; }
+#app.col .dock .primary { margin-left: 0; }
+#app.col .review-side-actions .primary { order: -1; }
+#app.col :is(.end-card, .review-side) { padding-bottom: 12px; }
 #app.col .review-curve { flex: none; }
 #app.col .practice-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #app.col .practice-foot-row { position: fixed; right: var(--side); top: var(--side); }
 #app.col :is(.welcome-bar, .retry-bar, .continue-btn) { left: calc(var(--side) + 2px); top: calc(var(--inset-top, 0px) + var(--side) + 50px); }
 #app.col :is(.welcome-bar, .retry-bar) { flex-direction: column; align-items: flex-start; width: calc(var(--flank, 150px) - var(--side) - 16px); white-space: normal; color: var(--on-surface); }
 #app.col .welcome-bar .tool-btn { height: auto; min-height: 30px; padding: 6px 12px; white-space: normal; text-align: left; border-radius: var(--radius-tile); }
-#app.col .dock :is(.tool-btn:not(.primary), .skill-select) { box-shadow: var(--shadow-0); }
+#app.col .dock .skill-select { box-shadow: var(--shadow-0); }
 
 /* ---- 面:菜单、新局、设置、确认、提示条 ---- */
 .popover, .modal, .toast, .swap2-bar { background: var(--panel); border: 0; box-shadow: var(--shadow-2); }

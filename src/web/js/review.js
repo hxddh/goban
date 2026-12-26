@@ -187,7 +187,10 @@
     const difficulty = (opts && opts.difficulty) || "hard";
     const onProgress = (opts && opts.onProgress) || function () {};
     d.deepening = true;
+    d.seeking = !d.turning && !!deps.turningPointAsync && !!loserOf();
     const history = deps.getHistory();
+    // 换了局、悔了棋也算过期:再去读「第 n 手之后的盘面」会读到别的局上(v13.0)
+    const stale = () => gen !== deepenGen || deps.getGameGen() !== d.gen || deps.getHistory().length !== d.len;
     let done = 0;
     let unresolved = 0;
     const run = async () => {
@@ -199,10 +202,10 @@
             moves: history,
             renju: !!(deps.getRenju && deps.getRenju()),
             nodeBudget: 2500,
-            isStale: () => gen !== deepenGen,
+            isStale: stale,
           });
         } catch (_) { scores = null; }
-        if (gen !== deepenGen) return d;
+        if (stale()) return d;
         if (scores && scores.length === history.length + 1) {
           d.adv = scores.map((s, idx) => (idx > 0 && deps.winLineAt(idx)) ? ((idx - 1) % 2 === 0 ? 1 : -1) : squash(s));
           d.blunders = detectBlunders(d.adv, history, true);
@@ -211,17 +214,20 @@
           onProgress(0, d.blunders.length);
         }
       }
+      await findTurning(d, stale);
+      if (stale()) return d;
+      onProgress(0, d.blunders.length);
       const soft = d.blunders.filter((b) => !b.asked && (b.tier === "soft" || (b.tier === "hard" && !b.best)));
       const renju = !!(deps.getRenju && deps.getRenju());
       for (const b of soft) {
-        if (gen !== deepenGen) return d;
+        if (stale()) return d;
         const pre = deps.boardAfter(b.i - 1);
         const played = history[b.i - 1];
         let best = null;
         try {
-          best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: () => gen !== deepenGen });
+          best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: stale });
         } catch (_) { best = null; }
-        if (gen !== deepenGen) return d;
+        if (stale()) return d;
         // null 不是「引擎也这么走」:worker 出错或被重建时悬着的请求以 null 了结。
         if (!best) { unresolved++; done++; onProgress(done, soft.length); continue; }
         b.asked = true;
@@ -241,8 +247,8 @@
               after[played.r][played.c] = b.color;
               const oppC = b.color === "b" ? "w" : "b";
               try {
-                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: () => gen !== deepenGen });
-                if (gen !== deepenGen) return d;
+                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, isStale: stale });
+                if (stale()) return d;
                 b.punish = reply || null;
               } catch (_) { b.punish = null; }
               // 句子说的点和盘上标的点必须是同一个:有诊断时标诊断的那一点,不标引擎另选的应手(v7.0,B34)
@@ -294,14 +300,54 @@
         done++;
         onProgress(done, soft.length);
       }
-      if (gen !== deepenGen) return d;
+      if (stale()) return d;
       d.summary = summarize(d.blunders);
       d.deepened = unresolved === 0;
       d.deepening = false;
       return d;
     };
-    deepenPromise = run().catch(() => { d.deepening = false; return d; });
+    deepenPromise = run().catch(() => { d.deepening = d.seeking = false; return d; });
     return deepenPromise;
+  }
+
+  /** 要找转折的那一方:输的一方;人机局只在人输的时候找 */
+  function loserOf() {
+    const n = deps.getHistory().length;
+    if (n < 2 || !deps.winLineAt(n)) return null;
+    const loser = (n - 1) % 2 === 0 ? "w" : "b", h = human();
+    return h && h !== loser ? null : loser;
+  }
+
+  /**
+   * v13.0:「值得记住的一手」是输方最后一次还守得住的那一手,由引擎从终局往回试出来(ai3.js turningPoint)。
+   * 本来就在失着里的,只补上解释;不在的,补成一条。算不出(没有后台线程)就维持原来的挑法。
+   */
+  async function findTurning(d, stale) {
+    if (!d.seeking) return;
+    const loser = loserOf(), history = deps.getHistory(), renju = !!(deps.getRenju && deps.getRenju());
+    let p = null;
+    try { p = await deps.turningPointAsync({ moves: history, loser: loser, renju: renju, isStale: stale }); } catch (_) { p = null; }
+    if (stale()) return;
+    d.seeking = false;
+    if (!p) return;
+    d.turning = { ply: p.ply, color: loser };
+    if (!p.ply) return;
+    let b = d.blunders.find((x) => x.i === p.ply);
+    if (!b) {
+      b = { i: p.ply, color: loser, drop: 0, hard: false, kind: null, gap: 0, get reason() { return t(this.reasonKey); } };
+      d.blunders.push(b);
+      d.blunders.sort((x, y) => x.i - y.i);
+      d.summary = summarize(d.blunders);
+    }
+    b.asked = true;
+    if (b.tier === "hard") { if (!b.best) b.best = p.best; return; }
+    b.tier = "engine"; b.best = p.best; b.punish = p.at;
+    // 先看自己是不是放过了赢棋,再说对手得到了什么
+    const own = deps.diagnosePosition ? deps.diagnosePosition(deps.boardAfter(p.ply - 1), loser, renju) : null, did = history[p.ply - 1];
+    const missed = own && [["missedOpen4", own.ownOpenFour], ["missedVcf", own.ownVcf]].find((x) => x[1] && !sameCell(x[1], did));
+    if (missed) { b.motif = missed[0]; b.best = missed[1]; b.punish = null; }
+    else b.motif = { open4: "allowedOpen4", fork: "allowedFork", vcf: "allowedVcf", vct: "allowedVct" }[p.why] || "turned";
+    b.reasonKey = "review.motif." + b.motif;
   }
 
   /** v3.3:芯片的提示里不再挂「可证明 / 引擎比较 / 局势波动」这些工程词 —— 确定性改由实心 /
@@ -355,6 +401,9 @@
       } else if (b.motif === "allowedVcf") {
         lines.push(t("review.ex.allowedVcf", { cell: cellNote(b.punish) }));
         if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
+      } else if (b.motif === "allowedVct" || b.motif === "turned") {
+        lines.push(t("review.ex." + b.motif, { cell: cellNote(b.punish) }));
+        if (b.best) lines.push(t("review.ex.hold", { cell: cellNote(b.best) }));
       } else {
         lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
         if (b.punish) lines.push(t("review.ex.punish"));
@@ -411,22 +460,18 @@
   }
 
   /**
-   * 本局「值得记住的一手」:输掉的一方先给**定局的那一手** —— 最后一次还没输定、下完就输定了的失着
-   * (v11.0;此前按分差挑,常常落在已经输定之后或早早的一次波动上);其余优先可证明战术,其次引擎比较,再次分差最大。
+   * 本局「值得记住的一手」:输的一方先给转折的那一手(见 findTurning);其余优先可证明战术,其次引擎比较,再次分差最大。
+   * 转折还没找到时先不给 —— 给了又换,人已经点下去了。找过了、哪一手都守不住,也不给:没有哪一手能背这个锅。
    */
   function keyMoves(color) {
-    const d = compute();
-    const N = d.adv.length - 1, sgn = color === "b" ? 1 : -1;
-    let turning = -1;
-    if (color && sgn * d.adv[N] <= -0.95) {
-      for (const b of d.blunders) if (b.color === color && b.tier !== "soft" && sgn * d.adv[b.i - 1] > HOPELESS_FLOOR) turning = b.i;
-    }
+    const d = compute(), turn = d.turning && d.turning.color === color ? d.turning : null;
+    if (color && color === loserOf() && (d.seeking || (turn && !turn.ply))) return [];
     // 只从站得住的两档里挑(v1.64):「局势波动」只有静态分差,自己都不算结论,
     // 不该被终局卡说成「本局值得记住的一手」
-    const rank = { hard: 0, engine: 1 };
+    const rank = { hard: 0, engine: 1 }, at = turn ? turn.ply : 0;
     return d.blunders
       .filter((b) => (!color || b.color === color) && b.tier in rank)
-      .sort((a, b) => ((b.i === turning) - (a.i === turning)) || (rank[a.tier] - rank[b.tier]) || (b.drop - a.drop) || (b.gap - a.gap))
+      .sort((a, b) => ((b.i === at) - (a.i === at)) || (rank[a.tier] - rank[b.tier]) || (b.drop - a.drop) || (b.gap - a.gap))
       .slice(0, 3);
   }
 
@@ -463,7 +508,7 @@
     const y = (v) => pad + (1 - (v + 1) / 2) * h; // +1 top (black), −1 bottom (white)
     const css = getComputedStyle(document.documentElement);
     const token = (name) => css.getPropertyValue(name).trim();
-    const bad = token("--red"), muted = token("--muted"), table = "#fff", ink = token("--text");
+    const bad = token("--red"), muted = token("--muted"), table = token("--panel"), ink = token("--text");
     const mid = y(0), viewIndex = deps.getViewIndex();
     const trace = () => {
       g.moveTo(x(0), y(adv[0]));
@@ -487,6 +532,11 @@
       g.strokeStyle = ink; g.lineWidth = 1; g.globalAlpha = 0.45;
       g.beginPath(); g.moveTo(x(viewIndex), 0); g.lineTo(x(viewIndex), cssH); g.stroke(); g.globalAlpha = 1;
     }
+    const spots = document.getElementById("review-side-chips");
+    if (spots) for (const el of spots.children) {
+      const i = Number(el.dataset.i);
+      el.style.left = x(i) + "px"; el.style.top = y(adv[i]) + "px";
+    }
     // 失着:站得住的实心,只是波动的空心。朱点外留一圈白
     for (const b of data.blunders.slice().sort((a, c) => theirs(c) - theirs(a))) {
       const soft = b.tier === "soft";
@@ -496,10 +546,11 @@
         g.fillStyle = table; g.fill(); g.strokeStyle = muted; g.lineWidth = 1; g.stroke();
         continue;
       }
-      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), soft ? 3.5 : 5, 0, Math.PI * 2);
+      const cur = b.i === viewIndex ? 1.5 : 0; // 正在看的那一处大一圈
+      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), (soft ? 3.5 : 5) + cur, 0, Math.PI * 2);
       g.fillStyle = table; g.fill();
       if (soft) { g.strokeStyle = bad; g.lineWidth = 1.25; g.stroke(); continue; }
-      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 3.5, 0, Math.PI * 2);
+      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 3.5 + cur, 0, Math.PI * 2);
       g.fillStyle = bad; g.fill();
     }
   }
@@ -509,19 +560,23 @@
    * app.js 在 sync() 里调用;只在复盘已算过且面板被打开时显示。
    */
   let sideOpen = false;
-  /** 「局势波动」一档默认折叠;展开是这一次复盘里的临时状态 */
-  let softOpen = false;
-  function setSideOpen(v) { sideOpen = !!v; if (!sideOpen) softOpen = false; }
+  /** 从第 n 手往前 / 往后最近的一处失着(只数曲线上画着的);没有就回 0 */
+  function neighbour(n, dir) {
+    const l = compute().blunders.filter((b) => (b.tier !== "soft" || !theirs(b)) && (b.i - n) * dir > 0).map((b) => b.i);
+    return l.length ? (dir > 0 ? Math.min(...l) : Math.max(...l)) : 0;
+  }
+  function setSideOpen(v) { sideOpen = !!v; }
   function isSideOpen() { return sideOpen; }
-  function toggleSoft() { softOpen = !softOpen; }
 
+  /** 失着就是曲线上的那个点(v13.0,此前另有一排带数字的芯片,说的是同一件事)。看得见的点画在画布上,这里是盖在上面的按钮:点得中、Tab 得到、读得出 */
   function chip(b, viewIndex) {
     const el = document.createElement("button");
     el.type = "button";
     el.className = "review-chip tier-" + b.tier + (theirs(b) ? " theirs" : "") + (b.i === viewIndex ? " cur" : "");
     el.dataset.i = b.i;
-    el.title = b.reason;
-    el.textContent = String(b.i);
+    el.title = t("review.blunderRow", { n: b.i, color: t(b.color === "b" ? "side.black" : "side.white") }) + " · " + b.reason;
+    el.setAttribute("aria-label", el.title);
+    if (b.i === viewIndex) el.setAttribute("aria-current", "true");
     return el;
   }
 
@@ -558,29 +613,11 @@
     const chips = document.getElementById("review-side-chips");
     const viewIndex = deps.getViewIndex();
     if (chips) {
+      const held = document.activeElement && chips.contains(document.activeElement) ? document.activeElement.dataset.i : null;
       chips.innerHTML = "";
-      const firm = data.blunders.filter((b) => b.tier !== "soft");
-      const soft = data.blunders.filter((b) => b.tier === "soft");
-      for (const b of firm) chips.appendChild(chip(b, viewIndex));
-      // 正在看的那一手若是软失着,不折叠它 —— 否则解释在,芯片却不见了
-      const showSoft = softOpen || soft.some((b) => b.i === viewIndex);
-      if (showSoft) for (const b of soft) chips.appendChild(chip(b, viewIndex));
-      if (soft.length && !soft.some((b) => b.i === viewIndex)) {
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "review-chip more";
-        more.dataset.more = "1";
-        more.textContent = softOpen
-          ? t("review.side.softLess")
-          : t(data.deepened || !deps.aiMoveAsync ? "review.side.softMore" : "review.side.pendingMore", { n: soft.length });
-        chips.appendChild(more);
-      }
-      if (!firm.length && !showSoft && !soft.length) {
-        const p = document.createElement("span");
-        p.className = "muted";
-        p.textContent = t("review.none");
-        chips.appendChild(p);
-      }
+      for (const b of data.blunders) if (b.tier !== "soft" || !theirs(b)) chips.appendChild(chip(b, viewIndex));
+      const back = held && chips.querySelector('[data-i="' + held + '"]');
+      if (back) back.focus({ preventScroll: true });
     }
     const ex = document.getElementById("review-side-explain");
     const actions = document.getElementById("review-side-actions");
@@ -634,10 +671,7 @@
             else if (dg.ownVcf) tac = t("review.sb.tactic.vcf");
             else if (dg.ownVct) tac = t("review.sb.tactic.vct");
           }
-          const evalEl = document.createElement("div");
-          evalEl.className = "muted";
-          evalEl.textContent = tac ? verdict + " · " + tac : verdict;
-          ex.appendChild(evalEl);
+          detail.textContent += " · " + (tac ? verdict + " · " + tac : verdict);
         }
       } else if (!info) {
         const p = document.createElement("div");
@@ -678,12 +712,13 @@
     if (sbExit) sbExit.hidden = !inSb;
     if (pvBtn) pvBtn.hidden = inSb;
     // draw after layout so clientWidth is real
-    requestAnimationFrame(drawCurve);
+    drawCurve(); // 当场画:点是刚重建的,等下一帧才归位就有一帧点不中
+    requestAnimationFrame(drawCurve); // 面板刚打开时宽度下一帧才定
   }
 
   global.GobanReview = {
     init, invalidate, getData, compute, deepen, explain, marks, keyMoves, curveIndexAt,
-    render: renderSide, renderSide, setSideOpen, isSideOpen, toggleSoft,
+    render: renderSide, renderSide, setSideOpen, isSideOpen, neighbour,
     ENGINE_GAP,
   };
 })(typeof window !== "undefined" ? window : globalThis);
