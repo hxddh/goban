@@ -1783,69 +1783,65 @@
   function resizeCanvas() { Draw.resizeCanvas(); }
 
   /**
-   * 棋盘多大、盘面铺到哪、坞放在哪(v12.0:窗口就是棋盘)。
+   * 桌上那块板多大、放哪,坞放在哪(v15.0:棋盘是放在桌上的一块薄板)。
    *
-   *   col   宽窗口:盘面铺满整个窗口,双方与动作浮在棋盘两侧,棋盘用满高度。结果 / 复盘 / 练习是右边的一张卡片;
-   *         右边放得下,棋盘原地不动,放不下才往左让。
-   *   head  其余:顶上一行。结果、练习写在这一行里,棋盘不动;只有复盘在棋盘下面占一条。
+   *   col   宽窗口:板永远在正中、用满高度。双方在左边一栏,动作在右边一栏,都从第一路线的高度开始。
+   *         结果、复盘、练习都直接写在右边那一栏的桌面上,板不动。
+   *   head  其余:顶上一行。结果、练习写在这一行里,板不动;只有复盘在板下面占一条。
    *   slim  窄到一行写不下(< 760):结果、练习也收进下面那一条。
    *
-   * 棋盘画布比盘面上下各多出 OVER:边上的子和影子才不会被裁掉。
+   * 画布比板四面各多出 OVER:边上的子和影子才不会被裁掉。THICK 是板露出来的那一点厚度。
    */
-  const FLANK = 158, CARD_W = 216, CARD_GAP = 8, OVER = 8 / 836;
+  const FLANK = 104, LANE = 172, OVER = 8 / 836, THICK = 3;
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
-  const TUCK = 10;
+  const TUCK = 4;
   function layoutDock() {
     const dock = document.getElementById("dock"), root = document.documentElement;
     const css = getComputedStyle(appEl);
     const px = (name, dflt) => { const v = parseFloat(css.getPropertyValue(name)); return isNaN(v) ? dflt : v; };
     const set = (name, v) => root.style.setProperty(name, typeof v === "number" ? v + "px" : v);
     const W = window.innerWidth, H = window.innerHeight;
-    const edge = px("--edge", 6), chrome = px("--chrome-h", 50), side = px("--side", 22), firstPaint = !lastLayout;
-    const lights = px("--inset-left", 0);
+    const edge = px("--edge", 11), chrome = px("--chrome-h", 50), side = px("--side", 22), firstPaint = !lastLayout;
     const shown = (id) => { const c = document.getElementById(id); return !!c && !c.hidden && getComputedStyle(c).display !== "none"; };
-    let face = H - 2 * edge;                                    // 盘面的高,也是棋盘(连边)的宽
-    const cardL = lights ? lights + 6 : edge, cardR = CARD_W + CARD_GAP + side;   // macOS 的红绿灯在左上角
-    // 复盘:卡片放右边还是放下面,看哪样棋盘更大(下面那一条约 62)
-    const beside = shown("review-side") && W >= 700 && Math.min(face, W - cardL - cardR) > H - chrome - edge - 62;
+    const gap = 10;                                             // 宽窗口里板离上下边:留够影子就行,其余都给棋盘
+    let face = H - 2 * gap - THICK;                             // 板的边长
+    // 复盘:窄窗口里写在两侧还是写在下面,看哪样棋盘更大(下面那一条约 62)
+    const lanes = Math.min(face, W - 2 * (FLANK + 8)), beside = shown("review-side") && W >= 700 && lanes > H - chrome - edge - 62;
+    if (beside && (W - face) / 2 < FLANK) face = lanes;
     const col = beside || (W >= H && (W - face) / 2 >= FLANK);
     appEl.classList.toggle("col", col);
     appEl.classList.toggle("head", !col && W >= 760);
     appEl.classList.toggle("slim", !col && W < 760);
     let x = W / 2, y, sb = edge, dockH = 0;
     if (col) {
-      y = H / 2;
-      const card = shown("end-card") || shown("review-side") || shown("practice-modal");
-      if (card && (W - face) / 2 < cardR) {
-        face = Math.min(face, W - cardL - cardR);
-        x = W - cardR - face / 2;
-      }
-      const gx = Math.round(x + face / 2 + CARD_GAP), cy = Math.round(side + 34 + 12);
-      const cw = Math.min(280, W - gx - side), popW = Math.max(246, Math.min(316, W - gx - side));
-      set("--col-x", W - side - cw); set("--col-w", cw); set("--col-y", cy);
-      set("--pop-w", popW); set("--pop-x", W - side - popW);
-      set("--flank", Math.floor(x - face / 2));
-      appEl.classList.toggle("tight", x - face / 2 < FLANK - side);   // 左边让窄了:结果在卡片里,座位先收起
+      y = (H - THICK) / 2;
+      const flank = Math.floor((W - face) / 2), lane = Math.min(LANE, flank), right = Math.round(x + face / 2);
+      const popW = Math.max(246, Math.min(316, flank - side));
+      set("--lane", lane); set("--lane-l", flank - lane); set("--lane-r", right);
+      set("--lane-y", Math.round(y - face / 2 + face * 0.032));
+      set("--pop-y", Math.round(side + 34 + 12)); set("--pop-w", popW); set("--pop-x", W - side - popW);
     } else {
       dockH = Math.ceil(dock.getBoundingClientRect().height);
-      sb = edge + dockH;
-      face = Math.min(W - 2 * edge, H - (chrome - TUCK) - sb);     // 盘面没有外框:边可以伸到顶栏那一行下面一点
+      sb = Math.max(6, edge - THICK) + dockH;
+      face = Math.min(W - 2 * edge, H - (chrome - TUCK) - sb - THICK);
       set("--sheet-w", Math.max(face, Math.min(692, W - 24)));
-      y = chrome - TUCK + (H - chrome + TUCK - sb) / 2;
+      y = chrome - TUCK + (H - chrome + TUCK - sb - THICK) / 2;
     }
     face = Math.max(150, Math.floor(face));
     // 画布两边各多出一样的整数,中心落在整像素上,格线才清楚
-    const board = face + 2 * Math.min(edge, Math.round(face * OVER)), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const over = Math.min(edge, Math.round(face * OVER)), board = face + 2 * over, dpr = Math.min(window.devicePixelRatio || 1, 2);
     const snap = (v) => Math.round((v - board / 2) * dpr) / dpr + board / 2;
     x = snap(x); y = snap(y);
     const g = Draw.pitchFor(Math.round(board * dpr)), pad = g.pad / dpr, pitch = g.step / dpr;
     set("--board-size", board); set("--board-x", x); set("--board-y", y);
-    set("--sf-b", sb);
+    const inset = Math.max(0, Math.min(over, Math.floor(pad - pitch * 0.475)));     // 板的边线上放得下整颗子
+    set("--over", inset); set("--sf-b", Math.round(H - y - face / 2) + 2);
     set("--pitch", pitch); set("--grid-w", pitch * 14);
-    set("--grid-x", (((x - board / 2 + pad) % pitch) + pitch) % pitch); set("--grid-y", (((y - board / 2 + pad) % pitch) + pitch) % pitch);
-    set("--rim", Math.max(14, Math.min(24, Math.round(H - sb - (y - board / 2 + pad + pitch * 14)) - 3)));
+    set("--grid-x", (pad - inset) % pitch); set("--grid-y", (pad - inset) % pitch);
+    const rim = board - inset - pad - pitch * 14;   // 最下一路到板下沿
+    set("--rim", Math.max(10, Math.min(24, Math.floor(rim) - (rim < 20 ? 3 : 5))));
     const sig = [board, x, y].join("/");
     // 棋盘的位置和大小带 .28s 过渡。过渡中不重画,画布由浏览器拉伸,停下来按最终尺寸画一次(B32)
     if (sig === lastLayout) return;

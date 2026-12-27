@@ -12,12 +12,16 @@ mkdir -p frontend/dist/js
 cp src/web/index.html frontend/dist/
 cp src/web/styles.css frontend/dist/
 cp src/web/js/*.js frontend/dist/js/
+mkdir -p frontend/dist/img
+cp src/web/img/* frontend/dist/img/
 node scripts/gen-worker-src.mjs frontend/dist/js
 node scripts/build-info.mjs
 # sanity: required files
 test -f frontend/dist/build-info.json
 test -f frontend/dist/index.html
 test -f frontend/dist/js/app.js
+test -f frontend/dist/img/maple.jpg
+test -f frontend/dist/img/grain.png
 test -f frontend/dist/js/core.js
 test -f frontend/dist/js/host.js
 test -f frontend/dist/js/state.js

@@ -546,11 +546,12 @@
         g.fillStyle = table; g.fill(); g.strokeStyle = muted; g.lineWidth = 1; g.stroke();
         continue;
       }
-      const cur = b.i === viewIndex ? 1.5 : 0; // 正在看的那一处大一圈
-      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), (soft ? 3.5 : 5) + cur, 0, Math.PI * 2);
+      const k = w < 140 ? 0.72 : 1, cur = b.i === viewIndex ? 1.5 : 0;   // 栏窄时点小一号,不挤成一团
+      // 正在看的那一处大一圈
+      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), (soft ? 3.5 : 5) * k + cur, 0, Math.PI * 2);
       g.fillStyle = table; g.fill();
       if (soft) { g.strokeStyle = bad; g.lineWidth = 1.25; g.stroke(); continue; }
-      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 3.5 + cur, 0, Math.PI * 2);
+      g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 3.5 * k + cur, 0, Math.PI * 2);
       g.fillStyle = bad; g.fill();
     }
   }
