@@ -236,9 +236,10 @@
 
       // —— runtime: import / files ——
       "import.parseFail": "导入失败：无法解析棋谱",
-      "import.confirm": "导入棋谱将替换当前对局（仅复盘，不会自动让电脑续下）。是否继续？",
       "import.title": "导入 SGF",
-      "import.ok": "导入",
+      "back.left": "已放下上一局",
+      "back.deleted": "已删除",
+      "back.undo": "撤销",
       "clip.fail": "无法读取剪贴板",
       "clip.label": "剪贴板",
       "file.readFail": "读取文件失败{why}",
@@ -257,16 +258,12 @@
       "pv.none": "此局面无可推演着法",
 
       // —— runtime: game flow ——
-      "newgame.confirm": "开始新局？当前进度会写入存档为新局。",
-      "newgame.ok": "新局",
       "hint.none": "没有可用提示",
       "swap2.placing": "三手交换 · 布子中",
       "swap2.choosing": "三手交换 · 待选边",
 
       // —— runtime: save / slots ——
       "save.failed": "存档失败",
-      "slot.delTitle": "删除存档",
-      "slot.delOk": "删除",
 
       // —— runtime: status line ——
       "status.blackWin": "黑棋胜",
@@ -372,9 +369,6 @@
       "welcome.daily": "先做今天的 5 道题",
       "games.empty": "下完一局会自动留在这里",
       "games.missing": "找不到这局棋",
-      "games.openConfirm": "打开这局复盘会离开当前对局（当前对局已自动存档）。是否继续？",
-      "games.openTitle": "打开对局",
-      "games.open": "打开",
       "games.today": "今天 {t}",
       "games.yesterday": "昨天 {t}",
       "games.res.win": "胜",
@@ -386,7 +380,6 @@
       "games.meta": "{mode} · {moves} 手{opening}{rule}",
       "games.renjuTag": " · 禁手",
       "stats.summary": "{games} 局 · 胜 {w} · 负 {l} · 平 {d} · 连胜 {cur}",
-      "games.delConfirm": "删除这局棋？由它派生的练习题也会消失。",
       "foot.daily.due": "今天有 {n} 道题到期",
       "kb.black": "黑子",
       "kb.white": "白子",
@@ -691,9 +684,10 @@
       "daily.summaryToday": "Today: {score} / {total} · {streak}-day streak",
 
       "import.parseFail": "Import failed: could not parse the record",
-      "import.confirm": "Importing replaces the current game (review only — the computer will not resume). Continue?",
       "import.title": "Import SGF",
-      "import.ok": "Import",
+      "back.left": "Left the last game",
+      "back.deleted": "Deleted",
+      "back.undo": "Undo",
       "clip.fail": "Could not read the clipboard",
       "clip.label": "clipboard",
       "file.readFail": "Could not read the file{why}",
@@ -710,14 +704,10 @@
       "review.cmt.clean": " (no clear mistakes)",
       "pv.none": "No line to play out here",
 
-      "newgame.confirm": "Start a new game? The current one is written to the save.",
-      "newgame.ok": "New game",
       "hint.none": "No hint available",
       "swap2.placing": "Swap2 · laying stones",
       "swap2.choosing": "Swap2 · choosing a side",
       "save.failed": "Save failed",
-      "slot.delTitle": "Delete save",
-      "slot.delOk": "Delete",
 
       "status.blackWin": "Black wins",
       "status.whiteWin": "White wins",
@@ -821,9 +811,6 @@
       "endcard.close": "Dismiss",
       "games.empty": "Finished games are kept here automatically",
       "games.missing": "Game not found",
-      "games.openConfirm": "Opening this review leaves the current game (it is auto-saved). Continue?",
-      "games.openTitle": "Open game",
-      "games.open": "Open",
       "games.today": "Today {t}",
       "games.yesterday": "Yesterday {t}",
       "games.res.win": "Won",
@@ -835,7 +822,6 @@
       "games.meta": "{mode} · {moves} moves{opening}{rule}",
       "games.renjuTag": " · Renju",
       "stats.summary": "{games} games · {w} won · {l} lost · {d} drawn · streak {cur}",
-      "games.delConfirm": "Delete this game? Puzzles derived from it disappear too.",
       "foot.daily.due": "{n} puzzles due today",
       "kb.black": "black stone",
       "kb.white": "white stone",

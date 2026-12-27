@@ -14,13 +14,24 @@
 (function (global) {
   const t = (k, p) => (global.GobanI18n ? global.GobanI18n.t(k, p) : k);
 
-  let toastTimer = 0;
+  let toastTimer = 0, toastGone = null;
+  function hideToast() {
+    const el = document.getElementById("toast");
+    clearTimeout(toastTimer);
+    if (el) el.classList.remove("show");
+    const f = toastGone; toastGone = null;
+    if (f) f();
+  }
+  /** action.back:「撤销」那一条 —— 摆在棋盘外面,留得久一点;onGone 在它消失(或被别的话顶掉)时叫一声 */
   function toast(msg, action) {
     const el = document.getElementById("toast");
     if (!el) return;
     const act = action && action.label && typeof action.onClick === "function" ? action : null;
+    const gone = toastGone; toastGone = null;
+    if (gone) gone();
     el.textContent = "";
     el.classList.toggle("has-action", !!act);
+    el.classList.toggle("back", !!(act && act.back));
     if (!act) {
       el.textContent = msg;
     } else {
@@ -31,16 +42,16 @@
       btn.className = "toast-act";
       btn.textContent = act.label;
       btn.onclick = () => {
-        clearTimeout(toastTimer);
-        el.classList.remove("show", "has-action");
+        hideToast();
         try { act.onClick(); } catch (_) {}
       };
+      toastGone = act.onGone || null;
       el.appendChild(span);
       el.appendChild(btn);
     }
     el.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove("show", "has-action"), act ? 4200 : 2200);
+    toastTimer = setTimeout(hideToast, act && act.back ? 6000 : act ? 4200 : 2200);
   }
 
   function formatDuration(ms) {
@@ -166,6 +177,7 @@
   }
 
   global.GobanUi = {
+    hideToast,
     phrases,
     retryLabel,
     toast,

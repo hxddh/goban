@@ -465,7 +465,7 @@
         else if (m.clearPlaceAnim) m.clearPlaceAnim();
       }
       if (m && performance.now() < (m.winFlashUntil || 0)) need = true;
-      if (m && m.takeAnim && performance.now() - m.takeAnim.t0 < TAKE_MS + 20) need = true;
+      if (m && m.takeAnim && performance.now() - m.takeAnim.t0 < TAKE_MS + m.takeAnim.last + 20) need = true;
       draw();
       if (need) rafId = requestAnimationFrame(tick);
     };
@@ -690,9 +690,9 @@
     }
     const ta = m.takeAnim;
     if (ta && !prefersReducedMotion()) {
-      const k = (performance.now() - ta.t0) / TAKE_MS;
-      if (k < 1) for (const q of ta.stones) {
-        if (board[q.r][q.c]) continue;
+      for (const q of ta.stones) {
+        const k = Math.max(0, (performance.now() - ta.t0 - (q.d || 0)) / TAKE_MS);
+        if (k >= 1 || board[q.r][q.c]) continue;
         const p = at(q);
         paintLifted(ctx, p.x, p.y, step * STONE_R, q.s, { themeId: themeId, dpr: _dpr }, easeOutCubic(k), 1 - k * k);
       }
@@ -933,6 +933,7 @@
   }
 
   global.GobanDraw = {
+    prefersReducedMotion: prefersReducedMotion,
     THEMES: THEMES,
     STARS: STARS,
     /** Exported so the regression gate can measure against the real value
