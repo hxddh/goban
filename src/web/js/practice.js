@@ -1560,7 +1560,7 @@
           if (cur.ply) text += t("practice.src.ply", { n: cur.ply });
         }
       }
-      src.textContent = text;
+      global.GobanUi.phrases(src, text);
     }
     const back = document.getElementById("practice-source-open");
     if (back) back.hidden = !(cur && cur.gameId && deps.openSource);

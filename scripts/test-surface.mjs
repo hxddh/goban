@@ -1085,9 +1085,9 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     practice.controls.length <= 6 && practice.label === "练习" && /^(来自你的对局.*)?$/.test(practice.source) && // v11.0:刚输的这一局若出得了题,排在「今日」第一题(S25 有确定的一局)
     
     games.title === "对局" && games.gone.length === 0 && JSON.stringify(games.buttons) === JSON.stringify(["sgf-import", "sgf-paste", "slots-close"]) &&
-    misc.backupInSettings && misc.helpRows === 6 &&
+    misc.backupInSettings && misc.helpRows === 11 &&
     retryBg.wood !== retryBg.notebook;
-  report("S18 v2.0 一眼看懂:座位 · 一局 0 条 toast · toast ≤ 20 种 · swap2 一处 · 重下一个名字 · 练习 ≤ 6 控件 · 对局列表 · 快捷键 6 行 · B22–B26", ok,
+  report("S18 v2.0 一眼看懂:座位 · 一局 0 条 toast · toast ≤ 20 种 · swap2 一处 · 重下一个名字 · 练习 ≤ 6 控件 · 对局列表 · 快捷键 11 行 · B22–B26", ok,
     JSON.stringify({ empty, thinking, yourTurn, b24, end, labels, practiceBtn, retryBg, sessionToasts, kinds: [...kinds], swap2, practice, games, misc, errs: page.__errors }));
   await page.close();
 }
@@ -1527,7 +1527,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   // v12.0:画布不画盘面(空处全透明);精图比盘上画的大,不会糊
   out.clear = await page.evaluate(() => { const cv = document.getElementById("board"), g = window.GobanDraw.pitchFor(cv.width), im = window.GobanBake.stone("b", 0);
     return { alpha: cv.getContext("2d").getImageData(Math.round(g.pad + 1.5 * g.step), Math.round(g.pad + 1.5 * g.step), 1, 1).data[3], sharp: (im.width || im.canvas.width) >= g.step }; });
-  out.seats = await page.evaluate(() => [...document.querySelectorAll("canvas.seat-stone")].map((cv) => cv.getContext("2d").getImageData(36, 36, 1, 1).data[0]));
+  out.seats = await page.evaluate(() => [...document.querySelectorAll("canvas.seat-stone")].map((cv) => cv.getContext("2d").getImageData(cv.width / 2, cv.height / 2, 1, 1).data[0]));
   const c = out.contrast;
   const ok = out.held[0] === 0 && out.held[1] && out.away === 0 && out.esc === 0 && out.back === 1 && out.click === 2 &&
     c.wood[0] >= 5 && c.notebook[0] >= 5 && c.wood[1] >= 1.6 && out.clear.alpha === 0 && out.clear.sharp && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
@@ -1704,6 +1704,50 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const ok = Object.entries(out).filter(([k]) => /^1/.test(k)).every(([, o]) => o.tag && [o.end, o.review, o.practice].every((x) => x.room >= 5 && !x.bad.length))
     && out.swatch.every((v) => Math.abs(v - 1) < 0.01) && out.ring && page.__errors.length === 0;
   report("S29 v15.1 右边一栏:一段一行、离两边至少 5px(1200、1100,中英)· 胜负只写一处 · 主题预览不变形 · 提示圈不压线", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
+// ---- S30 v16.0 三手交换的话不压棋盘 · 两边落在棋盘的横线上 · 名字不钻到板下 · 面板和桌面同色 · 对局的日期写全 ----
+{
+  const page = await newPage();
+  const out = {};
+  await page.addStyleTag({ content: '* { font-family: "DejaVu Sans", Verdana, system-ui, sans-serif !important; }' });
+  await page.evaluate(() => { for (let i = 0; i < 4; i++) GobanArchive.add({ history: [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c })),
+    ruleSet: "renju", mode: "ai", difficulty: "normal", humanColor: "w", result: "b", startedAt: 1, endedAt: 2 + i, durationMs: 1 }); });
+  for (const [w, h] of [[1200, 896], [1100, 896], [1280, 720], [860, 896], [560, 700]]) for (const la of ["zh", "en"]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.evaluate((l) => { document.querySelector('#lang-seg [data-lang="' + l + '"]').click();
+      document.getElementById("btn-new").click(); document.querySelector('#mode-seg [data-mode="ai"]').click(); document.querySelector('#rule-seg [data-rule="free"]').click(); document.getElementById("new-start").click(); }, la);
+    await page.waitForTimeout(450);
+    const o = out[w + la] = await page.evaluate(() => {
+      const mid = (e) => { const q = e.getBoundingClientRect(); return q.top + q.height / 2; }, cv = document.getElementById("board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width;
+      const row = (e) => { const v = (mid(e) - q.top - g.pad * s) / (g.step * s); return Math.abs(v - Math.round(v)) * g.step * s; };
+      const slab = document.getElementById("slab").getBoundingClientRect(), col = document.getElementById("app").classList.contains("col");
+      return { size: q.width, off: col ? Math.max(...["seat-b", "seat-w", "btn-new", "more-btn"].map((i) => row(document.getElementById(i)))) : 0,
+        names: col ? Math.round(slab.left - Math.max(...["seat-b-name", "seat-w-name"].map((i) => document.getElementById(i).getBoundingClientRect().right))) : 9 };
+    });
+    await page.evaluate(() => { document.getElementById("btn-new").click(); document.querySelector('#mode-seg [data-mode="pvp"]').click(); document.querySelector('#rule-seg [data-rule="swap2"]').click(); document.getElementById("new-start").click(); });
+    await page.waitForTimeout(450);
+    const read = () => page.evaluate(() => {
+      const cv = document.getElementById("board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width, bar = document.getElementById("swap2-bar").getBoundingClientRect(); let hit = 0;   // 最下一路偏下四分之一格也得点得着
+      for (let r = 0; r < 15; r++) for (let c = 0; c < 15; c++) if (document.elementFromPoint(q.left + (g.pad + c * g.step) * s, q.top + (g.pad + (r + (r === 14 ? 0.25 : 0)) * g.step) * s) !== cv) hit++;
+      const over = [...document.querySelectorAll("#seats, .chrome-actions")].filter((e) => { const k = e.getBoundingClientRect(); return e.checkVisibility() && k.left < bar.right - 1 && k.right > bar.left + 1 && k.top < bar.bottom - 1 && k.bottom > bar.top + 1; }).map((e) => e.className);
+      return { hit, over, size: q.width, in: bar.width > 20 && bar.left >= 0 && bar.right <= innerWidth && bar.top >= 0 };
+    });
+    o.place = await read();
+    for (const m of [[7, 7], [6, 8], [9, 6]]) { await page.evaluate(([r, c]) => { const cv = document.getElementById("board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width;
+      cv.dispatchEvent(new MouseEvent("click", { clientX: q.left + (g.pad + c * g.step) * s, clientY: q.top + (g.pad + r * g.step) * s, bubbles: true })); }, m); await page.waitForTimeout(60); }
+    await page.waitForTimeout(150);
+    o.choose = await read(); o.btns = await page.evaluate(() => document.querySelectorAll(".swap2-btn").length);
+    await page.evaluate(() => document.getElementById("sgf-slots").click()); await page.waitForTimeout(250);
+    o.dates = await page.evaluate(() => [...document.querySelectorAll(".game-when")].every((e) => e.scrollWidth <= e.clientWidth + 1 && /\d\d:\d\d$/.test(e.textContent)));
+    o.panel = await page.evaluate(() => { const v = (e) => getComputedStyle(e).backgroundColor.match(/\d+/g).slice(0, 3).map(Number), a = v(document.querySelector("#slots-modal .modal")), b = v(document.body); return Math.max(...a.map((x, i) => Math.abs(x - b[i]))); });
+    await page.evaluate(() => document.getElementById("slots-close").click()); await page.waitForTimeout(100);
+    await page.evaluate(() => { document.getElementById("btn-new").click(); document.querySelector('#rule-seg [data-rule="free"]').click(); document.getElementById("new-start").click(); }); await page.waitForTimeout(120);
+    await page.evaluate(() => { const m = document.getElementById("confirm-modal"); if (m.classList.contains("show")) document.getElementById("confirm-ok").click(); }); await page.waitForTimeout(200);
+  }
+  const ok = Object.values(out).every((o) => o.off <= 1.5 && o.names >= 2 && [o.place, o.choose].every((x) => x.hit === 0 && !x.over.length && x.in && x.size === o.size) && o.btns === 3 && o.dates && o.panel <= 24) && page.__errors.length === 0;
+  report("S30 v16.0 三手交换的话不压棋盘 · 两边落在棋盘的横线上 · 名字不钻到板下 · 面板和桌面同色 · 日期写全(五种窗口,中英)", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
 }
 

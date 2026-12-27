@@ -113,24 +113,24 @@
         : vsAi && swap2.phase === "place2"
           ? "swap2.aiPlacingAdd"
           : vsAi && swap2.phase === "place" ? "swap2.placeAi" : "swap2.place";
-      msg.textContent = t(key, { n: placed + 1, total: target });
+      phrases(msg, t(key, { n: placed + 1, total: target }));
       bar.hidden = false;
       return;
     }
     let items;
     if (swap2.phase === "p2choose") {
       if (vsAi && !aiLead) {
-        msg.textContent = t("swap2.aiChoosingP2");
+        phrases(msg, t("swap2.aiChoosingP2"));
         items = [];
       } else {
-        msg.textContent = t(aiLead ? "swap2.p2chooseAi" : "swap2.p2choose");
+        phrases(msg, t(aiLead ? "swap2.p2chooseAi" : "swap2.p2choose"));
         items = [["black", t("swap2.takeBlack")], ["white", t("swap2.takeWhite")], ["add2", t("swap2.add2")]];
       }
     } else if (aiLead) { // p1choose,电脑挑
-      msg.textContent = t("swap2.aiChoosing");
+      phrases(msg, t("swap2.aiChoosing"));
       items = [];
     } else { // p1choose
-      msg.textContent = t("swap2.p1choose");
+      phrases(msg, t("swap2.p1choose"));
       items = [["black", t("swap2.takeBlack")], ["white", t("swap2.takeWhite")]];
     }
     btns.innerHTML = "";

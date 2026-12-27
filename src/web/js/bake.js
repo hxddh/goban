@@ -1,7 +1,7 @@
 /**
- * 棋子与影子的材质(v15.0):逐像素按光照算出来,没有图片素材。一扇大的柔光窗在左上。
+ * 棋子与影子的材质(v16.0):逐像素按光照算出来,没有图片素材。一扇大的柔光窗在左上。
  *
- * 黑子是哑光的石:左上一片宽而柔的光,下缘映着木色;白子温润,边缘收圆。
+ * 黑子是打磨过的石:窗映在左上,边是软的,下缘映着木色;白子温润,薄边透一点光。
  * 盘面是一块真枫木的扫描(styles.css 的 #slab),不在这里画。
  *
  * 画得慢,所以分两步:主线程先要一张小样(几毫秒),后台线程算好精图再换上 —— 只变清楚,不变样。
@@ -26,30 +26,31 @@
     const image = (w, h) => ({ w: w, h: h, d: new Uint8ClampedArray(w * h * 4) });
     const WOOD = lin("#c39869");                       // 盘面映到子的下缘
 
-    /** 一颗子:双凸透镜。中间平缓,最外一圈收圆。 */
+    /** 左上那扇窗在反射方向里的样子:圆角的长方形,四边是软的。w = 0.2 上下是打磨过又不亮眼的石头 */
+    const pane = (rx, ry, soft) => ss(0.52 + soft, 0.52 - soft, Math.abs(rx * 0.82 - ry * 0.57)) * ss(0.25 + soft, 0.25 - soft, Math.abs(rx * 0.57 + ry * 0.82 + 0.62));
+
+    /** 一颗子:双凸透镜,中间平缓,最外一圈收圆。黑白都按反射算:窗、暗的房间、底下的木头。 */
     function stone(s, variant, rr, SS) {
       const half = Math.ceil(rr * 1.9) + 2, W = half * 2, im = image(W, W), d = im.d, S2 = SS * SS, white = s === "w";
-      const j0 = (rnd(variant * 3 + 1) - 0.5) * 0.06, j1 = (rnd(variant * 3 + 2) - 0.5) * 0.06;
+      const j0 = (rnd(variant * 3 + 1) - 0.5) * 0.05, j1 = (rnd(variant * 3 + 2) - 0.5) * 0.05;
       const lo = Math.floor(half - rr) - 1, hi = Math.ceil(half + rr) + 1, c = [0, 0, 0];
+      const SHELL = [0.90, 0.878, 0.832], THIN = [0.085, 0.06, 0.03], SLATE = [0.0085, 0.0088, 0.0095], COOL = [0.96, 0.985, 1.03];
       for (let py = lo; py < hi; py++) for (let px = lo; px < hi; px++) {
         let r0 = 0, g0 = 0, b0 = 0, n = 0;
         for (let q = 0; q < S2; q++) {
           const x = (px + ((q % SS) + 0.5) / SS - half) / rr, y = (py + (((q / SS) | 0) + 0.5) / SS - half) / rr, r = Math.hypot(x, y);
           if (r >= 1) continue;
-          const sl = 0.44 * r + 0.44 * Math.pow(r, 9), k = r > 1e-6 ? sl / r : 0;
-          const nx = x * k, ny = y * k, nz = Math.sqrt(Math.max(1 - nx * nx - ny * ny, 0.01));
-          const nl = cl(-0.4 * nx - 0.58 * ny + 0.71 * nz, 0, 1), amb = 0.5 + 0.5 * nz;
-          // 左上一片柔窗光:宽、软,没有光点;下缘映一点木色
-          const wx = x + 0.3 + j0, wy = y + 0.38 + j1, u = (wx * 0.82 - wy * 0.57) / 0.62, v = (wx * 0.57 + wy * 0.82) / 0.4, win = Math.exp(-u * u - v * v);
-          const bounce = Math.pow(r, 5) * cl(x * 0.35 + y * 0.94, 0, 1);
+          const sl = 0.40 * r + 0.52 * Math.pow(r, 12), k = r > 1e-6 ? sl / r : 0;
+          const nx = x * k + j0, ny = y * k + j1, nz = Math.sqrt(Math.max(1 - nx * nx - ny * ny, 0.01));
+          const rx = 2 * nz * nx, ry = 2 * nz * ny, edge = Math.pow(1 - nz, 3);
+          const nl = cl(-0.36 * nx - 0.52 * ny + 0.775 * nz, 0, 1), low = Math.pow(r, 6) * cl(x * 0.35 + y * 0.94, 0, 1);
           if (white) {
-            const li = 0.36 * amb + 0.63 * nl;
-            c[0] = 0.93 * li + win * 0.075; c[1] = 0.905 * li + win * 0.075; c[2] = 0.855 * li + win * 0.075;
-            for (let j = 0; j < 3; j++) c[j] = c[j] * (1 - 0.2 * bounce) + bounce * 0.1 * WOOD[j];
+            const win = pane(rx, ry, 0.22) * 0.085, thru = Math.pow(r, 5) * cl(x * 0.45 + y * 0.89, 0, 1);   // thru:光从薄边透过来
+            const li = (0.36 + 0.66 * Math.pow(nl, 1.5) - 0.07 * Math.pow(r, 9)) * (1 - 0.1 * low);
+            for (let j = 0; j < 3; j++) c[j] = SHELL[j] * li + win + thru * THIN[j] + edge * 0.1;
           } else {
-            const li = 0.8 * amb + 0.9 * nl, rim = Math.pow(r, 14) * cl(-x * 0.5 - y * 0.8, 0, 1) * 0.03;
-            c[0] = 0.012 * li + win * 0.025 + rim; c[1] = 0.0115 * li + win * 0.0255 + rim; c[2] = 0.0112 * li + win * 0.026 + rim;
-            for (let j = 0; j < 3; j++) c[j] += bounce * 0.03 * WOOD[j];
+            const win = pane(rx, ry, 0.24) * 0.05 * (0.72 + 0.4 * r), sky = cl(0.5 - 0.5 * ry - 0.2 * rx, 0, 1);
+            for (let j = 0; j < 3; j++) c[j] = SLATE[j] * (0.6 + 0.8 * nl) + win * COOL[j] + sky * 0.01 + edge * 0.16 * (0.35 + sky) + low * 0.075 * WOOD[j];
           }
           r0 += c[0]; g0 += c[1]; b0 += c[2]; n++;
         }

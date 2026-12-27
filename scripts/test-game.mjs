@@ -987,8 +987,8 @@ const Practice = ctx.GobanPractice;
     assert(shapes.length === 10 && shapeWhite >= 1 && shapeBlack >= 1,
       "电脑布的均衡开局两边都有人要(拿白 " + shapeWhite + " · 拿黑 " + shapeBlack + ")");
     const i18nSrc = fs.readFileSync(path.join(root, "src/web/js/i18n.js"), "utf8");
-    assert(/swap2\.placeAi[\s\S]{0,200}黑通常更好[\s\S]{0,40}执白/.test(i18nSrc), "中文提示说了「黑通常更好,布得均衡它才会执白」");
-    assert(/swap2\.placeAi[\s\S]{0,240}black is usually better[\s\S]{0,60}take white/.test(i18nSrc), "英文提示说了同一件事");
+    assert(/swap2\.placeAi[\s\S]{0,200}摆得均衡，电脑才会执白/.test(i18nSrc), "中文提示说了:摆得均衡,它才会执白");
+    assert(/swap2\.placeAi[\s\S]{0,240}takes white only if they are balanced/.test(i18nSrc), "英文提示说了同一件事");
     assert(!/几乎总选黑|almost always takes black/.test(i18nSrc), "旧说法(几乎总选黑 / 你执白)不再出现");
   }
 
@@ -1005,7 +1005,7 @@ const Practice = ctx.GobanPractice;
     const hx = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
     const lm = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
     const rt = (a2, b2) => { const l1 = lm(hx(a2)), l2 = lm(hx(b2)); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05); };
-    const weak = beds.filter((b) => rt(bg.includes(b) ? onBed[bg.indexOf(b)] : dots[0], b) < 3);
+    const weak = beds.filter((b) => rt(bg.includes(b) ? onBed[bg.indexOf(b)] : onBed[beds.indexOf(b) - bg.length], b) < 3);
     assert(weak.length === 0, "失着点在每种底上都过 3:1 (" + weak.join(" ") + ")");
     const [r, g, b] = hx(dots[0]);
     assert(r > g * 1.5 && r > b * 1.5, "失着点是红系 (" + dots[0] + ")");
@@ -3202,10 +3202,10 @@ const Practice = ctx.GobanPractice;
   let e = b0; const path1 = [];
   for (const r of [1, 1, -1, 1, 0, -1]) { e = S.matchNext(e, r, MAX); path1.push(e.l); }
   assert(JSON.stringify(path1) === JSON.stringify([7, 9, 9, 10, 10, 9]), "相当:转向之前一步两级;之后赢一局升一级、输两局才退一级,和棋不动 (" + path1 + ")");
-  // v10.0:连输到第三局起一局退一级;赢一局就清零
+  // v16.0:连输第三局退一级,第四局起一局退两级;赢一局就清零
   let f = { l: 8, s: 1, d: 1, v: 9 }; const path2 = [];
   for (const r of [-1, -1, -1, -1, 1, -1]) { f = S.matchEntry({ free: { b: S.matchNext(f, r, MAX) } }, "b", "free"); path2.push(f.l); }
-  assert(JSON.stringify(path2) === JSON.stringify([8, 7, 6, 5, 6, 6]), "相当:连输到第三局起退得快,存取之后零头不丢 (" + path2 + ")");
+  assert(JSON.stringify(path2) === JSON.stringify([8, 7, 6, 4, 5, 5]), "相当:连输第三局退一级,第四局起一局退两级,存取之后零头不丢 (" + path2 + ")");
   let lo = b0, hi = b0; for (let i = 0; i < 40; i++) { lo = S.matchNext(lo, -1, MAX); hi = S.matchNext(hi, 1, MAX); }
   assert(lo.l === 1 && hi.l === MAX, "相当:两头封住 (" + lo.l + "/" + hi.l + ")");
   const st = { free: { b: { l: 9, s: 1, d: 1, v: 9 } }, renju: { b: { l: 4, s: 1, d: -1, v: 9 } } };

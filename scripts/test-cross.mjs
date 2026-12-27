@@ -1139,7 +1139,7 @@ if (runShard(1)) {
       };
       const out = { surfaces: [], text: [] };
       for (const [sel, label, pseudo, prop] of [["#more-menu", "菜单"], [".toast", "toast"],
-                                  [".swap2-bar", "swap2 条"], [".badge", "badge"],
+                                  ["#settings-modal .modal", "设置"], [".badge", "badge"],
                                   // v6:选中的主题是小棋盘外的一圈墨,开关的底画在 ::before 上
                                   [".theme-row button.active .theme-swatch", "主题选中态", null, "boxShadow"],
                                   ['.switch[aria-pressed="true"]', "开关开启态", "::before"]]) {

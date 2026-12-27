@@ -100,7 +100,7 @@
   function matchScore(won, assisted) { return won > 0 && assisted ? 0 : won; }
   /**
    * 一局之后的下一条。won:1 赢 · -1 输 · 0 和(不动)。
-   * v10.0:赢一局升一级,输一局只退半级,连输到第三局起一局退一级 —— 停下来的地方是你赢四成上下:
+   * v10.0:赢一局升一级,输一局只退半级,连输到第三局退一级,v16.0 起第四局往后一局退两级 —— 停下来的地方是你赢四成上下:
    * 它总比你强一点,但不会一直压着你打。级别是整数,欠着的半级记在 o 里,连输几局记在 k 里。
    * 找位置的头几局(步长 2)照旧对称地退。
    */
@@ -110,7 +110,7 @@
     let l = e.l, o = e.o || 0;
     if (won > 0) l += s;
     else if (s === 2) l -= 2;
-    else if (k >= 3) l -= 1;
+    else if (k >= 3) l -= k >= 4 ? 2 : 1;
     else if (o) { l -= 1; o = 0; } else o = 1;
     return { l: Math.max(1, Math.min(max, l)), s: s, d: won, o: o, k: k, v: MATCH_V };
   }
