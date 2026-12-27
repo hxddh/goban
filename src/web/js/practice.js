@@ -1704,20 +1704,20 @@
     const s0 = sols[0];
     if (!s0) return out;
     if (p.type === "win1" || p.type === "fork") {
-      for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(47,158,94,0.9)" });
+      for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(20,84,46,0.95)" });
     } else if (p.type === "defend") {
       const oppo = Core.opp(p.side);
       for (const w of winCells(bd, oppo, p.renju)) {
-        for (const q of lineStones(w.r, w.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
+        for (const q of lineStones(w.r, w.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(156,21,8,0.95)" });
       }
     } else if (p.type === "hold") {
       const oppo = Core.opp(p.side), k = Ai3.findVCF(bd, oppo, VCF_DEPTH, !!p.renju);
-      if (k) for (const q of lineStones(k.r, k.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
+      if (k) for (const q of lineStones(k.r, k.c, oppo)) out.push({ r: q.r, c: q.c, ring: "rgba(156,21,8,0.95)" });
     } else if (p.type === "vcf") {
-      for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(47,158,94,0.9)" });
+      for (const q of lineStones(s0.r, s0.c, p.side)) out.push({ r: q.r, c: q.c, ring: "rgba(20,84,46,0.95)" });
     } else if (p.type === "forbid") {
       for (const s of sols) {
-        for (const q of lineStones(s.r, s.c, "b")) out.push({ r: q.r, c: q.c, ring: "rgba(192,57,43,0.9)" });
+        for (const q of lineStones(s.r, s.c, "b")) out.push({ r: q.r, c: q.c, ring: "rgba(156,21,8,0.95)" });
       }
     }
     return out;
@@ -1741,7 +1741,7 @@
     }
     // 固定顺序会泄露答案(正解总在第一个),按坐标排序即可 —— 与答案无关
     cells.sort((a, b) => a.r - b.r || a.c - b.c);
-    return cells.map((q) => ({ r: q.r, c: q.c, ring: "rgba(201,145,30,0.95)" }));
+    return cells.map((q) => ({ r: q.r, c: q.c, ring: "rgba(112,64,0,0.95)" }));
   }
 
   function vcfMarks() {

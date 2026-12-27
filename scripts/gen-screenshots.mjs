@@ -66,7 +66,7 @@ const browser = await chromium.launch({
   executablePath: process.env.CHROMIUM_PATH || undefined,
 });
 const ctx = await browser.newContext({
-  viewport: { width: 860, height: 896 },
+  viewport: { width: 1100, height: 896 },
   deviceScaleFactor: 2,
 });
 

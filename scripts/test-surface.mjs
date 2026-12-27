@@ -423,7 +423,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const shown = (id) => page.evaluate((i) => { const e = document.getElementById(i);
     return !!e && e.offsetParent !== null && e.getBoundingClientRect().height > 0 && getComputedStyle(e).visibility !== "hidden"; }, id);
   const overlap = await page.evaluate(() => {
-    const w = document.getElementById("welcome-bar"), b = document.getElementById("board");
+    const w = document.getElementById("welcome-bar"), b = document.getElementById("slab");
     if (!w || w.hidden) return "no-welcome";
     const r1 = w.getBoundingClientRect(), r2 = b.getBoundingClientRect();
     return r1.left < r2.right && r1.right > r2.left && r1.top < r2.bottom && r1.bottom > r2.top;
@@ -795,7 +795,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   for (const [w, h] of [[760, 600], [1024, 768], [1280, 800], [1440, 900]]) {
     await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(450);
     widths[w] = await page.evaluate(() => ({ hscroll: document.documentElement.scrollWidth > innerWidth,
-      overlap: (() => { const a = document.getElementById("board-wrap").getBoundingClientRect();
+      overlap: (() => { const a = document.getElementById("slab").getBoundingClientRect();
         const d = document.getElementById("review-side"); if (!d || d.hidden) return false; const b = d.getBoundingClientRect();
         return !(b.right <= a.left + 1 || b.left >= a.right - 1 || b.bottom <= a.top + 1 || b.top >= a.bottom - 1); })() }));
   }
@@ -1167,17 +1167,15 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     .filter((v) => !/^(none|var\(--shadow-[a-z012]+\)|var\(--surface-edge\)|(inset )?0 0 0 [\d.]+px .*)$/.test(v));
   // 边框一律走 --hair,不再有写死的 1px 实线;卡片那一块也是
   const solid1 = [...css.matchAll(/border(?:-(?:top|bottom|left|right))?:\s*1px solid[^;]*;/g)].map((m) => m[0]);
-  // v12.0:宽窗口里三种卡片是同一张卡片:18px 圆角、18 × 16 内边距、同一档影子、没有框
-  // v15.0:宽窗口里结果不再是卡片,直接写在右边那一栏的桌面上;卡片只剩练习、复盘两张
-  const plainEnd = /\| none \| 0px \| rgba\(0, 0, 0, 0\)$/.test(cards["end-card"] || ""); delete cards["end-card"];
-  const cardHair = plainEnd && Object.values(cards).every((v) => /^18px \| 18px 16px \| .+ \| 0px \| rgb\(252, 249, 244\)$/.test(v));
+  // v15.0:宽窗口里没有卡片了 —— 结果、复盘、练习都直接写在右边那一栏的桌面上,一个样
+  const cardHair = Object.values(cards).every((v) => /\| none \| 0px \| rgba\(0, 0, 0, 0\)$/.test(v));
   const cardStyles = new Set(Object.values(cards));
   const ok =
     Object.values(screens).every((x) => x.small.length === 0 && x.bold.length === 0 && x.combos.length <= 6 && x.heavy <= 50 && x.titles <= 1) &&
     Object.values(cards).every(Boolean) && cardStyles.size === 1 &&
     shadows.length === 0 && /^0?\.5px$/.test(hair) && solid1.length === 0 && cardHair &&
     practiceGap >= 0 && practiceGap <= 12 && sideH.ls === "normal" && sideH.tt === "none" && dots.length === 0;
-  report("S19 v2.1 界面精修:字 ≥12px · 无 700 · 一屏 ≤6 种字号字重 · 粗字 ≤50% · 两种卡片一个样、结果直接写在桌上 · 阴影三档 · Retina 0.5px 描边 · 练习卡片无空行 · 小标题不拉字距 · 中点两边留空", ok,
+  report("S19 v2.1 界面精修:字 ≥12px · 无 700 · 一屏 ≤6 种字号字重 · 粗字 ≤50% · 结果、复盘、练习一个样(直接写在桌上) · 阴影三档 · Retina 0.5px 描边 · 练习卡片无空行 · 小标题不拉字距 · 中点两边留空", ok,
     JSON.stringify({ screens, cards, shadows, hair, solid1, cardHair, practiceGap, sideH, dots }));
 }
 

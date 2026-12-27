@@ -24,7 +24,6 @@
     0 1px 0 #8a623c, 0 2px 0 #7a5532, 0 3px 0 #68482c,
     0 4px 3px rgba(0,0,0,.36), 2px 8px 12px rgba(0,0,0,.24), 9px 22px 40px rgba(0,0,0,.26);
   --radius-slab: 14px;
-  --rule: transparent;
   --muted: #5d5851; --on-board: #3a2412;
   --desk: #f4f1ec; --desk-2: #b3aea8; --desk-red: #ff7a68; --desk-good: #9fd0ae; --desk-pri-fg: #22201d;
   --panel: #fcf9f4; --glass: #fffdf9; --pri: #2b2622;
@@ -38,7 +37,6 @@
     inset 0 .5px 0 rgba(255,255,255,.9), 0 1px 0 #d9d5cb, 0 2px 0 #c4c0b6, 0 3px 0 #aeaaa1,
     0 4px 3px rgba(12,16,24,.30), 2px 8px 12px rgba(12,16,24,.20), 9px 22px 40px rgba(12,16,24,.22);
   --radius-slab: 5px;
-  --rule: rgba(104,136,184,.22);
   --muted: #5c5954; --on-board: #434a5b;
   --desk: #f6f4ef; --desk-2: #cfd0d0; --desk-red: #ffb3a6; --desk-good: #bfe3ca; --desk-pri-fg: #232a3a;
   --panel: #fdfbf6; --glass: #fffefb; --pri: #2c3242;
@@ -56,7 +54,7 @@
   --lh-tight: 1.2; --lh-ui: 1.35; --lh-text: 1.6;
 
   /* 尺寸 */
-  --chrome-h: 50px; --edge: 11px; --side: 22px;   /* --edge:窄窗口里板离窗口边;--side:宽窗口里浮着的东西离窗口边 */
+  --chrome-h: 50px; --edge: 8px; --side: 22px;   /* --edge:窄窗口里板离窗口边;--side:宽窗口里浮着的东西离窗口边 */
   --ctl-h: 34px; --btn-h: 34px;
   --radius-xs: 3px; --radius-sm: 8px; --radius-md: 9px; --radius-lg: 18px; --radius-btn: 11px; --radius-tile: 14px;
   --hair: 1px;
@@ -74,7 +72,7 @@
 }
 @media (min-resolution: 2dppx) { :root { --hair: .5px; } }
 /* 小窗口:留白还给棋盘 */
-@media (max-height: 700px), (max-width: 640px) { :root { --chrome-h: 44px; --edge: 7px; --side: 14px; } }
+@media (max-height: 700px), (max-width: 640px) { :root { --chrome-h: 44px; --edge: 6px; --side: 14px; } }
 
 /* ---- 底 ---- */
 * { box-sizing: border-box; }
@@ -140,14 +138,10 @@ button, select { font: inherit; color: inherit; -webkit-appearance: none; appear
 #surface { position: absolute; inset: 0; background: url("img/grain.png") 0 0 / 128px 128px, var(--surface); }
 #slab {
   position: absolute; inset: var(--over, 8px); z-index: -1; border-radius: var(--radius-slab); box-shadow: var(--shadow-slab);
-  /* 练习本的方格一直印到纸边,与棋盘的十五路对齐(--pitch / --grid-x / --grid-y 由 layoutDock 给) */
-  background:
-    linear-gradient(90deg, var(--rule) var(--hair), transparent var(--hair)) var(--grid-x, 0) 0 / var(--pitch, 56px) 100%,
-    linear-gradient(var(--rule) var(--hair), transparent var(--hair)) 0 var(--grid-y, 0) / 100% var(--pitch, 56px),
-    var(--slab);
+  background: var(--slab);
 }
-/* 直接写在桌上的字:浅色;主按钮反过来 */
-.chrome, #app:not(.col) .dock, .side-h, #app.col :is(.review-tools, .welcome-bar, .retry-bar), #app.result .dock {
+/* 直接写在桌上的字:浅色;主按钮反过来。下拉的箭头也要浅色 */
+.chrome, .dock {
   --text: var(--desk); --muted: var(--desk-2); --red: var(--desk-red); --bad: var(--desk-red); --good: var(--desk-good); --accent: var(--desk);
   --pri: var(--desk); --pri-fg: var(--desk-pri-fg); --glass: rgba(255,255,255,.12); --seg: rgba(255,255,255,.13); --hover: rgba(255,255,255,.09);
   --shadow-1: 0 0 0 .5px rgba(255,255,255,.16);
@@ -226,7 +220,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 }
 .timeline-pos { font-size: var(--fs-micro); line-height: 1; text-align: right; }
 .review-line { position: relative; min-width: 0; }
-.review-curve { height: 50px; cursor: ew-resize; touch-action: none; }
+.review-curve { --panel: var(--bg); height: 50px; cursor: ew-resize; touch-action: none; }
 
 /* ---- 坞:复盘是棋盘下面的一条;结果、练习写在顶栏那一行;三句小话在顶栏左边 ---- */
 .dock { position: absolute; left: 0; right: 0; bottom: 0; z-index: 32; }
@@ -270,6 +264,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6' viewBox='0 0 9 6'%3E%3Cpath d='M1 1l3.5 3.5L8 1' fill='none' stroke='%231d1d1f' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 12px center, var(--glass);
 }
 .skill-select option { color: #111; background: #fff; }
+.dock .skill-select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='6' viewBox='0 0 9 6'%3E%3Cpath d='M1 1l3.5 3.5L8 1' fill='none' stroke='%23f4f1ec' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .practice-source-row { display: flex; align-items: baseline; gap: 8px; font-size: var(--fs-micro); }
 .practice-source-row:not(:has(#practice-source:not(:empty))):not(:has(#practice-source-open:not([hidden]))) { display: none; }
 .practice-feedback:empty { display: none; }
@@ -352,42 +347,43 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .seats .seat { padding: 0 6px 0 9px; width: 78px; }
 #app.col .chrome-actions .icon { width: 21px; height: 21px; stroke-width: 1.5; }
 #app.col .rule-tag { padding: 4px 0 0; }
-#app.col.tight .side-h, #app.col.tight.ended .seats { visibility: hidden; }
 #app.col .chrome-actions { position: fixed; left: var(--lane-r); width: var(--lane); top: var(--lane-y); margin-top: -17px; flex-direction: column; gap: 10px; }
 #app.col .chrome-actions .cap { flex-direction: column; height: auto; gap: 10px; }
-#app.col .review-tools { position: fixed; right: var(--side); top: var(--side); }
-#app.col .review-side-head { inset: var(--side) auto auto var(--side); height: var(--btn-h); }
-html.mac-inset #app.col .review-side-head { top: calc(var(--inset-top, 0px) + 12px); }
-#app.col .dock { left: var(--col-x); right: auto; top: var(--col-y); bottom: auto; width: var(--col-w); }
+/* 右边一栏:上面是动作,正中写着结果 / 复盘 / 练习。没有卡片 */
+#app.col .dock { left: calc(var(--lane-r) + 3px); right: auto; top: 0; bottom: 0; width: calc(var(--lane) - 3px); display: grid; align-content: center; pointer-events: none; }
+#app.col .dock > * { pointer-events: auto; }
 #app.col :is(.end-card, .review-side, .practice-card.show) {
-  display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - var(--col-y) - var(--side)); overflow-y: auto;
-  padding: 18px 16px; border-radius: var(--radius-lg); background: var(--panel); box-shadow: var(--shadow-2);
+  display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  max-height: calc(100vh - 2 * var(--lane-y) - 280px); min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 0 3px;
 }
-/* 结果:没有卡片,就写在右边那一栏的中间 */
-#app.col.result .dock { top: 50%; transform: translateY(-50%); }
-#app.col.result .end-card { padding: 0 6px; gap: 6px; align-items: center; text-align: center; background: none; box-shadow: none; border-radius: 0; }
-#app.col.result .end-card-x { display: none; }
-#app.col.result .end-card-body { font-size: var(--fs-micro); line-height: 1.5; color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; text-wrap: wrap; }
-#app.col.result .end-card-time { display: none; }
-#app.col.result .end-card-actions { width: 100%; flex-direction: column; gap: 4px; margin-top: 10px; }
-#app.col.result .end-card-actions .tool-btn { flex: none !important; padding: 0 6px; white-space: normal; }
-#app.col.result .end-card-main { align-self: center; padding: 0 16px !important; }
-#app.col .end-card-head { display: flex; align-items: center; justify-content: space-between; }
-#app.col .end-card-x { margin: -6px -8px -6px 0; color: var(--muted) !important; }
-#app.col .end-card-time { font-size: var(--fs-micro); }
-#app.col :is(.end-card-actions, .review-side-actions) { flex-wrap: wrap; margin-top: 6px; }
-#app.col :is(.end-card-actions, .review-side-actions, .practice-actions) .tool-btn { flex: 1 1 auto; }
-#app.col .end-card-main, #app.col #review-side-retry { flex: 1 1 100% !important; }
-#app.col .dock .primary { margin-left: 0; }
-#app.col .review-side-actions .primary { order: -1; }
-#app.col :is(.end-card, .review-side) { padding-bottom: 12px; }
-#app.col .review-curve { flex: none; }
-#app.col .practice-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-#app.col .practice-foot-row { position: fixed; right: var(--side); top: var(--side); }
-#app.col :is(.welcome-bar, .retry-bar, .continue-btn) { left: calc(var(--lane-l) + 8px); top: calc(max(var(--lane-y), var(--inset-top, 0px) + 26px) + 84px); }
-#app.col :is(.welcome-bar, .retry-bar) { flex-direction: column; align-items: flex-start; width: calc(var(--lane, 128px) - 16px); white-space: normal; }
-#app.col .welcome-bar .tool-btn { height: auto; min-height: 30px; padding: 6px 10px; white-space: normal; text-align: left; text-wrap: balance; border-radius: var(--radius-tile); }
-#app.col .dock .skill-select { box-shadow: var(--shadow-0); }
+#app.col :is(.end-card-body, .rs-lines, .practice-feedback, .practice-progress, .practice-source-row) { font-size: var(--fs-micro); line-height: 1.5; color: var(--muted); }
+#app.col :is(.end-card-body, .rs-head) { word-break: keep-all; overflow-wrap: anywhere; text-wrap: wrap; }
+#app.col .practice-progress { word-break: keep-all; text-wrap: balance; }
+#app.col .practice-card.show { max-height: calc(100vh - 2 * var(--lane-y) - 80px); }
+#app.col .practice-feedback.good { color: var(--good); }
+#app.col .practice-feedback.bad { color: var(--bad); }
+#app.col :is(.rs-head, .practice-task) { line-height: 1.4; }
+#app.col :is(.end-card-x, .end-card-time) { display: none; }
+#app.col :is(.end-card-actions, .review-side-actions, .practice-actions) { width: 100%; flex-direction: column; align-items: center; gap: 4px; margin-top: 6px; }
+#app.col :is(.end-card-actions, .review-side-actions, .practice-actions) .tool-btn { flex: none; margin: 0; height: auto; min-height: var(--btn-h); padding: 6px; white-space: normal; word-break: keep-all; line-height: 1.25; }
+#app.col :is(.end-card-actions, .review-side-actions, .practice-actions) .primary { padding: 6px 7px; min-width: 84px; border-radius: var(--radius-lg); }
+#app.col :is(.end-card-main, .review-side-actions .primary, .practice-actions .primary) { order: -1; }
+#app.col .review-line { width: 100%; margin-top: 6px; }
+/* 左边一栏:这一屏是什么、到哪儿了;双方的位置让给它 */
+#app.col .review-side-head { inset: 0 auto auto 0; height: 0; display: block; }
+#app.col .side-h, #app.col .review-sub, #app.col .practice-card-head { position: fixed; left: var(--lane-l); width: var(--lane); text-align: center; }
+#app.col .side-h { top: max(var(--lane-y), calc(var(--inset-top, 0px) + 26px)); margin-top: -11px; }
+#app.col .review-sub { top: calc(max(var(--lane-y), var(--inset-top, 0px) + 26px) + 18px); flex-direction: column; align-items: center; gap: 2px; }
+#app.col .practice-card-head { top: max(var(--lane-y), calc(var(--inset-top, 0px) + 26px)); margin-top: -17px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
+#app.col .practice-card-head .spacer { display: none; }
+#app.col .practice-progress { padding: 0 8px; }
+#app.col .practice-source-row { flex-direction: column; align-items: center; gap: 0; }
+#app.col :is(.review-tools, .practice-foot-row) { position: fixed; left: var(--lane-r); right: auto; width: var(--lane); top: var(--lane-y); margin-top: -17px; display: flex; flex-direction: column; align-items: center; gap: 10px; height: auto; }
+#app.col .review-tools .cap { flex-direction: column; height: auto; gap: 10px; }
+#app.col :is(.review-tools, .practice-foot-row) .icon { width: 21px; height: 21px; stroke-width: 1.5; }
+#app.col :is(.welcome-bar, .retry-bar, .continue-btn) { left: var(--lane-l); top: calc(max(var(--lane-y), var(--inset-top, 0px) + 26px) + 84px); }
+#app.col :is(.welcome-bar, .retry-bar) { width: calc(var(--lane) - 4px); padding: 0 6px 0 10px; flex-direction: column; align-items: center; gap: 10px; text-align: center; white-space: normal; text-wrap: balance; }
+#app.col .welcome-bar .tool-btn { height: auto; min-height: 30px; padding: 6px 12px; white-space: normal; text-wrap: balance; border-radius: var(--radius-tile); }
 
 /* ---- 面:菜单、新局、设置、确认、提示条 ---- */
 .popover, .modal, .toast, .swap2-bar { background: var(--panel); border: 0; box-shadow: var(--shadow-2); }
@@ -468,9 +464,9 @@ html.mac-inset #app.col .review-side-head { top: calc(var(--inset-top, 0px) + 12
 .game-row:hover .game-del, .game-row:focus-within .game-del { opacity: 1; }
 
 /* ---- 宽窗口:四张面板开在棋盘右边:同一个左缘、同一个宽度、同一个起点(v11.0,位置由 layoutDock 给)---- */
-#app.col #new-sheet { left: var(--pop-x) !important; top: var(--col-y) !important; width: var(--pop-w); padding: 16px 14px; }
-#app.col .modal-bg:not(#confirm-modal) { place-items: start; padding: var(--col-y) 0 0 var(--pop-x); background: none; }
-#app.col .modal-bg:not(#confirm-modal) .modal { width: var(--pop-w); max-height: calc(100vh - var(--col-y) - 12px); padding: 16px 14px; }
+#app.col #new-sheet { left: var(--pop-x) !important; top: var(--pop-y) !important; width: var(--pop-w); padding: 16px 14px; }
+#app.col .modal-bg:not(#confirm-modal) { place-items: start; padding: var(--pop-y) 0 0 var(--pop-x); background: none; }
+#app.col .modal-bg:not(#confirm-modal) .modal { width: var(--pop-w); max-height: calc(100vh - var(--pop-y) - 12px); padding: 16px 14px; }
 #app.col #new-sheet .setting-row { grid-template: auto 30px / 1fr; gap: 5px; min-height: 0; }
 #app.col #new-sheet .setting-k { font-size: var(--fs-micro); }
 #app.col #new-sheet .setting-row > .pill { justify-self: stretch; }
