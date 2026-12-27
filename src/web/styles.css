@@ -354,10 +354,15 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .dock > * { pointer-events: auto; }
 #app.col :is(.end-card, .review-side, .practice-card.show) {
   display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
-  max-height: calc(100vh - 2 * var(--lane-y) - 280px); min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 0 3px;
+  max-height: calc(100vh - 2 * var(--lane-y) - 280px); min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 0 8px 0 5px;
 }
 #app.col :is(.end-card-body, .rs-lines, .practice-feedback, .practice-progress, .practice-source-row) { font-size: var(--fs-micro); line-height: 1.5; color: var(--muted); }
-#app.col :is(.end-card-body, .rs-head) { word-break: keep-all; overflow-wrap: anywhere; text-wrap: wrap; }
+/* 右栏窄:「甲 · 乙」一段一行,点不落在行尾行首(GobanUi.phrases) */
+#app.col .ph { display: block; }
+#app.col .ph-dot { display: none; }
+#app.col .ph-dot + .ph::first-letter { text-transform: uppercase; }
+#app.col :is(.rs-head, .practice-task) .ph:first-child:not(:only-child) { font-size: var(--fs-micro); font-weight: 500; color: var(--muted); }
+#app.col :is(.end-card-body, .rs-head, .rs-lines, .practice-task, .practice-feedback) { word-break: keep-all; overflow-wrap: anywhere; text-wrap: wrap; }
 #app.col .practice-progress { word-break: keep-all; text-wrap: balance; }
 #app.col .practice-card.show { max-height: calc(100vh - 2 * var(--lane-y) - 80px); }
 #app.col .practice-feedback.good { color: var(--good); }
@@ -377,6 +382,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .practice-card-head { top: max(var(--lane-y), calc(var(--inset-top, 0px) + 26px)); margin-top: -17px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
 #app.col .practice-card-head .spacer { display: none; }
 #app.col .practice-progress { padding: 0 8px; }
+#app.col .practice-source-row .text-link { height: auto; white-space: normal; padding: 2px 0; }
 #app.col .practice-source-row { flex-direction: column; align-items: center; gap: 0; }
 #app.col :is(.review-tools, .practice-foot-row) { position: fixed; left: var(--lane-r); right: auto; width: var(--lane); top: var(--lane-y); margin-top: -17px; display: flex; flex-direction: column; align-items: center; gap: 10px; height: auto; }
 #app.col .review-tools .cap { flex-direction: column; height: auto; gap: 10px; }
@@ -445,7 +451,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 /* 两块小棋盘,和盘上同一个画家画的。按钮自己带着 data-theme,所以板就是那套主题的 --slab */
 .theme-row { --sw-muted: var(--muted); display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 4px 2px 14px; }
 .theme-row button { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0; border: 0; border-radius: var(--radius-tile); background: none; color: var(--sw-muted); font-weight: 500; white-space: nowrap; cursor: pointer; }
-.theme-swatch { height: 88px; border-radius: var(--radius-tile); background: var(--slab); box-shadow: 0 0 0 .5px rgba(0,0,0,.16); cursor: pointer; }
+.theme-swatch { width: 100%; aspect-ratio: 18 / 11; border-radius: var(--radius-tile); background: var(--slab); box-shadow: 0 0 0 .5px rgba(0,0,0,.16); cursor: pointer; }
 .theme-row button:hover, .theme-row button.active { color: var(--text); }
 .theme-row button.active { font-weight: 600; }
 .theme-row button.active .theme-swatch { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text); }
@@ -475,7 +481,6 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .modal .setting-row > .pill { justify-self: end; width: 120px; }
 #app.col .keys-table tr + tr { margin-top: 8px; }
 #app.col .theme-row { gap: 10px; }
-#app.col .theme-swatch { height: 66px; }
 #app.col .game-open { flex-wrap: wrap; gap: 0 10px; }
 #app.col .game-meta { flex: 1 1 100%; font-size: var(--fs-micro); }
 #app.col #slots-modal .close-row { flex-wrap: wrap; }

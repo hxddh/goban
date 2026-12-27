@@ -20,7 +20,7 @@ const srv = http.createServer((q, s) => {
 await new Promise((r) => srv.once("listening", r));
 const channel = process.env.CHANNEL === undefined ? "msedge" : process.env.CHANNEL;
 const b = await chromium.launch(channel ? { channel } : { executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined });
-const p = await b.newPage({ viewport: { width: 1100, height: 896 } });
+const p = await b.newPage({ viewport: { width: 1200, height: 896 } });
 await p.goto(`http://localhost:${srv.address().port}/index.html`);
 const out = JSON.parse(await p.evaluate(`(async () => { ${fs.readFileSync(path.join(here, "webview-probe.js"), "utf8")} })()`));
 console.log(out);

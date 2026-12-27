@@ -145,7 +145,29 @@
     bar.hidden = false;
   }
 
+  /** 「甲 · 乙」拆成几段放进 el(v15.1):横排照旧连着读,窄栏里 CSS 让一段占一行。textContent 不变 */
+  function phrases(el, text) {
+    if (el.textContent === text && (el.firstElementChild || !text)) return;
+    el.textContent = "";
+    String(text).split(" · ").forEach((part, i) => {
+      if (i) { const dot = document.createElement("span"); dot.className = "ph-dot"; dot.textContent = " · "; el.append(dot); }
+      const s = document.createElement("span"); s.className = "ph"; s.textContent = part; el.append(s);
+    });
+  }
+
+  /** 「从第 20 手重下」窄了只在「手」后面换行 */
+  function retryLabel(el, text) {
+    if (el.textContent === text) return;
+    const m = /^(.*\u624b)(.+)$/.exec(text);
+    if (!m) { el.textContent = text; return; }
+    const at = document.createElement("span");
+    at.style.whiteSpace = "nowrap"; at.textContent = m[1];
+    el.replaceChildren(at, document.createElement("wbr"), m[2]);
+  }
+
   global.GobanUi = {
+    phrases,
+    retryLabel,
     toast,
     formatDuration,
     modalFocusables,

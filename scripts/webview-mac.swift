@@ -45,7 +45,7 @@ let app = NSApplication.shared
 let cfg = WKWebViewConfiguration()
 let files = Files(), nav = Nav()
 cfg.setURLSchemeHandler(files, forURLScheme: "zero")
-let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1100, height: 896), configuration: cfg)
+let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 896), configuration: cfg)
 view.navigationDelegate = nav
 let win = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
 win.contentView = view

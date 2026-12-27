@@ -1078,7 +1078,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     thinking.w.on && thinking.w.dots && !thinking.b.on && thinking.b.name === "你" && thinking.w.name === "电脑" &&
     yourTurn.b.on && !yourTurn.w.on &&
     /^(\d+) \/ \1$/.test(b24) &&
-    end.w.on && end.w.tag === "胜" && end.b.lose &&
+    end.w.on && end.w.tag === "" && end.b.lose &&
     sessionToasts.length === 0 && kinds.size <= 20 &&
     swap2.said === 1 && !swap2.toast && swap2.bar && swap2.aiWhite &&
     /^从第 \d+ 手重下$/.test(labels.end) && /^从第 \d+ 手重下$/.test(labels.review) && !practiceBtn &&
@@ -1109,7 +1109,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
       const r = e.getBoundingClientRect();
       const cs = getComputedStyle(e);
       if (r.width < 2 || r.height < 2 || cs.visibility === "hidden" || e.offsetParent === null || +cs.opacity === 0) continue;
-      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: parseFloat(cs.fontSize) >= 17 || !!e.closest(".practice-task") }); // 练习的题目每天不同,长短不该左右这条
+      out.push({ t: txt.slice(0, 12), size: parseFloat(cs.fontSize), weight: +cs.fontWeight, n: txt.length, title: parseFloat(cs.fontSize) >= 17 || (!!e.closest(".practice-task") && parseFloat(cs.fontSize) >= 14) }); // 练习的题目每天不同,长短不该左右这条
     }
     return out;
   });
@@ -1650,6 +1650,60 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     && out.chips.some(([i, t]) => i === 6 && !t) && out.chips.every(([i, t]) => t === (i % 2 === 1)) && /^你的失着 \d+$/.test(out.stat)
     && page.__errors.length === 0;
   report("S28 v11.0 启动第一眼就是最终位置 · 四张面板同位同宽、不压棋盘的格子 · 自己的失误排「今日」第一题 · 复盘把电脑的失着收成灰的", ok, JSON.stringify(Object.assign(out, { errs: page.__errors })));
+  await page.close();
+}
+
+// ---- S29 v15.1 右边一栏松开:一段一行、不贴边 · 胜负只写一处 · 预览不变形 · 提示圈不压线 ----
+{
+  const page = await newPage();
+  const out = {};
+  // 自己的失误排「今日」第一题:多出「来自你的对局 / 回到原局」一行。字体换成更宽的(没有就用系统的),CI 上量到过 1px
+  await page.evaluate(() => GobanArchive.add({ history: [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c })),
+    ruleSet: "free", mode: "ai", difficulty: "normal", humanColor: "w", result: "b", startedAt: 1, endedAt: 2, durationMs: 1 }));
+  await page.addStyleTag({ content: '* { font-family: "DejaVu Sans", Verdana, system-ui, sans-serif !important; }' });
+  const read = () => page.evaluate(() => {
+    const slab = document.getElementById("slab").getBoundingClientRect(), bad = [], card = [...document.querySelectorAll("#end-card, #review-side, #practice-modal")].find((e) => e.checkVisibility());
+    let room = 99;
+    const w = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
+    while (w.nextNode()) {
+      const n = w.currentNode, e = n.parentElement;
+      if (!n.textContent.trim() || !e.checkVisibility() || e.closest(".sr-only, select")) continue;
+      const r = document.createRange(); r.selectNodeContents(n);
+      for (const q of r.getClientRects()) if (q.width > 1 && q.left >= slab.right - 1) room = Math.min(room, q.left - slab.right, innerWidth - q.right);
+      if (/·/.test(n.textContent) && e.closest(".end-card-body, .rs-head, .practice-task, .practice-progress")) bad.push(n.textContent);
+    }
+    return { room: Math.round(room), bad };
+  });
+  for (const w of [1200, 1100]) for (const la of ["zh", "en"]) {
+    await page.setViewportSize({ width: w, height: 896 });
+    await page.evaluate((l) => {
+      document.querySelector('#lang-seg [data-lang="' + l + '"]').click();
+      document.getElementById("btn-new").click(); document.querySelector('#mode-seg [data-mode="pvp"]').click(); document.getElementById("new-start").click();
+    }, la);
+    await page.waitForTimeout(450);
+    for (const [r, c] of [[7, 7], [6, 8], [8, 8], [6, 6], [6, 7], [8, 7], [9, 9], [10, 10], [5, 7], [4, 7], [9, 7], [7, 9], [9, 8], [9, 6], [10, 7], [7, 10], [11, 6], [8, 9], [9, 10], [3, 7], [9, 11]]) {
+      await page.evaluate(([r, c]) => {
+        const cv = document.getElementById("board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width;
+        cv.dispatchEvent(new MouseEvent("click", { clientX: q.left + (g.pad + c * g.step) * s, clientY: q.top + (g.pad + r * g.step) * s, bubbles: true }));
+      }, [r, c]);
+      await page.waitForTimeout(50);
+    }
+    await page.waitForFunction(() => document.querySelector("#end-card .endcard-key") && !document.getElementById("end-card").hidden, null, { timeout: 15000 });
+    const o = out[w + la] = { end: await read(), tag: await page.evaluate(() => document.getElementById("seat-b-tag").hidden && !!document.getElementById("end-card-title").textContent) };
+    await page.evaluate(() => document.getElementById("end-card-review").click()); await page.waitForTimeout(900);
+    o.review = await read();
+    await page.keyboard.press("Escape"); await page.waitForTimeout(200);
+    await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(600);
+    o.practice = await read();
+    await page.keyboard.press("Escape"); await page.waitForTimeout(200);
+  }
+  await page.evaluate(() => document.getElementById("settings-btn").click()); await page.waitForTimeout(300);
+  out.swatch = await page.evaluate(() => [...document.querySelectorAll(".theme-swatch")].map((c) => { const r = c.getBoundingClientRect(); return +((r.width / r.height) / (c.width / c.height)).toFixed(3); }));
+  const src = fs.readFileSync(path.join(webRoot, "js/practice.js"), "utf8");
+  out.ring = /step \/ 2 - lw \/ 2/.test(src);
+  const ok = Object.entries(out).filter(([k]) => /^1/.test(k)).every(([, o]) => o.tag && [o.end, o.review, o.practice].every((x) => x.room >= 5 && !x.bad.length))
+    && out.swatch.every((v) => Math.abs(v - 1) < 0.01) && out.ring && page.__errors.length === 0;
+  report("S29 v15.1 右边一栏:一段一行、离两边至少 5px(1200、1100,中英)· 胜负只写一处 · 主题预览不变形 · 提示圈不压线", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
 }
 

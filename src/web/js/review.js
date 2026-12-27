@@ -672,7 +672,7 @@
             else if (dg.ownVcf) tac = t("review.sb.tactic.vcf");
             else if (dg.ownVct) tac = t("review.sb.tactic.vct");
           }
-          detail.textContent += " · " + (tac ? verdict + " · " + tac : verdict);
+          global.GobanUi.phrases(detail, detail.textContent + " · " + (tac ? verdict + " · " + tac : verdict));
         }
       } else if (!info) {
         const p = document.createElement("div");
@@ -684,8 +684,8 @@
         head.className = "rs-head";
         const who = t(info.color === "b" ? "side.black" : "side.white");
         // v1.74(B10):「第 11 手」不从数字后面断开
-        head.textContent = (t("review.blunderRow", { n: info.i, color: who }) + " · " + info.reason)
-          .replace(/\u7b2c (\d+) \u624b/g, "\u7b2c\u00a0$1\u00a0\u624b").replace(/\b(move|Move) (\d+)/g, "$1\u00a0$2");
+        global.GobanUi.phrases(head, (t("review.blunderRow", { n: info.i, color: who }) + " · " + info.reason)
+          .replace(/\u7b2c (\d+) \u624b/g, "\u7b2c\u00a0$1\u00a0\u624b").replace(/\b(move|Move) (\d+)/g, "$1\u00a0$2"));
         ex.appendChild(head);
         const ol = document.createElement("ol");
         ol.className = "rs-lines";

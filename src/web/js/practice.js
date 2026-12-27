@@ -1463,9 +1463,11 @@
         // 色弱也分得出「这是提示」而不是「这是答案」。
         g.save();
         g.beginPath();
-        g.arc(x, y, step * (activeBoard()[m.r][m.c] ? D.STONE_R + 0.08 : 0.3), 0, Math.PI * 2);
+        const lw = Math.max(1.5, dpr * 2.2);
+        // v15.1:圈的外沿正好到半格,挨着的两颗子各圈各的,不互相压线
+        g.arc(x, y, activeBoard()[m.r][m.c] ? step / 2 - lw / 2 : step * 0.3, 0, Math.PI * 2);
         g.strokeStyle = m.ring;
-        g.lineWidth = Math.max(1.5, dpr * 1.6);
+        g.lineWidth = lw;
         g.setLineDash(activeBoard()[m.r][m.c] ? [] : [Math.max(2, dpr * 2), Math.max(2, dpr * 2)]);
         g.stroke();
         g.restore();
@@ -1516,7 +1518,7 @@
   function setTask(key) {
     taskKey = key;
     const el = document.getElementById("practice-task");
-    if (el) el.textContent = key ? t(key) : (cur ? taskText() : "");
+    if (el) global.GobanUi.phrases(el, key ? t(key) : (cur ? taskText() : ""));
   }
   function setNext(key) {
     nextKey = key;
@@ -1540,11 +1542,11 @@
     const el = document.getElementById("practice-progress");
     if (el) {
       if (!cur) {
-        el.textContent = pool.length
+        global.GobanUi.phrases(el, pool.length
           ? t("practice.progress.done", { total: pool.length, score: score })
-          : "";
+          : "");
       } else {
-        el.textContent = t("practice.progress.at", { n: idx + 1, total: pool.length, score: score });
+        global.GobanUi.phrases(el, t("practice.progress.at", { n: idx + 1, total: pool.length, score: score }));
       }
     }
     const src = document.getElementById("practice-source");

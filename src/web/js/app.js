@@ -1430,7 +1430,7 @@
     bar.hidden = !retry;
     if (!retry) return;
     const msg = document.getElementById("retry-msg");
-    if (msg) msg.textContent = t("retry.bar", { n: retry.ply, who: t(humanColor === "b" ? "side.black" : "side.white") });
+    if (msg) Ui.phrases(msg, t("retry.bar", { n: retry.ply, who: t(humanColor === "b" ? "side.black" : "side.white") }));
   }
 
   /** v1.74(B10):「第 11 手」「move 11」内部用不断行空格粘住,换行不会把数字和「手」拆开 */
@@ -1501,14 +1501,14 @@
         const p = document.createElement("div");
         p.className = "endcard-key";
         const reason = key.reason;
-        p.textContent = glueMove(mode === "ai" ? t("endcard.keyOwn", { n: key.i, reason: reason })
-          : t("endcard.key", { n: key.i, color: t(key.color === "b" ? "side.black" : "side.white"), reason: reason }));
+        Ui.phrases(p, glueMove(mode === "ai" ? t("endcard.keyOwn", { n: key.i, reason: reason })
+          : t("endcard.key", { n: key.i, color: t(key.color === "b" ? "side.black" : "side.white"), reason: reason })));
         body.appendChild(p);
       }
     }
     if (retryBtn) {
       retryBtn.hidden = !key || !!retry;
-      if (key) { retryBtn.dataset.ply = String(key.i); retryBtn.textContent = t("endcard.retry", { n: key.i }); }
+      if (key) { retryBtn.dataset.ply = String(key.i); Ui.retryLabel(retryBtn, t("endcard.retry", { n: key.i })); }
     }
     if (backBtn) backBtn.hidden = !retry;
     if (reviewBtn) reviewBtn.hidden = !!retry;
@@ -1528,7 +1528,7 @@
     // 只在重下线上留一个「再试一次」—— 那是练习闭环里的下一步,顶栏没有它
     if (againBtn) {
       againBtn.hidden = !retry;
-      if (retry) againBtn.textContent = t("endcard.retry", { n: retry.ply });
+      if (retry) Ui.retryLabel(againBtn, t("endcard.retry", { n: retry.ply }));
     }
   }
 
@@ -2417,7 +2417,7 @@
       seat.classList.toggle("on", over ? won : !opening && started && turn === c);
       seat.classList.toggle("lose", over && !won && !drew);
       const tag = document.getElementById("seat-" + c + "-tag");
-      tag.hidden = !(won || drew);
+      tag.hidden = !(won || drew) || endCardOn;   // v15.1:胜负在右边写着,这里不再写一遍
       tag.textContent = won ? t("seat.win") : drew ? t("seat.draw") : "";
     }
   }
@@ -2524,7 +2524,7 @@
     const sideRetry = document.getElementById("review-side-retry");
     if (sideRetry) {
       sideRetry.hidden = inSandbox() || offOriginal || viewIndex < 1;
-      if (viewIndex >= 1) sideRetry.textContent = t("endcard.retry", { n: viewIndex });
+      if (viewIndex >= 1) Ui.retryLabel(sideRetry, t("endcard.retry", { n: viewIndex }));
     }
     // v1.71:没有可复盘的(不足两手)就不显示「复盘」,不再是一个只会说「先下几手」的按钮
     const reviewBtn = document.getElementById("sgf-review");
