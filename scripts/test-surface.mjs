@@ -1657,6 +1657,10 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
 {
   const page = await newPage();
   const out = {};
+  // 自己的失误排「今日」第一题:多出「来自你的对局 / 回到原局」一行。字体换成更宽的(没有就用系统的),CI 上量到过 1px
+  await page.evaluate(() => GobanArchive.add({ history: [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c })),
+    ruleSet: "free", mode: "ai", difficulty: "normal", humanColor: "w", result: "b", startedAt: 1, endedAt: 2, durationMs: 1 }));
+  await page.addStyleTag({ content: '* { font-family: "DejaVu Sans", Verdana, system-ui, sans-serif !important; }' });
   const read = () => page.evaluate(() => {
     const slab = document.getElementById("slab").getBoundingClientRect(), bad = [], card = [...document.querySelectorAll("#end-card, #review-side, #practice-modal")].find((e) => e.checkVisibility());
     let room = 99;

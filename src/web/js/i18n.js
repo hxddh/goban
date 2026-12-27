@@ -827,7 +827,7 @@
       "practice.task.forbid": "{who} to play · find Black's forbidden point",
       "practice.src.renju": " · Renju rules",
       "practice.src.ply": " · move {n}",
-      "practice.src.open": "Back to that game",
+      "practice.src.open": "Open that game",
       "practice.back": "Back to the game",
       "practice.hint": "Hint",
       "practice.hint.more": "More hint",

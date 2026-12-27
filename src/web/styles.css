@@ -382,6 +382,7 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .practice-card-head { top: max(var(--lane-y), calc(var(--inset-top, 0px) + 26px)); margin-top: -17px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
 #app.col .practice-card-head .spacer { display: none; }
 #app.col .practice-progress { padding: 0 8px; }
+#app.col .practice-source-row .text-link { height: auto; white-space: normal; padding: 2px 0; }
 #app.col .practice-source-row { flex-direction: column; align-items: center; gap: 0; }
 #app.col :is(.review-tools, .practice-foot-row) { position: fixed; left: var(--lane-r); right: auto; width: var(--lane); top: var(--lane-y); margin-top: -17px; display: flex; flex-direction: column; align-items: center; gap: 10px; height: auto; }
 #app.col .review-tools .cap { flex-direction: column; height: auto; gap: 10px; }
