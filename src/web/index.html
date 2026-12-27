@@ -40,8 +40,8 @@
       <!-- v2.0:顶栏左边是两个座位 —— 轮到谁,谁的座位亮;电脑想的时候,它的座位里三个点在动;
            下完了,赢的一方写「胜」。状态那句话与「你执黑 · 普通」不再显示,只留给读屏(下面两个 sr-only) -->
       <div class="seats" id="seats" aria-hidden="true">
-        <span class="seat" id="seat-b"><canvas class="seat-stone b" width="72" height="72" aria-hidden="true"></canvas><span class="seat-name" id="seat-b-name"></span><span class="seat-sub" id="seat-b-sub"></span><span class="seat-tag" id="seat-b-tag" hidden></span></span>
-        <span class="seat" id="seat-w"><canvas class="seat-stone w" width="72" height="72" aria-hidden="true"></canvas><span class="seat-name" id="seat-w-name"></span><span class="seat-sub" id="seat-w-sub"></span><span class="seat-tag" id="seat-w-tag" hidden></span></span>
+        <span class="seat" id="seat-b"><canvas class="seat-stone b" width="144" height="144" aria-hidden="true"></canvas><span class="seat-name" id="seat-b-name"></span><span class="seat-sub" id="seat-b-sub"></span><span class="seat-tag" id="seat-b-tag" hidden></span></span>
+        <span class="seat" id="seat-w"><canvas class="seat-stone w" width="144" height="144" aria-hidden="true"></canvas><span class="seat-name" id="seat-w-name"></span><span class="seat-sub" id="seat-w-sub"></span><span class="seat-tag" id="seat-w-tag" hidden></span></span>
         <span class="rule-tag" id="rule-tag" hidden></span>
       </div>
       <span class="chrome-label" id="chrome-label" hidden></span>
@@ -75,10 +75,6 @@
         <div class="sr-only" id="board-announce" role="status" aria-live="polite"></div>
         <!-- v1.75:练习时题目画在这里,与对局棋盘同一个位置、同样大 -->
         <canvas id="practice-board" class="practice-board" hidden tabindex="0" role="application" aria-label="练习棋盘" data-i18n-aria="practice.board.aria" aria-describedby="board-announce" title="点击落子作答" data-i18n-title="practice.board.title"></canvas>
-        <div class="swap2-bar" id="swap2-bar" hidden role="group" aria-label="三手交换选择" data-i18n-aria="aria.swap2">
-          <span class="swap2-msg" id="swap2-msg" role="status" aria-live="polite"></span>
-          <div class="swap2-btns" id="swap2-btns"></div>
-        </div>
       </div>
       <div class="timeline" id="timeline-row">
         <input type="range" id="timeline" min="0" max="0" value="0" step="1" aria-label="手数" data-i18n-aria="aria.timeline" />
@@ -90,6 +86,10 @@
       <div class="welcome-bar" id="welcome-bar" hidden role="note">
         <span data-i18n="welcome.msg">点棋盘，开始一局</span>
         <button type="button" class="tool-btn" id="welcome-daily" data-i18n="welcome.daily">先做今天的 5 道题</button>
+      </div>
+      <div class="swap2-bar" id="swap2-bar" hidden role="group" aria-label="三手交换选择" data-i18n-aria="aria.swap2">
+        <span class="swap2-msg" id="swap2-msg" role="status" aria-live="polite"></span>
+        <div class="swap2-btns" id="swap2-btns"></div>
       </div>
       <section class="end-card" id="end-card" hidden aria-live="polite">
         <div class="end-card-head">
@@ -306,12 +306,17 @@
       <div class="modal">
         <h3 data-i18n="help.title">快捷键</h3>
         <table class="keys-table">
-          <tr><td data-i18n="help.hint">H · 提示</td><td data-i18n="help.hint.d">提示一手（虚线十字，不自动落子）</td></tr>
-          <tr><td data-i18n="help.arrows">← → · ↑ ↓ · Home / End · M</td><td data-i18n="help.arrows.d">复盘与回看：上一手 / 下一手 · 上一处 / 下一处失着 · 开局 / 终局 · M 手数</td></tr>
-          <tr><td data-i18n="help.kb">棋盘聚焦 · 方向键</td><td data-i18n="help.kb.d">方向键移动交叉点，Enter 落子，Esc 离开；播报坐标与禁手</td></tr>
+          <tr><td data-i18n="help.hint">H</td><td data-i18n="help.hint.d">提示一手</td></tr>
           <tr><td data-i18n="help.undo">Z / ⌘Z</td><td data-i18n="help.undo.d">悔棋</td></tr>
-          <tr><td data-i18n="help.new">N / ⌘N</td><td data-i18n="help.new.d">新局</td></tr>
-          <tr><td data-i18n="help.esc">Esc · ?</td><td data-i18n="help.esc.d">Esc 关闭弹层、离开复盘与练习；? 打开本说明</td></tr>
+          <tr><td data-i18n="help.new">N / ⌘N</td><td data-i18n="help.new.d">同样设置再来一局</td></tr>
+          <tr><td data-i18n="help.step">← →</td><td data-i18n="help.step.d">上一手、下一手</td></tr>
+          <tr><td data-i18n="help.miss">↑ ↓</td><td data-i18n="help.miss.d">上一处、下一处失着</td></tr>
+          <tr><td data-i18n="help.ends">Home / End</td><td data-i18n="help.ends.d">开局、终局</td></tr>
+          <tr><td data-i18n="help.nums">M</td><td data-i18n="help.nums.d">显示手数</td></tr>
+          <tr><td data-i18n="help.kb">Tab</td><td data-i18n="help.kb.d">选中棋盘，方向键移动</td></tr>
+          <tr><td data-i18n="help.put">Enter</td><td data-i18n="help.put.d">在选中的点落子</td></tr>
+          <tr><td data-i18n="help.esc">Esc</td><td data-i18n="help.esc.d">关闭、离开</td></tr>
+          <tr><td data-i18n="help.open">?</td><td data-i18n="help.open.d">打开这张表</td></tr>
         </table>
         <div class="close-row">
           <span class="muted app-version"><span data-i18n="help.version">版本</span> <span id="app-version">—</span></span>

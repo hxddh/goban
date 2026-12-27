@@ -34,8 +34,8 @@
       style: "stone",
       boardMid: "#c39869",
       line: "#26160e", lineA: 0.68, glint: "rgba(255, 232, 196, 0.16)", star: "#4a301c",
-      lastB: "#ff5c4d",
-      lastW: "#ff3b30",
+      lastB: "#ea6a56",
+      lastW: "#cc3a28",
       hint: "rgba(60, 34, 12, 0.85)",
       forbid: "rgba(122, 30, 18, 0.9)",
       reviewMark: "#9c1508",
@@ -97,15 +97,15 @@
   function paintFittings(themeId) {
     if (!Bake) return;
     document.querySelectorAll("canvas.seat-stone").forEach((cv) => {
-      const px = 72, g = cv.getContext("2d");
+      const px = 144, g = cv.getContext("2d");
       cv.width = cv.height = px;
       const black = cv.classList.contains("b");
-      paintStone(g, px / 2, px / 2, 21, black ? "b" : "w", themeId, { dpr: 2 });
+      paintStone(g, px / 2, px / 2, 42, black ? "b" : "w", themeId, { dpr: 2 });
       if (!black) return;                       // 深桌面上的黑子:上缘亮、下缘暗的一圈细边,不然看不见
-      const e = g.createLinearGradient(20, 14, 50, 58);
+      const e = g.createLinearGradient(40, 28, 100, 116);
       e.addColorStop(0, "rgba(255,248,238,0.62)"); e.addColorStop(1, "rgba(255,248,238,0.24)");
-      g.strokeStyle = e; g.lineWidth = 1.5;
-      g.beginPath(); g.arc(px / 2, px / 2, 20.6, 0, Math.PI * 2); g.stroke();
+      g.strokeStyle = e; g.lineWidth = 2.4;
+      g.beginPath(); g.arc(px / 2, px / 2, 41.4, 0, Math.PI * 2); g.stroke();
     });
     document.querySelectorAll("canvas.theme-swatch").forEach((cv) => {
       const w = 288, h = 176, id = cv.closest("[data-theme]").dataset.theme, th = THEMES[id], g = cv.getContext("2d");

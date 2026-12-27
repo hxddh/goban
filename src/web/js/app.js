@@ -1820,7 +1820,6 @@
       const flank = Math.floor((W - face) / 2), lane = Math.min(LANE, flank), right = Math.round(x + face / 2);
       const popW = Math.max(246, Math.min(316, flank - side));
       set("--lane", lane); set("--lane-l", flank - lane); set("--lane-r", right);
-      set("--lane-y", Math.round(y - face / 2 + face * 0.032));
       set("--pop-y", Math.round(side + 34 + 12)); set("--pop-w", popW); set("--pop-x", W - side - popW);
     } else {
       dockH = Math.ceil(dock.getBoundingClientRect().height);
@@ -1838,6 +1837,11 @@
     set("--board-size", board); set("--board-x", x); set("--board-y", y);
     const inset = Math.max(0, Math.min(over, Math.floor(pad - pitch * 0.475)));     // 板的边线上放得下整颗子
     set("--over", inset); set("--sf-b", Math.round(H - y - face / 2) + 2);
+    if (col) {   // 两边的东西落在棋盘的横线上;Mac 的红绿灯压着时,左边从第二路开始
+      const row = y - board / 2 + pad, over1 = px("--inset-top", 0);
+      set("--seat", Math.max(20, Math.min(pitch * 0.64, Math.min(LANE, (W - face) / 2) - 88)));
+      set("--lane-y", row); set("--lane-top", over1 > 0 && row - pitch / 2 < over1 ? row + pitch : row);
+    }
     set("--pitch", pitch); set("--grid-w", pitch * 14);
     set("--grid-x", (pad - inset) % pitch); set("--grid-y", (pad - inset) % pitch);
     const rim = board - inset - pad - pitch * 14;   // 最下一路到板下沿

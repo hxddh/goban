@@ -9,5 +9,5 @@
  * @module version
  */
 (function (global) {
-  global.GOBAN_VERSION = "15.1.0";
+  global.GOBAN_VERSION = "16.0.0";
 })(typeof window !== "undefined" ? window : globalThis);
