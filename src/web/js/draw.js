@@ -557,6 +557,7 @@
     const th = THEMES[themeId] || THEMES.wood;
     const end = pad + step * (SIZE - 1);
     const hair = dpr >= 2 ? 1 : inkW(dpr);     // 2 倍屏上盘内线只用 1 个物理像素
+    const ink = Math.pow(0.5 / Math.max(0.5, hair / dpr), 0.45);   // v15.1:普通屏上线宽一倍,按宽度调淡,看着一样轻
     const rule = (color, alpha, lineW, off) => {
       ctx.strokeStyle = color; ctx.globalAlpha = alpha; ctx.lineWidth = lineW; ctx.lineCap = "butt";
       ctx.beginPath();
@@ -571,10 +572,10 @@
       for (const [r, c] of STARS) { ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step + off, Math.max(1.8, step * 0.039) * k, 0, Math.PI * 2); ctx.fill(); }
     };
     if (th.glint) {                                           // 刻进木头里的线:暗线旁边一丝亮
-      rule(th.glint, 1, hair, hair);
+      rule(th.glint, ink, hair, hair);
       ctx.fillStyle = th.glint; dot(hair, 1.04);
     }
-    rule(th.line, th.lineA, hair, 0);
+    rule(th.line, th.lineA * ink, hair, 0);
     ctx.fillStyle = th.star; dot(0, 1);
     if (o.coords) {
       ctx.save();
