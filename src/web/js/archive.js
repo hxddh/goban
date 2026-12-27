@@ -124,6 +124,20 @@
     return persist(load().filter((g) => g.id !== id));
   }
 
+  /** 拿掉一局,交出它和它的位置;putBack 原样放回去(v17.0 删除可撤销) */
+  function take(id) {
+    const arr = load(), at = arr.findIndex((g) => g.id === id);
+    if (at < 0) return null;
+    const rec = arr.splice(at, 1)[0];
+    return persist(arr) ? { rec: rec, at: at } : null;
+  }
+  function putBack(gone) {
+    const arr = load();
+    if (arr.some((g) => g.id === gone.rec.id)) return true;
+    arr.splice(gone.at, 0, gone.rec);
+    return persist(arr);
+  }
+
   /**
    * 给某一局挂一条分支(重下关键一手的结果)。同一 ply 只留最新一条:
    * 用户反复重下同一手,看的是最后那次。
@@ -139,5 +153,5 @@
 
   function clear() { Host.storageRemove(KEY); }
 
-  global.GobanArchive = { KEY, MAX, validMoves, load, add, get, update, remove, removeByEndedAt, addLine, clear };
+  global.GobanArchive = { KEY, MAX, validMoves, load, add, get, update, remove, take, putBack, removeByEndedAt, addLine, clear };
 })(typeof window !== "undefined" ? window : globalThis);

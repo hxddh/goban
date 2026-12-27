@@ -517,8 +517,23 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
   transition: opacity var(--dur-panel) var(--ease), transform var(--dur-panel) var(--ease);
 }
 .toast.show { opacity: 1; transform: translateX(-50%); }
-.toast.show.has-action { display: inline-flex; align-items: center; gap: 12px; pointer-events: auto; }
+.toast.has-action { display: inline-flex; align-items: center; gap: 12px; }
+.toast.show.has-action { pointer-events: auto; }
+.toast:not(.show) .toast-act { visibility: hidden; transition: visibility var(--dur-panel) var(--ease); }
 .toast-act { padding: 0 2px; border: 0; background: none; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* v17.0:「撤销」摆在棋盘外面 —— 宽窗口在左栏最下面,窄窗口在顶栏那一行 */
+.toast.back { top: calc((var(--chrome-h) - 36px) / 2); white-space: nowrap; }
+#app.col .toast.back { left: var(--lane-l); top: auto; bottom: calc(100vh - var(--lane-y) - var(--pitch) * 14 - 16px); width: calc(var(--lane) - 4px); padding: 0 6px 0 10px; background: none; box-shadow: none; color: var(--muted); transform: none; white-space: normal; text-wrap: balance; flex-direction: column; justify-content: center; gap: 10px; }
+#app.col .toast.back .toast-act { min-height: 30px; padding: 6px 16px; border-radius: 999px; background: var(--glass); box-shadow: var(--shadow-1); text-decoration: none; }
+
+/* v17.0:来去对称 —— 面板怎么来的就怎么走。不认 allow-discrete 的内核照旧直接消失 */
+@supports (transition-behavior: allow-discrete) {
+  .popover, .modal-bg, .modal { transition: opacity var(--dur-ui) var(--ease), transform var(--dur-ui) var(--ease), display var(--dur-ui) var(--ease) allow-discrete; }
+  .popover[hidden], .modal-bg:not(.show) { opacity: 0; pointer-events: none; }
+  .popover[hidden], .modal-bg:not(.show) .modal { transform: translateY(-6px); }
+}
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-panel); animation-timing-function: var(--ease-loop); }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

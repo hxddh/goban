@@ -156,14 +156,7 @@
       toast(parsed.error || t("import.parseFail"));
       return false;
     }
-    if (history.length) {
-      const ok = await confirmNative(
-        t("import.confirm"),
-        t("import.title"),
-        { ok: t("import.ok"), cancel: t("dlg.cancel") }
-      );
-      if (!ok) return false;
-    }
+    const held = holdGame();
     // 规则随棋谱走(v1.63):RU[Renju] 的棋谱在自由档下也按连珠读,反之亦然。
     // 没写 RU 的棋谱保持当前规则。切换只影响这一局,设置里的档位不动。
     const importRule = parsed.ruleSet === "renju" || parsed.ruleSet === "free" ? parsed.ruleSet : ruleSet;
@@ -181,6 +174,7 @@
       return false;
     }
     const s = applied.session;
+    liftStones(s.board);
     const ruleSwitched = importRule !== ruleSet;
     if (ruleSwitched) {
       ruleSet = importRule;
@@ -211,6 +205,7 @@
     sync();
     saveGame();
     // v2.0:导入完不再弹一句 —— 棋盘、座位、规则标签和「续下」已经说明了这是什么局
+    offerBack(held);
     return true;
   }
 
@@ -470,18 +465,58 @@
     }
   }
 
-  async function requestNewGame() {
-    // v1.71:下完的局早已自动存进对局记录,不必再问「放弃当前对局?」
-    if (history.length && result === "play") {
-      const ok = await confirmNative(
-        t("newgame.confirm"),
-        t("newgame.ok"),
-        { ok: t("newgame.ok"), cancel: t("dlg.cancel") }
-      );
-      if (!ok) return;
-    }
+  /**
+   * v17.0:能撤销的就不问。离开一局没下完的棋之前整个留一份(棋局、偏好、「相当」的级别、正看到第几手),
+   * 走了以后几秒内点「撤销」原样回来;在新的一局里落了子,就算不要了。
+   */
+  let goBack = null;
+  function holdGame() {
+    if (!history.length) return null;
+    return { snap: JSON.parse(JSON.stringify(serialize())), view: viewIndex, prefs: Object.assign({}, prefs),
+      match: Host.storageGet(MATCH_KEY), review: Review.isSideOpen(), card: endCardOn };
+  }
+  function offerBack(held) {
+    if (!held) return;
+    offerUndo(t("back.left"), () => soft(() => returnTo(held)));
+  }
+  function offerUndo(msg, fn) {
+    Ui.toast(msg, { label: t("back.undo"), onClick: fn, back: true, onGone: () => { goBack = null; } });
+    goBack = () => { Ui.hideToast(); fn(); };
+  }
+  function dropBack() { if (goBack) Ui.hideToast(); }
+  function returnTo(h) {
+    abortThinking();
+    gameGen += 1;
+    resetSessionContext();
+    if (!applySnapshot(h.snap)) return;
+    prefs = h.prefs;
+    if (h.match == null) Host.storageRemove(MATCH_KEY); else Host.storageSet(MATCH_KEY, h.match);
+    placeAnim = null;
+    takeAnim = null;
+    if (result !== "play" && lastStatsEndedAt) statsRecordedGen = gameGen;
+    saveSettings();
+    syncSettingsUI();
+    Review.setSideOpen(h.review);
+    if (h.review) Review.compute();
+    if (h.card && result !== "play") showEndCard(0);
+    setViewIndex(h.view);
+    saveGame();
+    maybeAiTurn();
+  }
+
+  /** v17.0:整个画面要换的时候(换主题、撤销),新旧两张画面柔和地交替一次。不支持的就直接换 */
+  function soft(fn) {
+    if (!document.startViewTransition || Draw.prefersReducedMotion()) { fn(); return; }
+    const v = document.startViewTransition(fn);
+    for (const p of [v.ready, v.finished]) p.catch(() => {});
+  }
+
+  function requestNewGame() {
+    // v17.0:不问,直接开;没下完的给几秒「撤销」。下完的早已自动存进对局记录
+    const held = result === "play" ? holdGame() : null;
     // reset() bumps gameGen so any in-flight AI timeout cannot place.
     reset(); // v1.71:棋盘清空就是反馈,不再弹「新局已开始」
+    offerBack(held);
   }
 
   function applyTheme(id) {
@@ -515,9 +550,21 @@
     return GameState.resultFromBoard(boardAfter(n), isRenju()).winLine;
   }
 
+  /** 盘上有、下一刻没有的子:一颗颗拿起来,从左上到右下(v17.0)。next = 下一刻的棋盘 */
+  function liftStones(next) {
+    const stones = [];
+    for (let r = 0; r < SIZE; r++) for (let c = 0; c < SIZE; c++) if (board[r][c] && !next[r][c]) stones.push({ r, c, s: board[r][c] });
+    if (!stones.length) return;
+    if (stones.length > 2) for (const q of stones) q.d = (q.r + q.c) * 8;
+    takeAnim = { t0: performance.now(), stones, last: Math.max(...stones.map((q) => q.d || 0)) };
+    ensureAnimLoop();
+  }
+
   function setViewIndex(n) {
     viewIndex = Math.max(0, Math.min(n, history.length));
-    board = boardAfter(viewIndex);
+    const next = boardAfter(viewIndex);
+    liftStones(next);
+    board = next;
     winLine = winLineForView(viewIndex);
     hoverCell = null;
     clearHint();
@@ -1593,13 +1640,10 @@
 
   // --- v1.63: 对局库 ---
   /** 打开对局库里的一局:下完的以复盘打开(停在第 ply 手、侧栏复盘面板打开);没下完的接着下。 */
-  async function openArchivedGame(id, ply) {
+  function openArchivedGame(id, ply) {
     const g = Archive.get(id);
     if (!g) { toast(t("games.missing")); return; }
-    if (history.length && result === "play" && !retry && lastArchiveId !== id) {
-      const ok = await confirmNative(t("games.openConfirm"), t("games.openTitle"), { ok: t("games.open"), cancel: t("dlg.cancel") });
-      if (!ok) return;
-    }
+    const held = result === "play" && !retry && lastArchiveId !== id ? holdGame() : null;
     abortThinking();
     retry = null;
     gameGen += 1;
@@ -1627,6 +1671,7 @@
     setViewIndex(typeof ply === "number" ? Math.max(0, Math.min(ply, history.length)) : history.length);
     saveGame();
     if (resume) maybeAiTurn();
+    offerBack(held);
   }
 
   function renderGamesList() {
@@ -2098,6 +2143,7 @@
     clearHint();
     clearAnalysis();
     clearVariation();
+    if (!fromAi) dropBack();
     placeAnim = { r, c, t0: performance.now(), ai: !!fromAi };
     ensureAnimLoop();
     const line = findWin(r, c, turn);
@@ -2163,6 +2209,7 @@
   }
 
   function undo() {
+    if (goBack && history.length <= undoFloor()) { goBack(); return; } // 新局里还没落子:Z 撤的是「开新局」
     if (Swap2.isActive()) return; // no undo mid-opening
     if (appEl.classList.contains("reviewing")) return; // v1.76:复盘时没有「悔棋」,Z 也不悔
 
@@ -2207,7 +2254,7 @@
     importPaused = false;
     viewIndex = history.length;
     board = boardAfter(history.length);
-    takeAnim = { t0: performance.now(), stones: before.slice(history.length).map((m, i) => ({ r: m.r, c: m.c, s: (history.length + i) % 2 ? "w" : "b" })) };
+    takeAnim = { t0: performance.now(), last: 0, stones: before.slice(history.length).map((m, i) => ({ r: m.r, c: m.c, s: (history.length + i) % 2 ? "w" : "b" })) };
     ensureAnimLoop();
     if (wasRecorded) {
       // v3.2.1:从库里打开、接着下完的那一局,终局是写回原条目的。悔棋要把它退回「进行中」
@@ -2255,6 +2302,7 @@
     // 电脑还在布那 3 子时点新局:玩家一手没下
     const played = humanStones() > 0 && !Swap2.isAiPlacing();
     if (gameFromPrefs(mode === "ai" && played, mode === "ai" ? prevColor : null)) saveSettings();
+    liftStones(emptyBoard());
     board = emptyBoard();
     turn = "b";
     result = "play";
@@ -2647,6 +2695,7 @@
     announce: announce,
     // v1.75:练习在主棋盘上。开着时把对局那一套让出来,顶栏写「每日挑战 · 第 1 / 5 题」
     onState: (st) => {
+      if (st.open) dropBack();
       const was = appEl.classList.contains("practicing");
       appEl.classList.toggle("practicing", !!st.open);
       practiceStatus = st.open ? [st.title, st.progress].filter(Boolean).join(" · ") : "";
@@ -2696,14 +2745,14 @@
   if (slotsModalEl) slotsModalEl.onclick = (ev) => { if (ev.target === slotsModalEl) closeSlots(); };
   const gamesListEl = document.getElementById("games-list");
   if (gamesListEl) {
-    gamesListEl.addEventListener("click", async (ev) => {
+    gamesListEl.addEventListener("click", (ev) => {
       const b = ev.target.closest("button[data-id]");
       if (!b) return;
       if (b.classList.contains("game-open")) openArchivedGame(b.dataset.id, null);
       else if (b.classList.contains("game-del")) {
-        if (!(await confirmNative(t("games.delConfirm"), t("slot.delTitle"), { ok: t("slot.delOk"), cancel: t("dlg.cancel") }))) return;
-        Archive.remove(b.dataset.id);
+        const gone = Archive.take(b.dataset.id);
         renderGamesList();
+        if (gone) offerUndo(t("back.deleted"), () => { Archive.putBack(gone); renderGamesList(); });
       }
     });
   }
@@ -2722,7 +2771,7 @@
   document.getElementById("theme-seg").onclick = (ev) => {
     const b = ev.target.closest("button[data-theme]");
     if (!b) return;
-    applyTheme(b.dataset.theme); // 棋盘当场换色,不再复述
+    if (b.dataset.theme !== themeId) soft(() => applyTheme(b.dataset.theme)); // 棋盘当场换色,不再复述
   };
   document.getElementById("opt-sound").onclick = () => {
     soundOn = !soundOn;
@@ -2783,20 +2832,17 @@
     syncSettingsUI();
   }
   function toggleSheet() { if (sheetEl.hidden) openSheet(); else closeSheet(); }
-  async function startFromSheet() {
+  function startFromSheet() {
     const S = sheet || sheetChoice();
     closeSheet();
-    // 下完的局早已自动留存,不问;没下完的才问一句(与 N 同一条)
-    if (history.length && result === "play") {
-      const ok = await confirmNative(t("newgame.confirm"), t("newgame.ok"), { ok: t("newgame.ok"), cancel: t("dlg.cancel") });
-      if (!ok) return;
-    }
+    const held = result === "play" ? holdGame() : null; // 与 N 同一条
     applyMode(S.mode);
     difficulty = prefs.difficulty = S.difficulty;
     if (S.colorTouched) prefs.humanColor = S.color;
     prefs.rule = S.rule;
     saveSettings();
     reset({ keepSettings: true });
+    offerBack(held);
     // v2.0:换了规则不再弹一句;座位后面挂着规则标签,swap2 的说明在棋盘上的提示条里
   }
   function openMenu() {

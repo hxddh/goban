@@ -41,30 +41,52 @@
     return audioCtx;
   }
 
-  /** Cached short white-noise buffer — reused for every stone's "clack". */
-  let noiseBuf = null;
-  function noiseBuffer(ctx) {
-    if (noiseBuf) return noiseBuf;
-    const n = Math.floor(ctx.sampleRate * 0.06);
-    noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
-    const d = noiseBuf.getChannelData(0);
-    let seed = 0x2545f491; // deterministic — no Math.random needed
-    for (let i = 0; i < n; i++) {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-      d[i] = (seed / 0x40000000 - 1) * (1 - i / n); // fade toward silence
+  /**
+   * 石子敲在薄木板上(v17.0)。以前是一小段噪声加一个三角波,要 9 毫秒才到最响,听着发闷;
+   * 真的硬物相碰不到 1 毫秒。现在照着碰撞来算:一下极短的接触力,同时敲响木板(低,几十毫秒)
+   * 和石子(高,几毫秒),再加几次很轻的近处反射。每一手现算,没有两下是一样的。
+   * [频率 Hz, 衰减到 1/e 的秒数, 强弱]
+   */
+  const BOARD = [[196, 0.030, 0.42], [338, 0.026, 0.62], [530, 0.021, 0.62], [805, 0.016, 0.62], [1240, 0.011, 0.6], [1830, 0.0075, 0.55]];
+  const STONE = [[2850, 0.0052, 0.55], [4300, 0.0036, 0.38], [6100, 0.0024, 0.2]];
+  const LOUD = 0.075; // 与旧的落子声一样响(前 50 毫秒的均方根)
+  function knock(rate, color, a) {
+    const n = Math.floor(rate * 0.3), out = new Float32Array(n), dry = new Float32Array(n);
+    const force = new Float32Array(Math.ceil(rate * 0.008));
+    const w = Math.max(3, Math.round(rate * (color === "b" ? 0.0004 : 0.00032) * (1 + jitter(0.08))));
+    const second = Math.round(rate * (0.00475 + jitter(0.00125)));  // 子落稳时极轻的第二下
+    let sum = 0;
+    for (let i = 0; i < w; i++) {
+      const f = Math.pow(Math.sin(Math.PI * i / w), 2);
+      sum += f; force[i] += f; force[second + i] += 0.16 * f;
     }
-    return noiseBuf;
+    const pitch = Math.pow(2, (a.cents + jitter(25)) / 1200) * (color === "b" ? 1 : 1.03);
+    const ring = (f, d, g) => {
+      const th = 2 * Math.PI * f / rate, r = Math.exp(-1 / (d * rate));
+      const c1 = 2 * r * Math.cos(th), c2 = -r * r, k = g * Math.sin(th) * r / sum;
+      let y1 = 0, y2 = 0, x1 = 0;
+      for (let i = 0; i < n; i++) {
+        const y = c1 * y1 + c2 * y2 + k * x1;
+        x1 = i < force.length ? force[i] : 0;
+        y2 = y1; y1 = y;
+        dry[i] += y;
+      }
+    };
+    for (const [f, d, g] of BOARD) ring(f * pitch * (1 + jitter(0.01)), d * a.dur, g * (1 + jitter(0.15)));
+    for (const [f, d, g] of STONE) ring(f * pitch * (color === "b" ? 1 : 1.06), d, g * a.bp * (1 + jitter(0.2)));
+    out.set(dry);
+    for (const [ms, g] of [[7.3, 0.1], [11.9, 0.07], [18.7, 0.045]]) {
+      let y = 0;
+      for (let i = Math.round(ms * rate / 1000), j = 0; i < n; i++, j++) { y = 0.35 * dry[j] + 0.65 * y; out[i] += g * y; }
+    }
+    return out;
   }
 
   /**
    * The one voice. Every pitched sound in the app is a call to this.
    *
-   * `glide` exists because the stone body sweeps its pitch over 0.08s while
-   * its envelope runs 0.12s — folding the two into one duration would have
-   * changed a sound this version is not supposed to touch.
-   *
    * @param {AudioContext} ctx
-   * @param {{at:number, f0:number, f1?:number, glide?:number, peak:number,
+   * @param {{at:number, f0:number, peak:number,
    *          attack?:number, dur:number, tail?:number, type?:string}} o
    */
   function tone(ctx, o) {
@@ -72,12 +94,6 @@
     const g = ctx.createGain();
     osc.type = o.type || "triangle";
     osc.frequency.setValueAtTime(o.f0, o.at);
-    // v3.3:落子的音高起伏走 detune(音分),不动 f0 —— f0 是这个声音的身份,
-    // 闸门 AA 正是按黑 250 / 白 340 把落子声从旋律里剔出去的
-    if (o.detune && osc.detune) osc.detune.setValueAtTime(o.detune, o.at);
-    if (o.f1 && o.f1 !== o.f0) {
-      osc.frequency.exponentialRampToValueAtTime(o.f1, o.at + (o.glide || o.dur));
-    }
     // 0 is not a legal target for an exponential ramp — 0.0001 is the floor
     // this module has always used to mean silence.
     g.gain.setValueAtTime(0.0001, o.at);
@@ -89,24 +105,25 @@
     osc.stop(o.at + o.dur + (o.tail || 0.01));
   }
 
-  /** A short sequence of `tone` calls, spaced evenly. Returns the end time. */
+  /** 木条被敲出一个音(v17.0):音高在基音上,近四倍频处有一个很快就没的泛音 —— 和落子声同一种材质 */
+  function bar(ctx, o) {
+    tone(ctx, { at: o.at, f0: o.f0, type: "sine", peak: o.peak, attack: 0.002, dur: o.dur });
+    tone(ctx, { at: o.at, f0: o.f0 * 3.93, type: "sine", peak: o.peak * 0.28, attack: 0.001, dur: Math.min(0.09, o.dur * 0.3) });
+  }
+
+  /** A short sequence of `bar` calls, spaced evenly. Returns the end time. */
   function motif(ctx, at, freqs, gap, o) {
-    freqs.forEach((f, i) => tone(ctx, Object.assign({}, o, { at: at + i * gap, f0: f })));
+    freqs.forEach((f, i) => bar(ctx, Object.assign({}, o, { at: at + i * gap, f0: f })));
     return at + freqs.length * gap;
   }
 
   /**
-   * 每一手的手感。v3.3 之前每一子的声音逐个采样相同,连下几手就是机器在敲。
-   * 真的棋子每次落下的角度、力度都不一样,所以给三样东西各一点起伏:
-   *   音高 ±3%(±50 音分以内)、清脆度(带通中心 ±6%)、力度(±12%)。
-   * 再小听不出来,再大就像换了一副棋子。accent 在这之上整体挪一小步:
-   *   threat 力度 ×1.15、带通 ×1.08、音高 +20 音分 —— 「啪」得实一点、亮一点;
-   *   win    力度 ×1.25、带通 ×0.92、音高 −60 音分、木体音长 1/3 —— 沉一点,落得住。
-   * 都比一手和下一手的随机起伏大不了多少:它是手感,不是提示音。
+   * 三种手的轻重。accent 在每一手自己的起伏之上整体挪一小步,都不比起伏大多少:它是手感,不是提示音。
+   *   threat 实一点、亮一点;win 沉一点,落得住。(bp:石子那一半的多少)
    */
   const ACCENT = {
-    threat: { gain: 1.15, bp: 1.08, cents: 20, dur: 1 },
-    win: { gain: 1.25, bp: 0.92, cents: -60, dur: 1.33 },
+    threat: { gain: 1.15, bp: 1.2, cents: 20, dur: 1 },
+    win: { gain: 1.25, bp: 0.85, cents: -60, dur: 1.33 },
   };
   /**
    * delayMs 毫秒之后(子碰到盘面的那一刻)在时间轴上是几点(v10.0)。声音从排上到真的响还要经过
@@ -118,44 +135,19 @@
   }
   function jitter(span) { return (Math.random() * 2 - 1) * span; }
 
-  // A stone on a wooden board is a percussive click (bandpassed noise) plus a
-  // short woody body resonance — far more tactile than a bare sine beep.
   function playMove(color, accent, delayMs) {
     if (!enabled()) return;
     try {
       const ctx = ensureAudio();
-      const t0 = when(ctx, delayMs);
       const a = ACCENT[accent] || { gain: 1, bp: 1, cents: 0, dur: 1 };
-      const vel = a.gain * (1 + jitter(0.12));
-      const cents = a.cents + jitter(45);
-      // 1) the clack: brief bandpassed noise burst
-      const src = ctx.createBufferSource();
-      src.buffer = noiseBuffer(ctx);
-      // 噪声缓冲是固定的那一段;播放速率和起播点各随机一点,每一下的「沙」都不一样
-      if (src.playbackRate) src.playbackRate.value = 1 + jitter(0.04);
-      const bp = ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.value = (color === "b" ? 1650 : 2050) * a.bp * (1 + jitter(0.06));
-      bp.Q.value = 0.9;
-      const ng = ctx.createGain();
-      ng.gain.setValueAtTime(0.22 * vel, t0);
-      ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
-      src.connect(bp); bp.connect(ng); ng.connect(ctx.destination);
-      src.start(t0, Math.random() * 0.008); src.stop(t0 + 0.06);
-      // 2) the body: fast-decaying woody tone, black lower than white.
-      // v6:木板不是一个音。厚木受敲时,基音之上约 2.7 倍处还有一个更短的泛音 —— 有它才是「木」,
-      // 只有基音听着像敲塑料盒。它走同一个 tone(),响度是基音的三成,四分之一的时间就没了
-      tone(ctx, {
-        at: t0,
-        f0: color === "b" ? 250 : 340,
-        f1: color === "b" ? 180 : 250,
-        detune: cents,
-        glide: 0.08, peak: 0.1 * vel, attack: 0.008, dur: 0.12 * a.dur, tail: 0.01,
-      });
-      tone(ctx, {
-        at: t0, f0: color === "b" ? 675 : 918, type: "sine", detune: cents,
-        peak: 0.03 * vel, attack: 0.004, dur: 0.035, tail: 0.01,
-      });
+      const data = knock(ctx.sampleRate, color, a);
+      const buf = ctx.createBuffer(1, data.length, ctx.sampleRate);
+      buf.getChannelData(0).set(data);
+      const src = ctx.createBufferSource(), g = ctx.createGain();
+      src.buffer = buf;
+      g.gain.value = LOUD * a.gain * (1 + jitter(0.12));
+      src.connect(g); g.connect(ctx.destination);
+      src.start(when(ctx, delayMs));
     } catch (_) {}
   }
 
@@ -185,23 +177,21 @@
       let tc, chord, sustain, peak;
       if (outcome === "loss") {
         tc = motif(ctx, t0, [392, 329.63, 261.63], 0.1,
-          { peak: 0.09, attack: 0.02, dur: 0.26, tail: 0.02 }) + 0.02;
+          { peak: 0.09, dur: 0.42 }) + 0.02;
         chord = [261.63, 392];          // C4 + G4 — 纯五度,不表态
         sustain = 0.5; peak = 0.05;
       } else if (outcome === "draw") {
         tc = motif(ctx, t0, [523.25, 392], 0.1,
-          { peak: 0.08, attack: 0.02, dur: 0.24, tail: 0.02 }) + 0.02;
+          { peak: 0.08, dur: 0.42 }) + 0.02;
         chord = [261.63, 392];
         sustain = 0.35; peak = 0.045;
       } else {
         tc = motif(ctx, t0, [523.25, 659.25, 783.99, 1046.5], 0.085,
-          { peak: 0.11, attack: 0.02, dur: 0.24, tail: 0.02 }) + 0.02;
+          { peak: 0.11, dur: 0.42 }) + 0.02;
         chord = [523.25, 659.25, 783.99];
         sustain = 0.6; peak = 0.06;
       }
-      chord.forEach((f) => tone(ctx, {
-        at: tc, f0: f, type: "sine", peak: peak, attack: 0.04, dur: sustain, tail: 0.04,
-      }));
+      chord.forEach((f) => bar(ctx, { at: tc, f0: f, peak: peak, dur: sustain * 1.4 }));
     } catch (_) {}
   }
 
@@ -214,11 +204,11 @@
     try {
       const ctx = ensureAudio();
       // 答题时棋子和判定是同一次点击,两个声音叠在一起会糊成一团。落在落子声的
-      // 尾巴上(body 的包络是 0.12s),读起来就是「子落下 → 判定」两拍,和视觉上
+      // 尾巴上(木板的余音几十毫秒),读起来就是「子落下 → 判定」两拍,和视觉上
       // 「棋子出现 → 标记染成红/绿」的顺序一致。用 Web Audio 的时间轴排,不用
       // setTimeout —— 前者是采样精确的,后者会被主线程的重绘挤开。
       motif(ctx, ctx.currentTime + 0.14, correct ? [659.25, 783.99] : [392, 329.63], 0.09,
-        { peak: correct ? 0.07 : 0.06, attack: 0.012, dur: 0.12, tail: 0.01 });
+        { peak: correct ? 0.07 : 0.06, dur: 0.26 });
     } catch (_) {}
   }
 
