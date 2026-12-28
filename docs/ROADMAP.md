@@ -1,6 +1,19 @@
-# Goban 路线图 — v17.1.0(本版) · 历史版本
+# Goban 路线图 — v17.2.0(本版) · 历史版本
 
-## v17.1.0 · 本版内容 —— 赢得明白
+## v17.2.0 · 本版内容 —— 都留着
+
+依据与量法见 [REVIEW-v17.2](REVIEW-v17.2.md),改动见 [release-notes/v17.2.0](../.github/release-notes/v17.2.0.md)。
+
+| 项 | 做了什么 | 闸门 |
+|---|---|---|
+| 对局库 | 100 → 500 局;满了写明;往年带年份 | `test-surface` S33 |
+| 备份 | 库再大也装得进 640 KB | `test-game` v17.2 |
+| 练习 | 点开不再现扫整个对局库 | `test-surface` S33 |
+| 对局列表 | 底边淡出,不切半行字 | `test-surface` S33 |
+
+不做:动棋力、画面、新模式、新主题、新设置。
+
+## v17.1.0 —— 赢得明白
 
 依据与量法见 [REVIEW-v17.1](REVIEW-v17.1.md),改动见 [release-notes/v17.1.0](../.github/release-notes/v17.1.0.md)。
 

@@ -544,7 +544,7 @@
     { type: "fork", side: "w", b: [[5,7],[5,9],[7,6],[7,7],[8,5],[9,6],[10,8]], w: [[8,7],[8,9],[9,7],[10,6],[10,7],[10,9]], sol: [[7,9]] },
   ];
 
-  /** deps: { getGames(): [{id, history, renju, human?, over?}], openSource(id, ply) }
+  /** deps: { getGames(): [{id, history, renju, human?, over?}], openSource(id, ply), onReady() 对局库里的题补齐了 }
    *  human:人机局里人执哪色(双人局没有);over:下完了 */
   let deps = { getGames: () => [], openSource: null };
   let pool = [];
@@ -808,7 +808,7 @@
 
   /** Scanning a full shelf costs ~180ms and usually finds nothing new. */
   let gamePuzzleCache = { sig: null, out: [] };
-  const FROM_GAMES_MAX = 24, MINE_MAX = 48;
+  const FROM_GAMES_MAX = 24, MINE_MAX = 48, WARM_GAP_MS = 30;
   /** 每局最多几道「挡杀」,从终局往回数 —— 最靠近输掉那一刻、又还挡得住的几手 */
   const HOLD_PER_GAME = 2, HOLD_TRIES = 5;
 
@@ -818,13 +818,15 @@
    * 100 局时每次 sync() 要 75–106ms。现在每手只重算正在下的这一局。
    */
   const perGameCache = new Map();
-  const PER_GAME_CACHE_MAX = 256;
+  const PER_GAME_CACHE_MAX = 1200; // 装得下整个对局库(500 局)还有余,不然满了一清、每次又从头扫
 
-  let holdQuota = Infinity, holdLeft = false, warming = false;
+  function gameKey(g) {
+    return (g.id || "") + (g.renju ? "R" : "") + (g.over ? "x" : "") + (g.human || "") + ":" + g.history.map((m) => m.r * 15 + m.c).join(",");
+  }
   function puzzlesOfGame(g) {
     const history = g.history;
     const renju = !!g.renju;
-    const sig = (g.id || "") + (renju ? "R" : "") + (g.over ? "x" : "") + (g.human || "") + ":" + history.map((m) => m.r * 15 + m.c).join(",");
+    const sig = gameKey(g);
     const hit = perGameCache.get(sig);
     if (hit) return hit;
     const out = [];
@@ -875,9 +877,7 @@
     }
     // v11.0:没管对方的活三。模拟新手输掉的棋里九成五有这一类失误,而此前九成的输棋一道自己的题都出不来。
     // 只看下完的局(正在下的每落一子都会重来一遍)
-    if (g.over && holdQuota <= 0) { holdLeft = true; return out; }
     if (g.over) {
-      holdQuota--;
       let n = 0;
       for (let i = history.length, tries = 0; i > 4 && n < HOLD_PER_GAME && tries < HOLD_TRIES; i--) {
         const side = (i - 1) % 2 === 0 ? "b" : "w", played = history[i - 1];
@@ -901,6 +901,7 @@
    * Derive puzzles from played games: missed wins + recoverable missed
    * defenses, and (连珠局)禁手陷阱. 每道题带着原局 id 与手数,练完能回去。
    */
+  let warming = false;
   function fromGames() {
     const games = deps.getGames();
     const sig = gamesSig(games);
@@ -908,10 +909,16 @@
     // v11.0:自己的失误在前(新的局在前,一局里靠近终局的在前),电脑的失误只用来补位
     const out = [], rest = [];
     const seen = new Set();
-    // 「挡杀」每局约 20ms。对局库存得多时不一口气算完:这次只算最新的两局,其余的每隔一会儿补一局
-    holdQuota = warming ? 1 : 2; holdLeft = false;
+    // 下完的一局约 20ms。没算过的一次只算一局(新的先算),其余的在后台一局一局补上(v17.2)。
+    // 此前只有「挡杀」分批,别的题每次把整个库重扫一遍,100 局时点「练习」要卡 0.3 秒。
+    // 一次点击会取好几遍题:后台在补的时候,别处来取都不现算。
+    let quota = warming ? 0 : 1, left = false;
     for (const g of games) {
       if (!g || !Array.isArray(g.history) || g.history.length < 2) continue;
+      if (g.over && !perGameCache.has(gameKey(g))) {
+        if (!quota) { left = true; continue; }
+        quota--;
+      }
       for (const p of puzzlesOfGame(g).slice().reverse()) {
         const key = puzzleKey(p);
         if (seen.has(key)) continue;
@@ -922,12 +929,10 @@
     }
     out.length = Math.min(out.length, MINE_MAX);
     if (out.length < FROM_GAMES_MAX) out.push(...rest.slice(0, FROM_GAMES_MAX - out.length));
-    holdQuota = Infinity;
-    gamePuzzleCache = { sig: holdLeft ? null : sig, out: out };
-    if (holdLeft && !warming && typeof setTimeout === "function") {
+    gamePuzzleCache = { sig: left ? null : sig, out: out };
+    if (left && !warming && typeof setTimeout === "function") {
       warming = true;
-      const step = () => { try { fromGames(); } finally { if (holdLeft) setTimeout(step, 120); else warming = false; } };
-      setTimeout(step, 400);
+      setTimeout(() => { warming = false; fromGames(); if (!warming && deps.onReady) deps.onReady(); }, WARM_GAP_MS);
     }
     return out;
   }
@@ -1172,7 +1177,8 @@
    * 返回是否记上了;没赢不记 —— 它还没练过,本来就会排在「今日」最前面。
    */
   function retryWon(gameId, ply) {
-    const p = gameId ? fromGames().find((x) => x.mine && x.gameId === gameId && x.ply === ply) : null;
+    const g = gameId ? deps.getGames().find((x) => x.id === gameId) : null;
+    const p = g ? puzzlesOfGame(g).find((x) => x.mine && x.ply === ply) : null;
     if (!p) return false;
     const key = puzzleKey(p), st = recordAnswer(loadProgress(), key, true, todayStr(), "solo");
     const due = addDays(todayStr(), RETRY_DAYS);

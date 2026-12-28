@@ -28,7 +28,21 @@
 
   const FORMAT = "goban-backup";
   /** Bump only for a breaking change to the envelope, not to the payloads. */
-  const FORMAT_VERSION = 1;
+  const FORMAT_VERSION = 2;
+  const GAMES = "goban.v12.games";
+  /** 宿主一个文件最多 640 KB。超过这个字数,对局库的着法改用两个字一手(v17.2,格式 2);
+   *  平常仍写格式 1,旧版也能恢复。 */
+  const PLAIN_MAX = 600 * 1024;
+
+  const packMoves = (h) => h.map((m) => (m.r * 15 + m.c).toString(36).padStart(2, "0")).join("");
+  const unpackMoves = (s) => (s.match(/../g) || []).map((x) => { const v = parseInt(x, 36); return { r: Math.floor(v / 15), c: v % 15 }; });
+  /** 对局库里每一局的着法与分支过一遍 f */
+  function mapGames(raw, f) {
+    return JSON.stringify(JSON.parse(raw).map((g) => Object.assign({}, g, {
+      history: f(g.history),
+      lines: (g.lines || []).map((l) => Object.assign({}, l, { moves: f(l.moves) })),
+    })));
+  }
 
   /**
    * @param {{storageGet:(k:string)=>string|null}} store
@@ -42,7 +56,7 @@
     }
     return {
       format: FORMAT,
-      formatVersion: FORMAT_VERSION,
+      formatVersion: 1,
       app: global.GOBAN_VERSION || "0.0.0",
       savedAt: Date.now(),
       data: data,
@@ -50,7 +64,11 @@
   }
 
   function serialize(store) {
-    return JSON.stringify(build(store), null, 2);
+    const env = build(store), text = JSON.stringify(env, null, 2);
+    if (text.length <= PLAIN_MAX || !env.data[GAMES]) return text;
+    try { env.data[GAMES] = mapGames(env.data[GAMES], packMoves); } catch (_) { return text; } // 库里有坏条目:照原样
+    env.formatVersion = 2;
+    return JSON.stringify(env, null, 2);
   }
 
   /**
@@ -76,6 +94,9 @@
     if (typeof v !== "number" || !Number.isInteger(v) || v < 1) return { ok: false, error: "format" };
     if (v > FORMAT_VERSION) return { ok: false, error: "version" };
     if (!obj.data || typeof obj.data !== "object") return { ok: false, error: "format" };
+    if (v === 2 && typeof obj.data[GAMES] === "string") {
+      try { obj.data[GAMES] = mapGames(obj.data[GAMES], unpackMoves); } catch (_) { return { ok: false, error: "format" }; }
+    }
     const keys = Object.keys(obj.data).filter(
       (k) => KEYS.indexOf(k) >= 0 && typeof obj.data[k] === "string"
     );

@@ -1869,6 +1869,43 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   await page.close();
 }
 
+// ---- S33 v17.2 对局库留 500 局 · 满了写明 · 往年带年份 · 列表底下淡出 · 库大时点「练习」不扫整个库 ----
+{
+  const page = await newPage();
+  const out = {};
+  const seed = (n) => page.evaluate((n) => {
+    const a = [];
+    for (let i = 0; i < n; i++) {
+      const h = [], u = new Set(); let s = i + 1; const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
+      while (h.length < 40) { const r = Math.floor(R() * 15), c = Math.floor(R() * 15); if (u.has(r * 15 + c)) continue; u.add(r * 15 + c); h.push({ r, c }); }
+      a.push({ id: "x" + i, history: h, ruleSet: "free", mode: "ai", difficulty: "match", humanColor: "b", result: "w", startedAt: 1, endedAt: Date.now() - i * 864e5 * 2, durationMs: 1, lines: [] });
+    }
+    localStorage.setItem("goban.v12.games", JSON.stringify(a));
+  }, n);
+  const list = () => page.evaluate(async () => {
+    document.getElementById("sgf-slots").click(); await new Promise((r) => setTimeout(r, 300));
+    const l = document.getElementById("games-list"), full = () => { const f = l.querySelector(".games-full"); return f ? f.textContent : ""; };
+    const o = { rows: l.querySelectorAll(".game-row").length, first: l.querySelectorAll(".game-when")[2].textContent, last: [...l.querySelectorAll(".game-when")].pop().textContent, more: l.classList.contains("more"), full: full() };
+    l.scrollTop = 1e9; await new Promise((r) => setTimeout(r, 150)); o.end = l.classList.contains("more");
+    document.getElementById("slots-close").click(); await new Promise((r) => setTimeout(r, 250)); return o;
+  });
+  await seed(499); await page.reload({ waitUntil: "load" }); await page.waitForTimeout(400);
+  out.near = await list();
+  out.add = await page.evaluate(() => { const g = (e) => GobanArchive.add({ history: [{ r: 7, c: 7 }], result: "b", mode: "pvp", endedAt: e }); const L = () => { const a = GobanArchive.load(); return [a.length, a[a.length - 1].id]; }; g(1); const o = L(); g(2); return o.concat(L()); });
+  out.at = await list();
+  // 一次点击里最多现算一局,其余的在后台补上:数扫了几局,不看钟
+  await seed(60); await page.evaluate(() => localStorage.removeItem("goban.v12.daily")); await page.reload({ waitUntil: "load" });
+  out.scan = await page.evaluate(async () => {
+    const before = GobanCore.boardAfter, seen = new Set(); GobanCore.boardAfter = function (h) { if (h.length === 40) seen.add(JSON.stringify(h)); return before.apply(this, arguments); };
+    document.getElementById("open-practice").click(); const now = seen.size; await new Promise((r) => setTimeout(r, 5000)); return { click: now, later: seen.size };
+  });
+  const year = new Date().getFullYear();
+  const ok = out.near.rows === 499 && !out.near.full && out.near.more && !out.near.end && !/^\d{4}-/.test(out.near.first) === (new Date(Date.now() - 4 * 864e5).getFullYear() === year) && /^20\d\d-\d\d-\d\d /.test(out.near.last)
+    && JSON.stringify(out.add) === '[500,"x498",500,"x497"]' && /500/.test(out.at.full) && out.scan.click <= 1 && out.scan.later > 5 && !page.__errors.length;
+  report("S33 v17.2 对局库留 500 局 · 满了写明 · 往年带年份 · 列表底下淡出 · 点「练习」不现扫整个库", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
 await browser.close();
 server.close();
 fs.rmSync(WORKER_SRC_DIR, { recursive: true, force: true });

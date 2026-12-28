@@ -3005,7 +3005,19 @@ const Practice = ctx.GobanPractice;
   const mk = (v) => JSON.stringify({ format: "goban-backup", formatVersion: v, data: { "goban.v12.save": "{}" } });
   const bad = [null, 0, "", "1", false, 1.5, -1, undefined].filter((v) => Bk.inspect(mk(v)).ok);
   assert(bad.length === 0, "备份 formatVersion 必须是正整数:null / 0 / \"\" / \"1\" / false / 1.5 / −1 / 缺省都拒 (放过了 " + JSON.stringify(bad) + ")");
-  assert(Bk.inspect(mk(1)).ok && Bk.inspect(mk(2)).error === "version", "反证:1 照收,更新的版本仍报 version");
+  assert(Bk.inspect(mk(1)).ok && Bk.inspect(mk(Bk.FORMAT_VERSION + 1)).error === "version", "反证:1 照收,更新的版本仍报 version");
+
+  // v17.2:库存到 500 局,备份仍装得进宿主的 640 KB,恢复回来一字不差;小库照旧写格式 1,旧版能恢复
+  {
+    const lib = (n) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ id: "g" + i, history: Array.from({ length: 90 }, (_, k) => ({ r: Math.floor(((k * 7 + i) % 225) / 15), c: ((k * 7 + i) % 225) % 15 })),
+      ruleSet: "free", mode: "ai", result: "b", endedAt: 1.7e12 + i, lines: i % 5 ? [] : [{ ply: 8, moves: [{ r: 0, c: 0 }, { r: 14, c: 14 }], at: 1 }] })));
+    const store = (o) => ({ o, storageGet: (k) => (k in o ? o[k] : null), storageSet: (k, v) => { o[k] = v; return true; }, storageRemove: (k) => { delete o[k]; } });
+    const G = "goban.v12.games", go = (n) => { const raw = lib(n), text = Bk.serialize(store({ [G]: raw })), to = store({}); const r = Bk.restore(to, text); return { size: text.length, v: JSON.parse(text).formatVersion, same: r.ok && to.o[G] === raw }; };
+    const big = go(500), small = go(5);
+    assert(big.v === 2 && big.size < 640 * 1024 && big.same && small.v === 1 && small.same, "v17.2 备份:500 局装得进 640 KB、恢复一字不差;小库仍是格式 1 (" + JSON.stringify([big, small]) + ")");
+    const broken = JSON.stringify({ format: "goban-backup", formatVersion: 2, data: { [G]: "[{\"history\":5}]" } });
+    assert(Bk.inspect(broken).error === "format", "v17.2 备份:格式 2 里着法坏了就拒,不写进存储");
+  }
 
   // sgfio 在一个独立的上下文里跑,宿主与 DOM 全是假的
   const run = async (host, opts) => {
