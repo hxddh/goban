@@ -484,6 +484,8 @@
     goBack = () => { Ui.hideToast(); fn(); };
   }
   function dropBack() { if (goBack) Ui.hideToast(); }
+  /** Z:「撤销」还在就是撤销(v17.1,此前电脑先手的新局里成了悔棋);不在才是悔棋。盘边的悔棋按钮只管悔棋 */
+  function undoKey() { if (goBack) goBack(); else if (inSandbox()) sandboxUndo(); else undo(); }
   function returnTo(h) {
     abortThinking();
     gameGen += 1;
@@ -507,9 +509,28 @@
   /** v17.0:整个画面要换的时候(换主题、撤销),新旧两张画面柔和地交替一次。不支持的就直接换 */
   function soft(fn) {
     if (!document.startViewTransition || Draw.prefersReducedMotion()) { fn(); return; }
-    const v = document.startViewTransition(fn);
-    for (const p of [v.ready, v.finished]) p.catch(() => {});
+    const v = fading = document.startViewTransition(fn);
+    v.ready.catch(() => {});
+    v.finished.catch(() => {}).then(() => { if (fading === v) fading = null; });
   }
+  /**
+   * v17.1:交替的时候内核把鼠标都判给整页,点棋盘没有反应。所以一按下就收场,
+   * 这一下的点击转交给底下那个东西 —— 不许动画耽误落子。
+   */
+  let fading = null, caught = false;
+  document.addEventListener("pointerdown", (ev) => {
+    caught = !!fading && ev.target === document.documentElement;
+    if (fading) fading.skipTransition();
+  }, true);
+  document.addEventListener("click", (ev) => {
+    if (!caught) return;
+    caught = false;
+    if (ev.target !== document.documentElement) return;
+    const el = document.elementFromPoint(ev.clientX, ev.clientY);
+    if (!el || el === ev.target) return;
+    ev.stopPropagation();
+    el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, clientX: ev.clientX, clientY: ev.clientY, button: ev.button, detail: ev.detail }));
+  }, true);
 
   function requestNewGame() {
     // v17.0:不问,直接开;没下完的给几秒「撤销」。下完的早已自动存进对局记录
@@ -1376,6 +1397,14 @@
   function seekBlunder() {
     if (seekFrom < 0) return false;
     if (!Review.isSideOpen() || viewIndex !== seekFrom || inSandbox()) { seekFrom = -1; return false; }
+    if (Review.wonBy()) { // v17.1:赢了的局停在胜势开始的那一手;还没找到就等
+      const at = Review.getData() && Review.getData().seal;
+      if (at == null) return false;
+      seekFrom = -1;
+      if (!at) return false;
+      setViewIndex(at);
+      return true;
+    }
     const focus = mode === "ai" ? humanColor : (result === "b" ? "w" : result === "w" ? "b" : null);
     // 人机局只停在自己的失着上;自己没有就留在原处(v11.0,以前会跳到电脑的失着上去)
     const key = Review.keyMoves(focus)[0] || (mode === "ai" ? null : Review.keyMoves(null)[0]);
@@ -1528,8 +1557,10 @@
     if (title) title.textContent = head;
     // 本局值得记住的一手:人机看人那一方,双人看输的一方
     const focusColor = mode === "ai" ? humanColor : (result === "b" ? "w" : result === "w" ? "b" : null);
-    const keys = Review.keyMoves(retry ? null : focusColor);
-    const key = keys[0] || null;
+    // v17.1:赢了电脑就说胜势从哪一手开始,不挑自己的错(那些在复盘里);没找到就只写「你赢了」
+    const won = !retry && !!Review.wonBy(), rev = Review.getData();
+    const keys = won ? [] : Review.keyMoves(retry ? null : focusColor);
+    const key = won && rev && rev.seal ? { i: rev.seal, reason: t("review.seal") } : keys[0] || null;
     if (body) {
       body.innerHTML = "";
       const rd = Review.getData();
@@ -1541,7 +1572,7 @@
         const p = document.createElement("div");
         p.className = "muted";
         const lost = rd && rd.turning && !rd.turning.ply && rd.turning.color === focusColor;
-        p.textContent = t(lost ? "endcard.pressed" : rd && rd.deepening ? "endcard.analysing" : "endcard.clean");
+        p.textContent = won && !(rd && rd.deepening && rd.seal == null) ? "" : t(lost ? "endcard.pressed" : rd && rd.deepening ? "endcard.analysing" : "endcard.clean");
         body.appendChild(p);
       } else {
         // v6:不再接一句解释 —— 那句说的「虚子」「红圈」只在复盘的盘面上有,终局卡旁边看不到
@@ -1554,7 +1585,7 @@
       }
     }
     if (retryBtn) {
-      retryBtn.hidden = !key || !!retry;
+      retryBtn.hidden = !key || !!retry || won;
       if (key) { retryBtn.dataset.ply = String(key.i); Ui.retryLabel(retryBtn, t("endcard.retry", { n: key.i })); }
     }
     if (backBtn) backBtn.hidden = !retry;
@@ -2209,7 +2240,6 @@
   }
 
   function undo() {
-    if (goBack && history.length <= undoFloor()) { goBack(); return; } // 新局里还没落子:Z 撤的是「开新局」
     if (Swap2.isActive()) return; // no undo mid-opening
     if (appEl.classList.contains("reviewing")) return; // v1.76:复盘时没有「悔棋」,Z 也不悔
 
@@ -2968,6 +2998,7 @@
     }
     // Tab stays inside whichever modal is open; other game shortcuts are blocked
     if (slotsModal && slotsModal.classList.contains("show")) {
+      if (k === "z" && goBack) { ev.preventDefault(); goBack(); return; } // 刚删的那一局(v17.1)
       trapModalTab(ev, slotsModal);
       return;
     }
@@ -3010,10 +3041,10 @@
     }
     if (ev.key === "Home") { ev.preventDefault(); setViewIndex(0); return; }
     if (ev.key === "End") { ev.preventDefault(); setViewIndex(history.length); return; }
-    if ((ev.metaKey || ev.ctrlKey) && k === "z") { ev.preventDefault(); if (inSandbox()) sandboxUndo(); else undo(); }
+    if ((ev.metaKey || ev.ctrlKey) && k === "z") { ev.preventDefault(); undoKey(); }
     else if ((ev.metaKey || ev.ctrlKey) && k === "n") { ev.preventDefault(); requestNewGame(); }
     // v2.0:⌘1 / ⌘2 退役 —— 换模式只在「新局」卡片里
-    else if (k === "z" && !ev.metaKey && !ev.ctrlKey) { if (inSandbox()) sandboxUndo(); else undo(); }
+    else if (k === "z" && !ev.metaKey && !ev.ctrlKey) undoKey();
     else if (k === "n" && !ev.metaKey && !ev.ctrlKey) requestNewGame();
     else if (k === "m" && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
       if (Review.isSideOpen() || !isLive()) { ev.preventDefault(); toggleMoveNums(); }
@@ -3039,7 +3070,7 @@
   function handleNativeCommand(id) {
     if (!id) return;
     if (id === "goban.new") requestNewGame();
-    else if (id === "goban.undo") undo();
+    else if (id === "goban.undo") undoKey();
     else if (id === "goban.sgf-export") downloadSgf();
     else if (id === "goban.sgf-paste") pasteSgfFromClipboard();
     else if (id === "goban.sgf-continue") continueFromImport();

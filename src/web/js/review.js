@@ -215,6 +215,7 @@
         }
       }
       await findTurning(d, stale);
+      await findSeal(d, stale);
       if (stale()) return d;
       onProgress(0, d.blunders.length);
       const soft = d.blunders.filter((b) => !b.asked && (b.tier === "soft" || (b.tier === "hard" && !b.best)));
@@ -316,6 +317,26 @@
     if (n < 2 || !deps.winLineAt(n)) return null;
     const loser = (n - 1) % 2 === 0 ? "w" : "b", h = human();
     return h && h !== loser ? null : loser;
+  }
+
+  /**
+   * v17.1:人赢了电脑,也从终局往回试 —— 电脑最后一次还守得住的那一手,它的下一手就是胜势开始的地方。
+   * 落在成五那一手上就不说了:那只是漏挡一个四。那一手自己是可证明的失着(放着五不下)也不说。
+   */
+  function wonBy() {
+    const n = deps.getHistory().length, h = human();
+    if (!h || n < 2 || !deps.winLineAt(n)) return null;
+    return ((n - 1) % 2 === 0 ? "b" : "w") === h ? h : null;
+  }
+  async function findSeal(d, stale) {
+    const me = wonBy(), history = deps.getHistory();
+    if (!me || d.seal != null || !deps.turningPointAsync) return;
+    let p = null;
+    try { p = await deps.turningPointAsync({ moves: history, loser: me === "b" ? "w" : "b", renju: !!(deps.getRenju && deps.getRenju()), isStale: stale }); } catch (_) { p = null; }
+    if (stale()) return;
+    const at = p && p.ply ? p.ply + 1 : 0;
+    d.seal = at > 0 && at < history.length && !d.blunders.some((b) => b.i === at && b.tier === "hard") ? at : 0;
+    if (d.seal) { d.blunders = d.blunders.filter((b) => b.i !== at); d.summary = summarize(d.blunders); }
   }
 
   /**
@@ -554,6 +575,11 @@
       g.beginPath(); g.arc(x(b.i), y(adv[b.i]), 3.5 * k + cur, 0, Math.PI * 2);
       g.fillStyle = bad; g.fill();
     }
+    if (data.seal) {
+      const k = w < 140 ? 0.72 : 1, cur = viewIndex === data.seal ? 1.5 : 0;
+      g.beginPath(); g.arc(x(data.seal), y(adv[data.seal]), 5 * k + cur, 0, Math.PI * 2); g.fillStyle = table; g.fill();
+      g.beginPath(); g.arc(x(data.seal), y(adv[data.seal]), 3.5 * k + cur, 0, Math.PI * 2); g.fillStyle = ink; g.fill();
+    }
   }
 
   /**
@@ -564,6 +590,7 @@
   /** 从第 n 手往前 / 往后最近的一处失着(只数曲线上画着的);没有就回 0 */
   function neighbour(n, dir) {
     const l = compute().blunders.filter((b) => (b.tier !== "soft" || !theirs(b)) && (b.i - n) * dir > 0).map((b) => b.i);
+    if (data.seal && (data.seal - n) * dir > 0) l.push(data.seal);
     return l.length ? (dir > 0 ? Math.min(...l) : Math.max(...l)) : 0;
   }
   function setSideOpen(v) { sideOpen = !!v; }
@@ -578,6 +605,18 @@
     el.title = t("review.blunderRow", { n: b.i, color: t(b.color === "b" ? "side.black" : "side.white") }) + " · " + b.reason;
     el.setAttribute("aria-label", el.title);
     if (b.i === viewIndex) el.setAttribute("aria-current", "true");
+    return el;
+  }
+
+  /** 胜势开始的那一手:曲线上一颗亮点 */
+  function sealChip(viewIndex) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "review-chip seal" + (data.seal === viewIndex ? " cur" : "");
+    el.dataset.i = data.seal;
+    el.title = t("endcard.keyOwn", { n: data.seal, reason: t("review.seal") });
+    el.setAttribute("aria-label", el.title);
+    if (data.seal === viewIndex) el.setAttribute("aria-current", "true");
     return el;
   }
 
@@ -617,6 +656,7 @@
       const held = document.activeElement && chips.contains(document.activeElement) ? document.activeElement.dataset.i : null;
       chips.innerHTML = "";
       for (const b of data.blunders) if (b.tier !== "soft" || !theirs(b)) chips.appendChild(chip(b, viewIndex));
+      if (data.seal) chips.appendChild(sealChip(viewIndex));
       const back = held && chips.querySelector('[data-i="' + held + '"]');
       if (back) back.focus({ preventScroll: true });
     }
@@ -674,6 +714,16 @@
           }
           global.GobanUi.phrases(detail, detail.textContent + " · " + (tac ? verdict + " · " + tac : verdict));
         }
+      } else if (data.seal && viewIndex === data.seal) {
+        const head = document.createElement("div");
+        head.className = "rs-head";
+        global.GobanUi.phrases(head, (t("review.blunderRow", { n: data.seal, color: t(human() === "b" ? "side.black" : "side.white") }) + " · " + t("review.seal"))
+          .replace(/\u7b2c (\d+) \u624b/g, "\u7b2c\u00a0$1\u00a0\u624b").replace(/\b(move|Move) (\d+)/g, "$1\u00a0$2"));
+        const ol = document.createElement("ol"), li = document.createElement("li");
+        ol.className = "rs-lines";
+        global.GobanUi.phrases(li, t("review.ex.seal", { n: data.seal - 1 }).replace(/\u7b2c (\d+) \u624b/g, "\u7b2c\u00a0$1\u00a0\u624b"));
+        ol.appendChild(li);
+        ex.append(head, ol);
       } else if (!info) {
         const p = document.createElement("div");
         p.className = "muted";
@@ -718,7 +768,7 @@
   }
 
   global.GobanReview = {
-    init, invalidate, getData, compute, deepen, explain, marks, keyMoves, curveIndexAt,
+    init, invalidate, getData, compute, deepen, explain, marks, keyMoves, wonBy, curveIndexAt,
     render: renderSide, renderSide, setSideOpen, isSideOpen, neighbour,
     ENGINE_GAP,
   };

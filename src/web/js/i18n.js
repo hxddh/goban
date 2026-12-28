@@ -283,6 +283,8 @@
       "color.alt.title": "每一局交换执子：一局你先手，一局电脑先手。相当、困难与极限默认如此",
       "review.renjuNote": "禁手档：胜负、更好的一手和优劣曲线都按禁手规则算",
       // —— v1.63:学习闭环 ——
+      "review.seal": "胜势从这里开始",
+      "review.ex.seal": "电脑第 {n} 手没守住 · 主动到了你手里",
       "review.engineReason": "有更好的一手",
       "review.tier.hard": "可证明",
       "review.tier.engine": "引擎比较",
@@ -725,6 +727,8 @@
       "color.alt.title": "Swap colours every game: you move first in one, the computer in the next. Default on Even, Hard and Expert",
       "review.renjuNote": "Renju: wins, better moves and the advantage curve all follow the forbidden-move rule",
       // —— v1.63: the learning loop ——
+      "review.seal": "Winning from here",
+      "review.ex.seal": "The computer failed to hold at move {n}",
       "review.engineReason": "there was a better move",
       "review.tier.hard": "proven",
       "review.tier.engine": "engine compared",
