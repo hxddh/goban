@@ -471,6 +471,8 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .games-summary { margin: -6px 0 12px; }
 .games-list { display: flex; flex-direction: column; max-height: 52vh; margin: 0 -10px; overflow-y: auto; }
 .games-list:empty { display: none; }
+.games-list.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 56px), transparent); mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
+.games-full { margin: 0; padding: 14px 10px; }
 .game-row { display: flex; align-items: center; border-radius: var(--radius-sm); }
 .game-row:hover, .game-row:focus-within { background: var(--hover); }
 .game-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }

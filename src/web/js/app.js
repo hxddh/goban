@@ -1725,7 +1725,7 @@
       const hm = p(d.getHours()) + ":" + p(d.getMinutes());
       const when = dayKey(d) === dayKey(now) ? t("games.today", { t: hm })
         : dayKey(d) === dayKey(yest) ? t("games.yesterday", { t: hm })
-          : p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
+          : (d.getFullYear() === now.getFullYear() ? "" : d.getFullYear() + "-") + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
       const res = g.result === "play" ? t("games.res.playing") : g.mode === "ai"
         ? t(g.result === "draw" ? "games.res.draw" : g.result === g.humanColor ? "games.res.win" : "games.res.loss")
         : t(g.result === "b" ? "games.res.b" : g.result === "w" ? "games.res.w" : "games.res.draw");
@@ -1758,6 +1758,14 @@
       row.append(open, del);
       list.appendChild(row);
     }
+    if (arr.length >= Archive.MAX) {
+      const full = document.createElement("p");
+      full.className = "games-full muted";
+      full.textContent = t("games.full", { n: Archive.MAX });
+      list.appendChild(full);
+    }
+    list.onscroll = () => list.classList.toggle("more", list.scrollHeight - list.scrollTop - list.clientHeight > 4);
+    requestAnimationFrame(list.onscroll); // 面板显示之后才量得到高度
   }
 
   function syncDailyBadge() {
@@ -2721,6 +2729,7 @@
       return out;
     },
     openSource: (id, ply) => { openArchivedGame(id, ply); },
+    onReady: syncDailyBadge,
     getShowCoords: () => !!showCoords,
     announce: announce,
     // v1.75:练习在主棋盘上。开着时把对局那一套让出来,顶栏写「每日挑战 · 第 1 / 5 题」

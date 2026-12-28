@@ -24,8 +24,8 @@
 (function (global) {
   const Host = global.GobanHost;
   const KEY = "goban.v12.games";
-  /** 滚动上限。一局约 60 手 × 12 字节 ≈ 1KB,100 局远在配额之下。 */
-  const MAX = 100;
+  /** 滚动上限(v17.2:100 → 500)。一局约 1KB,500 局读写各 2ms 上下;满了,最早的一局让位,「对局」底下写明。 */
+  const MAX = 500;
 
   function load() {
     try {
