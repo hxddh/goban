@@ -83,7 +83,7 @@ jobs:
 
       - name: 桥策略拒绝未登记的命令
         run: |
-          out=$(native automate bridge '{"id":"smoke","command":"native.ping","payload":{}}')
+          out=$(bash scripts/smoke-ask.sh smoke '{"id":"smoke","command":"native.ping","payload":{}}')
           echo "$out"
           echo "$out" | grep -q '"code":"permission_denied"' \
             || { echo "::error::未登记的命令没有被策略拒绝：$out"; exit 1; }
@@ -101,11 +101,11 @@ jobs:
           JSON_PATH="${WIN_PATH//\\/\\\\}"
           echo "应用侧路径: $WIN_PATH"
           B64=$(printf 'goban smoke %s' "$GITHUB_SHA" | base64 -w0)
-          w=$(native automate bridge "{\"id\":\"w\",\"command\":\"goban.writeTextFile\",\"payload\":{\"path\":\"$JSON_PATH\",\"b64\":\"$B64\"}}")
+          w=$(bash scripts/smoke-ask.sh w "{\"id\":\"w\",\"command\":\"goban.writeTextFile\",\"payload\":{\"path\":\"$JSON_PATH\",\"b64\":\"$B64\"}}")
           echo "$w"
           echo "$w" | grep -q 'PathNotGranted' || { echo "::error::没选过的路径没有被拒：$w"; exit 1; }
           test ! -e "$POSIX_PATH" || { echo "::error::被拒的写入仍然写出了文件"; exit 1; }
-          r=$(native automate bridge "{\"id\":\"r\",\"command\":\"goban.readTextFile\",\"payload\":{\"path\":\"$JSON_PATH\"}}")
+          r=$(bash scripts/smoke-ask.sh r "{\"id\":\"r\",\"command\":\"goban.readTextFile\",\"payload\":{\"path\":\"$JSON_PATH\"}}")
           echo "$r"
           echo "$r" | grep -q 'PathNotGranted' || { echo "::error::没选过的路径可以读：$r"; exit 1; }
 

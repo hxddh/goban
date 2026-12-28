@@ -100,7 +100,7 @@ jobs:
       # 现在证明的是白名单真的在生效,而不是「随便什么命令都能调进来」。
       - name: 桥策略拒绝未登记的命令
         run: |
-          out=$(native automate bridge '{"id":"smoke","command":"native.ping","payload":{}}')
+          out=$(bash scripts/smoke-ask.sh smoke '{"id":"smoke","command":"native.ping","payload":{}}')
           echo "$out"
           echo "$out" | grep -q '"code":"permission_denied"' \
             || { echo "::error::未登记的命令没有被策略拒绝：$out"; exit 1; }
@@ -113,11 +113,11 @@ jobs:
           TMP="$RUNNER_TEMP/goban-smoke.txt"
           rm -f "$TMP"
           B64=$(printf 'goban smoke %s' "$GITHUB_SHA" | base64)
-          w=$(native automate bridge "{\"id\":\"w\",\"command\":\"goban.writeTextFile\",\"payload\":{\"path\":\"$TMP\",\"b64\":\"$B64\"}}")
+          w=$(bash scripts/smoke-ask.sh w "{\"id\":\"w\",\"command\":\"goban.writeTextFile\",\"payload\":{\"path\":\"$TMP\",\"b64\":\"$B64\"}}")
           echo "$w"
           echo "$w" | grep -q 'PathNotGranted' || { echo "::error::没选过的路径没有被拒：$w"; exit 1; }
           test ! -e "$TMP" || { echo "::error::被拒的写入仍然写出了文件"; exit 1; }
-          r=$(native automate bridge "{\"id\":\"r\",\"command\":\"goban.readTextFile\",\"payload\":{\"path\":\"/etc/hosts\"}}")
+          r=$(bash scripts/smoke-ask.sh r "{\"id\":\"r\",\"command\":\"goban.readTextFile\",\"payload\":{\"path\":\"/etc/hosts\"}}")
           echo "$r"
           echo "$r" | grep -q 'PathNotGranted' || { echo "::error::没选过的路径可以读：$r"; exit 1; }
 

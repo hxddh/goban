@@ -1814,6 +1814,61 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   await page.close();
 }
 
+// ---- S32 v17.1 赢了说胜势从哪开始,不挑错 · 复盘停在那一手 · 「撤销」还在时 Z 就是撤销 · 画面交替时照样落子 ----
+{
+  const page = await newPage();
+  const out = {}, S = "goban.v12.save";
+  const H = [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [7, 4], [6, 6], [5, 5], [8, 6], [9, 6], [5, 7], [4, 8], [8, 4], [9, 3], [4, 7], [3, 7], [6, 7], [9, 7]];
+  const xy = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width;
+    return [q.left + (g.pad + c * g.step) * s, q.top + (g.pad + r * g.step) * s]; }, [r, c]);
+  const pos = () => page.evaluate(() => document.getElementById("replay-pos").textContent);
+  const win = async (ply) => {
+    await page.evaluate(([S, H]) => { GobanHost.storageSet = function () {};
+      localStorage.setItem(S, JSON.stringify({ v: 4, history: H.map(([r, c]) => ({ r, c })), mode: "ai", difficulty: "normal", humanColor: "b", ruleSet: "free", elapsedBaseMs: 1000 })); }, [S, H]);
+    await page.reload({ waitUntil: "load" }); await page.waitForTimeout(600);
+    // 转折点本身由 bench-turning 量;按时间算的东西不放进这里
+    await page.evaluate((ply) => { GobanEngine.turningPointAsync = async (o) => { window.__loser = o.loser; return { ply: ply, best: { r: 0, c: 0 }, why: "", at: null }; }; }, ply);
+    await page.mouse.click(...(await xy(8, 7)));
+    await page.waitForFunction(() => { const d = GobanReview.getData(); return d && d.seal != null && !document.getElementById("end-card").hidden; }, null, { timeout: 20000 });
+    await page.waitForTimeout(200);
+    const card = await page.evaluate(() => ({ title: document.getElementById("end-card-title").textContent, body: document.getElementById("end-card-body").textContent.replace(/\s+/g, " "), retry: !document.getElementById("end-card-retry").hidden, loser: window.__loser }));
+    await page.mouse.click(...(await page.evaluate(() => { const r = document.getElementById("end-card-review").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })));
+    await page.waitForTimeout(500);
+    return Object.assign(card, { at: await pos(), says: await page.evaluate(() => document.getElementById("review-side-explain").textContent.replace(/\s+/g, " ")), chips: await page.evaluate(() => [document.querySelectorAll("#review-side-chips .seal").length, document.querySelectorAll("#review-side-chips .review-chip:not(.seal)").length]) });
+  };
+  out.won = await win(16);
+  out.plain = await win(18); // 只是漏挡一个四:不说
+  // 电脑先手的新局里,Z 是撤销,不是悔棋
+  await page.evaluate(([S, H]) => { GobanHost.storageSet = function () {}; localStorage.setItem(S, JSON.stringify({ v: 4, history: H.slice(0, 6).map(([r, c]) => ({ r, c })), mode: "ai", difficulty: "easy", humanColor: "b", ruleSet: "free", elapsedBaseMs: 1000 })); }, [S, H]);
+  await page.reload({ waitUntil: "load" }); await page.waitForTimeout(600);
+  await page.evaluate(() => { document.getElementById("btn-new").click(); document.querySelector('#color-seg [data-human="w"]').click(); document.getElementById("new-start").click(); });
+  await page.waitForFunction(() => document.getElementById("replay-pos").textContent === "1 / 1", null, { timeout: 5000 });
+  await page.keyboard.press("z"); await page.waitForTimeout(500);
+  out.z = await pos();
+  // 对局列表里刚删的那一局
+  await page.evaluate(() => { for (let i = 0; i < 2; i++) GobanArchive.add({ history: [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [2, 2], [7, 4], [7, 3], [7, 8]].map(([r, c]) => ({ r, c })), ruleSet: "free", mode: "pvp", result: "b", startedAt: 1, endedAt: 10 + i }); document.getElementById("sgf-slots").click(); });
+  await page.waitForTimeout(300);
+  const n = () => page.evaluate(() => GobanArchive.load().length);
+  await page.evaluate(() => document.querySelector(".game-del").click()); out.del = [await n()];
+  await page.keyboard.press("z"); await page.waitForTimeout(100); out.del.push(await n());
+  await page.keyboard.press("Escape"); await page.waitForTimeout(250);
+  // 换主题的零点几秒里真鼠标点棋盘
+  await page.evaluate(() => { document.getElementById("btn-new").click(); document.querySelector('#mode-seg [data-mode="pvp"]').click(); document.getElementById("new-start").click(); });
+  await page.waitForTimeout(700);
+  out.soft = [];
+  for (const [i, d] of [[0, 20], [1, 120], [2, 220]]) {
+    const [x, y] = await xy(2 + i, 2); await page.mouse.move(x, y);
+    await page.evaluate((i) => document.querySelectorAll(".theme-swatch, .theme-row [data-theme]").length && document.querySelector('.theme-row [data-theme="' + (i % 2 ? "wood" : "notebook") + '"]').click(), i);
+    await page.waitForTimeout(d); await page.mouse.down(); await page.waitForTimeout(40); await page.mouse.up(); await page.waitForTimeout(450);
+    out.soft.push(await pos());
+  }
+  const ok = out.won.title === "你赢了" && /第.17.手.*胜势从这里开始/.test(out.won.body) && !out.won.retry && out.won.loser === "w" && out.won.at === "17 / 19" && /胜势从这里开始/.test(out.won.says) && out.won.chips[0] === 1 && out.won.chips[1] > 0 &&
+    out.plain.body.trim() === "" && !out.plain.retry && out.plain.at === "19 / 19" && out.plain.chips[0] === 0 &&
+    out.z === "6 / 6" && out.del[1] === out.del[0] + 1 && out.soft.join() === "1 / 1,2 / 2,3 / 3" && page.__errors.length === 0;
+  report("S32 v17.1 赢了说胜势从哪一手开始、不挑错 · 复盘停在那一手 · 「撤销」还在时 Z 就是撤销 · 画面交替时照样落子", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
 await browser.close();
 server.close();
 fs.rmSync(WORKER_SRC_DIR, { recursive: true, force: true });
