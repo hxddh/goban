@@ -328,7 +328,7 @@ const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], 
   await page.close();
 }
 
-// ---- 7. 存档弹层列出最近对局,能以复盘态打开并停在终局 ----
+// ---- 7. 存档弹层列出最近对局,能以复盘态打开并停在输方的关键一手(v17.4;此前停在终局) ----
 {
   const page = await newPage();
   const click = clicker(page);
@@ -351,8 +351,8 @@ const GAME = [[7, 7], [7, 6], [7, 8], [8, 8], [7, 9], [8, 9], [7, 10], [8, 10], 
   const pos = await text(page, "replay-pos");
   const sideHidden = await hidden(page, "review-side");
   const chips = await page.evaluate(() => document.querySelectorAll("#review-side-chips .review-chip").length);
-  report("7 对局库:新局之后仍能从存档弹层打开上一局复盘,停在终局,侧栏列出关键手",
-    rowsN === 1 && /9 手|9 moves/.test(rowText) && s.history.length === 9 && s.result === "b" && pos === "9 / 9" && !sideHidden && chips >= 1,
+  report("7 对局库:新局之后仍能从存档弹层打开上一局复盘,停在关键一手,侧栏列出关键手",
+    rowsN === 1 && /9 手|9 moves/.test(rowText) && s.history.length === 9 && s.result === "b" && /^[2468] \/ 9$/.test(pos) && !sideHidden && chips >= 1,
     JSON.stringify({ rowsN, rowText, h: s.history.length, pos, sideHidden, chips, errs: page.__errors }));
   await page.close();
 }

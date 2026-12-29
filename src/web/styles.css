@@ -381,7 +381,13 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col :is(.end-card-actions, .review-side-actions, .practice-actions) .tool-btn { flex: none; margin: 0; height: auto; min-height: var(--btn-h); padding: 6px; white-space: normal; word-break: keep-all; line-height: 1.25; }
 #app.col :is(.end-card-actions, .review-side-actions, .practice-actions) .primary { padding: 6px 7px; min-width: 84px; border-radius: var(--radius-lg); }
 #app.col :is(.end-card-main, .review-side-actions .primary, .practice-actions .primary) { order: -1; }
-#app.col .review-line { width: 100%; margin-top: 6px; }
+#app.col .review-line { width: 100%; margin: 10px 0 4px; }
+#app.col .rs-lines li, #app.col .review-explain > .muted { text-wrap: balance; }
+/* v17.4:窗口够大,右栏和左上角的字大一号 */
+#app.col.roomy .dock { --fs-micro: 14px; --fs-ui: 15px; --fs-name: 18px; --fs-title: 21px; --btn-h: 38px; font-size: var(--fs-ui); }
+#app.col.roomy .dock :is(.review-tools, .practice-foot-row) { --btn-h: 34px; }
+#app.col.roomy :is(.end-card, .review-side, .practice-card.show) { gap: 8px; }
+#app.col.roomy .review-curve { height: 72px; }
 /* 左边一栏:这一屏是什么、到哪儿了;双方的位置让给它 */
 #app.col .review-side-head { inset: 0 auto auto 0; height: 0; display: block; }
 #app.col .side-h, #app.col .review-sub, #app.col .practice-card-head { position: fixed; left: var(--lane-l); width: var(--lane); text-align: center; }
@@ -495,8 +501,10 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .modal .setting-row { grid-template-columns: auto 1fr; }
 #app.col .modal .setting-row > .pill { justify-self: end; width: 120px; }
 #app.col .theme-row { gap: 10px; }
-#app.col .game-open { flex-wrap: wrap; gap: 0 10px; }
-#app.col .game-meta { flex: 1 1 100%; white-space: normal; font-size: var(--fs-micro); }
+#app.col .game-open { display: grid; grid-template-columns: 2.4em 1fr; gap: 2px 6px; align-items: baseline; } /* v17.4:第二行与日期对齐 */
+html[lang="en"] #app.col .game-open { grid-template-columns: 3.4em 1fr; }
+#app.col .game-res { min-width: 0; }
+#app.col .game-meta { grid-column: 2; white-space: normal; font-size: var(--fs-micro); }
 #app.col #slots-modal .close-row { flex-wrap: wrap; }
 #app.col.sheet-open .dock, #app.col:has(.modal-bg.show:not(#confirm-modal)) .dock { visibility: hidden; }
 

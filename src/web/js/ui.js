@@ -166,6 +166,15 @@
     });
   }
 
+  /** 窄栏里的一句话(v17.4):只在意群之间换行 —— 中文不分词,整句不断行会溢出,随处断又会掉下单独一个字 */
+  function clauses(el, text) {
+    el.textContent = "";
+    String(text).split(/(?<=[，；。])|(?=从红圈|从这里|那一手|抢到|赢下来|冲出|形成|靠连续|(?<!靠)连续|和冲四|更守|更好|看解释|可?试下|但看|(?<!—)可以|直接|走出|双三|是对手|成五点|成五（|——|别的下法|局面)/).forEach((part, i) => {
+      if (i) el.append(document.createElement("wbr"));
+      el.append(part);
+    });
+  }
+
   /** 「从第 20 手重下」窄了只在「手」后面换行 */
   function retryLabel(el, text) {
     if (el.textContent === text) return;
@@ -179,6 +188,7 @@
   global.GobanUi = {
     hideToast,
     phrases,
+    clauses,
     retryLabel,
     toast,
     formatDuration,

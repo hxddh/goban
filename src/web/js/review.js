@@ -304,10 +304,11 @@
       if (stale()) return d;
       d.summary = summarize(d.blunders);
       d.deepened = unresolved === 0;
+      d.gaveUp = !d.deepened;
       d.deepening = false;
       return d;
     };
-    deepenPromise = run().catch(() => { d.deepening = d.seeking = false; return d; });
+    deepenPromise = run().catch(() => { d.deepening = d.seeking = false; d.gaveUp = true; return d; });
     return deepenPromise;
   }
 
@@ -629,7 +630,9 @@
     const stat = document.getElementById("review-stat");
     // 头上的数只数站得住的两档;折叠着的「局势波动」由它自己那枚芯片说
     const firmOf = (c) => data.blunders.filter((b) => b.color === c && b.tier !== "soft").length;
-    if (stat) stat.textContent = human() ? t("review.side.statOwn", { n: firmOf(human()) }) : t("review.side.stat", { b: firmOf("b"), w: firmOf("w") });
+    // v17.4:还没看完就写「失着 0」是说早了
+    const pending = !data.deepened && !!deps.aiMoveAsync && !data.gaveUp, none = !data.blunders.some((b) => b.tier !== "soft");
+    if (stat) stat.textContent = pending && none ? "" : human() ? t("review.side.statOwn", { n: firmOf(human()) }) : t("review.side.stat", { b: firmOf("b"), w: firmOf("w") });
     const openingEl = document.getElementById("review-opening");
     if (openingEl) {
       if (data.opening) {
@@ -727,7 +730,7 @@
       } else if (!info) {
         const p = document.createElement("div");
         p.className = "muted";
-        p.textContent = data.blunders.length ? t("review.side.pick") : t("review.side.clean");
+        global.GobanUi.clauses(p, pending && none ? "" : data.blunders.length ? t("review.side.pick") : t("review.side.clean"));
         ex.appendChild(p);
       } else {
         const head = document.createElement("div");
@@ -741,7 +744,7 @@
         ol.className = "rs-lines";
         for (const line of info.lines) {
           const li = document.createElement("li");
-          li.textContent = line;
+          global.GobanUi.clauses(li, line);
           ol.appendChild(li);
         }
         ex.appendChild(ol);

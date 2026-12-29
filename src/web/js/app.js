@@ -183,6 +183,7 @@
     endRetry(false);
     // v3.2.1:导入的是一局新棋,与对局库里先前打开的那一局再无关系。不清这三个,
     // 从库里打开一局没下完的、再导入棋谱续下到终局,会把导入的棋**写回**库里那一条。
+    aside = null;
     lastArchiveId = null;
     statsRecordedGen = -1;
     lastStatsEndedAt = null;
@@ -475,6 +476,20 @@
     return { snap: JSON.parse(JSON.stringify(serialize())), view: viewIndex, prefs: Object.assign({}, prefs),
       match: Host.storageGet(MATCH_KEY), review: Review.isSideOpen(), card: endCardOn };
   }
+  /**
+   * v17.4:看旧局时,放在一边的那一盘(holdGame 的一份)。跟着存档走,关掉复盘就原样回来 ——
+   * 此前打开旧局几秒后,正在下的棋就找不回来了。开新局、导入、接着下另一局时才算离开它。
+   */
+  let aside = null;
+  function leaveAside() {
+    if (!aside) return false;
+    const a = aside;
+    aside = null;
+    returnTo(a);
+    return true;
+  }
+  /** 要离开的时候留哪一份:没下完的,或者旧局后面还放着一盘 */
+  function leaving() { return result === "play" || aside ? holdGame() : null; }
   function offerBack(held) {
     if (!held) return;
     offerUndo(t("back.left"), () => soft(() => returnTo(held)));
@@ -534,7 +549,7 @@
 
   function requestNewGame() {
     // v17.0:不问,直接开;没下完的给几秒「撤销」。下完的早已自动存进对局记录
-    const held = result === "play" ? holdGame() : null;
+    const held = leaving();
     // reset() bumps gameGen so any in-flight AI timeout cannot place.
     reset(); // v1.71:棋盘清空就是反馈,不再弹「新局已开始」
     offerBack(held);
@@ -957,6 +972,7 @@
       // 重下关键一手时原局整个存在这里,回来时原样恢复(v1.63)
       retry: retry ? { ply: retry.ply, gameId: retry.gameId, source: retry.source } : null,
       archiveId: lastArchiveId,
+      aside: aside, // v17.4:看旧局时放在一边的那一盘
       matchGame: matchGame, matchPrev: matchPrev, assisted: assisted, matchDone: matchDone,
       savedAt: Date.now(),
     };
@@ -1046,6 +1062,7 @@
     clearHint();
     retry = s.retry && typeof s.retry.ply === "number" && s.retry.source ? { ply: s.retry.ply, gameId: s.retry.gameId || null, source: s.retry.source } : null;
     lastArchiveId = typeof s.archiveId === "string" ? s.archiveId : null;
+    aside = s.aside && s.aside.snap && s.aside.prefs ? s.aside : null;
     return true;
   }
 
@@ -1053,7 +1070,10 @@
     try {
       const raw = Host.storageGet(SAVE_KEY) || Host.storageGet("goban.v11.save");
       if (!raw) return false;
-      return applySnapshot(JSON.parse(raw));
+      const s = JSON.parse(raw);
+      // v17.4:看着旧局时关掉的,打开还是正在下的那一盘
+      if (s && s.aside && s.aside.snap && !s.retry && applySnapshot(s.aside.snap)) return true;
+      return applySnapshot(s);
     } catch (_) {
       return false;
     }
@@ -1135,13 +1155,14 @@
     Review.setSideOpen(true);
     Review.compute();
     startDeepen();
-    // v1.74(B11):打开复盘就停在最值得看的那一手,解释直接在 —— 此前面板里只有
-    // 一枚手数和一句「点上面的手数看解释」,整局只有一手失着也要再点一下
-    if (!Review.explain(viewIndex)) {
-      seekFrom = viewIndex;
-      if (seekBlunder()) return;
-    }
-    sync();
+    if (!seekKey()) sync();
+  }
+  /** v1.74(B11):打开复盘就停在最值得看的那一手,解释直接在 —— 此前面板里只有
+   *  一枚手数和一句「点上面的手数看解释」,整局只有一手失着也要再点一下。v17.4:从对局库打开的也一样 */
+  function seekKey() {
+    if (Review.explain(viewIndex)) return false;
+    seekFrom = viewIndex;
+    return seekBlunder();
   }
 
   /**
@@ -1154,6 +1175,7 @@
     clearSandbox();
     Review.setSideOpen(false);
     if (retry) { sync(); return true; }
+    if (aside) { soft(leaveAside); return true; } // v17.4:看完旧局,回到原来那一盘
     if (result !== "play" && history.length) endCardOn = true;
     goLive();
     return true;
@@ -1437,6 +1459,12 @@
    */
   let retry = null;
 
+  /** 从眼前这一手重下是第几手(v17.4):永远执自己的颜色 —— 停在电脑的一手上,就是它前面自己的那一手。0 = 没有 */
+  function retryPly() {
+    if (mode !== "ai" || (viewIndex % 2 === 1) === (humanColor === "b")) return viewIndex;
+    return Math.max(0, viewIndex - 1);
+  }
+
   function startRetry(ply) {
     if (!history.length || ply < 1 || ply > history.length) return;
     if (retry && ply > retry.ply) return; // 那一手只在重下线上,原局里没有它
@@ -1654,7 +1682,7 @@
     const numsBtn = document.getElementById("review-nums");
     if (numsBtn) numsBtn.onclick = () => { toggleMoveNums(); };
     const retryBtn = document.getElementById("review-side-retry");
-    if (retryBtn) retryBtn.onclick = () => { if (viewIndex >= 1) startRetry(viewIndex); };
+    if (retryBtn) retryBtn.onclick = () => { const n = retryPly(); if (n) startRetry(n); };
     const pvBtn = document.getElementById("review-side-pv");
     if (pvBtn) pvBtn.onclick = () => { runVariation(); };
     const sbAi = document.getElementById("review-sb-ai");
@@ -1674,7 +1702,14 @@
   function openArchivedGame(id, ply) {
     const g = Archive.get(id);
     if (!g) { toast(t("games.missing")); return; }
-    const held = result === "play" && !retry && lastArchiveId !== id ? holdGame() : null;
+    const resume = g.result === "play";
+    // 放在一边的正是它:回去就是(库里那份可能更旧)
+    if (resume && aside && aside.snap.archiveId === id) { closeSlots(); leaveAside(); return; }
+    const same = lastArchiveId === id && !retry;
+    // v17.4:打开旧局只是看,手上这一盘放在一边;看着旧局再开另一局,放着的还是原来那盘。
+    // 接着下另一局没下完的,才是离开它 —— 照旧给几秒撤销
+    const held = resume && !same ? leaving() : null;
+    const put = resume ? null : aside || (same ? null : holdGame());
     abortThinking();
     retry = null;
     gameGen += 1;
@@ -1689,17 +1724,18 @@
     if (!applySnapshot(snap)) { toast(t("games.missing")); return; }
     hideEndCard(); // 终局卡属于刚下完的那一局;打开旧局是复盘,侧栏复盘面板接手
     lastArchiveId = g.id;
+    aside = put && put.snap.archiveId === g.id && !put.snap.retry ? null : put;
     if (result !== "play") statsRecordedGen = gameGen; // 已经记过,不再记
     closeSlots();
     clearAnalysis();
     // v1.73(B9):没下完的局是「接着下」,不是复盘
-    const resume = result === "play";
     if (!resume) {
       Review.setSideOpen(true);
       Review.compute();
       startDeepen();
     }
     setViewIndex(typeof ply === "number" ? Math.max(0, Math.min(ply, history.length)) : history.length);
+    if (!resume && typeof ply !== "number") seekKey();
     saveGame();
     if (resume) maybeAiTurn();
     offerBack(held);
@@ -1901,9 +1937,10 @@
     let x = W / 2, y, sb = edge, dockH = 0;
     if (col) {
       y = (H - THICK) / 2;
-      const flank = Math.floor((W - face) / 2), lane = Math.min(LANE, flank), right = Math.round(x + face / 2);
+      const flank = Math.floor((W - face) / 2), lane = Math.min(flank, Math.max(LANE, Math.min(236, Math.round(flank * 0.7)))), right = Math.round(x + face / 2);
       const popW = Math.max(246, Math.min(316, flank - side));
-      set("--lane", lane); set("--lane-l", flank - lane); set("--lane-r", right);
+      set("--lane", lane); appEl.classList.toggle("roomy", lane >= 190); // v17.4:窗口够大,两边的字也大一号
+      set("--lane-l", flank - lane); set("--lane-r", right);
       set("--pop-y", Math.round(side + 34 + 12)); set("--pop-w", popW); set("--pop-x", W - side - popW);
     } else {
       dockH = Math.ceil(dock.getBoundingClientRect().height);
@@ -2356,7 +2393,7 @@
     lastStatsEndedAt = null;
     lastArchiveId = null;
     matchGame = null; matchPrev = null; assisted = false; matchDone = false;
-    retry = null;
+    retry = aside = null;
     resetSessionContext();
     Review.setSideOpen(false);
     Swap2.renderBar(); // v1.71:离开 swap2 时收起提示条(此前换规则后它会一直挂在棋盘上)
@@ -2613,8 +2650,8 @@
     const offOriginal = !!retry && viewIndex > retry.ply;
     const sideRetry = document.getElementById("review-side-retry");
     if (sideRetry) {
-      sideRetry.hidden = inSandbox() || offOriginal || viewIndex < 1;
-      if (viewIndex >= 1) Ui.retryLabel(sideRetry, t("endcard.retry", { n: viewIndex }));
+      sideRetry.hidden = inSandbox() || offOriginal || !retryPly();
+      if (retryPly()) Ui.retryLabel(sideRetry, t("endcard.retry", { n: retryPly() }));
     }
     // v1.71:没有可复盘的(不足两手)就不显示「复盘」,不再是一个只会说「先下几手」的按钮
     const reviewBtn = document.getElementById("sgf-review");
@@ -2874,7 +2911,7 @@
   function startFromSheet() {
     const S = sheet || sheetChoice();
     closeSheet();
-    const held = result === "play" ? holdGame() : null; // 与 N 同一条
+    const held = leaving(); // 与 N 同一条
     applyMode(S.mode);
     difficulty = prefs.difficulty = S.difficulty;
     if (S.colorTouched) prefs.humanColor = S.color;
