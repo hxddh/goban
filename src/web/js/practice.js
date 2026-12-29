@@ -576,11 +576,13 @@
   }
   function activeSolutions() {
     if (!cur) return [];
-    if (cur.type === "vcf" && vcfPlay) {
+    if (vcfPlay) {
       const bd = vcfPlay.board;
+      if (cur.type === "hold") return holdSolutions(bd, cur.side, cur.renju);
       const w = winCells(bd, cur.side, cur.renju);
       if (w.length) return w;
-      return solutionsFor(bd, cur.side, "vcf", cur.renju);
+      const forks = cur.type === "fork" ? solutionsFor(bd, cur.side, "fork", cur.renju) : [];
+      return forks.length ? forks : solutionsFor(bd, cur.side, "vcf", cur.renju);
     }
     return cur.solutions;
   }
@@ -680,27 +682,79 @@
    * 挡杀(v11.0):对方还没有成五点,但放着不管就有杀 —— 多半是一条活三。正解是下完之后对方再也
    * 连冲不出来的每一手。自己有杀时不出题(那是别的题型);冲四只在挡完之后那个杀真的没了才算,
    * 单单冲一手拖一回合不算挡住。
+   * v17.3:对方还能靠连续的活三(夹着冲四)赢下来的,也不算挡住。
    */
-  function holdSolutions(board, side, renju, max) {
+  function holdSolutions(board, side, renju, max, only) {
     const oppo = Core.opp(side), out = [];
     if (winCells(board, side, renju).length || winCells(board, oppo, renju).length) return out;
     if (!Ai3.findVCF(board, oppo, VCF_DEPTH, !!renju) || Ai3.findVCF(board, side, VCF_DEPTH, !!renju)) return out;
-    for (const { r, c } of nearCells(board, 2)) {
+    for (const { r, c } of only || nearCells(board, 2)) {
       if (max && out.length > max) break; // 太多手都挡得住,不成其为题
       if (forbidden(board, r, c, side, renju)) continue;
       board[r][c] = side;
       const four = winCells(board, side, renju)[0];
       if (four) board[four.r][four.c] = oppo;
-      if (!winCells(board, oppo, renju).length && !Ai3.findVCF(board, oppo, VCF_DEPTH, !!renju)) out.push({ r, c });
+      // 冲四换过一手之后轮到自己,活三来得及应,不用再查
+      if (!winCells(board, oppo, renju).length && !Ai3.findVCF(board, oppo, VCF_DEPTH, !!renju)) out.push({ r, c, four: !!four });
       if (four) board[four.r][four.c] = "";
       board[r][c] = "";
     }
-    return out;
+    if (max && out.length > max) return out;
+    return out.filter((m) => {
+      if (m.four) return true;
+      board[m.r][m.c] = side;
+      const d = Ai3.diagnosePosition(board, oppo, { renju: !!renju, vctBudget: 8000 });
+      board[m.r][m.c] = "";
+      return !d.ownVct;
+    }).map((m) => ({ r: m.r, c: m.c }));
   }
 
   /** How many moves of `side`'s own the forced line takes (its difficulty). */
   function lineDepth(line, side) {
     return line.filter((x) => x.color === side).length;
+  }
+
+  /** 这一手是冲四,而且从它起能一路冲到赢(对手每次只有一个挡点)。成五不算 —— 那是另一种题。 */
+  function startsVcf(board, side, { r, c }, renju) {
+    if (board[r][c] || Core.wouldWinRule(board, r, c, side, !!renju) || forbidden(board, r, c, side, renju)) return false;
+    const oppo = Core.opp(side);
+    board[r][c] = side;
+    const mine = winCells(board, side, renju);
+    const theirs = winCells(board, oppo, renju);
+    let ok = false;
+    if (!theirs.length && mine.length >= 2) {
+      ok = !(renju && side === "b");   // 黑的双四在连珠下是禁手,不是胜
+    } else if (!theirs.length && mine.length === 1) {
+      if (blockForbidden(board, mine[0], oppo, renju)) ok = true;
+      else {
+        board[mine[0].r][mine[0].c] = oppo; // the only defence
+        ok = !!Ai3.findVCF(board, side, VCF_DEPTH, !!renju);
+        board[mine[0].r][mine[0].c] = "";
+      }
+    }
+    board[r][c] = "";
+    // 连珠下整条线还要逐手验禁手;forcedLine 会在踩线时返回空
+    return ok && (!(renju && side === "b") || forcedLine(board, side, { r, c }, renju).length > 0);
+  }
+
+  /**
+   * 不在答案表里、却也没挡错的一手(v17.3):隔着三格的远防(表里只看两格以内);或者先冲一手四,
+   * 对手挡掉之后那个杀还挡得住 —— 只是换了一手。
+   */
+  function alsoHolds(board, side, { r, c }, renju) {
+    if (board[r][c] || forbidden(board, r, c, side, renju)) return false;
+    if (holdSolutions(board, side, renju, 0, [{ r, c }]).length) return true;
+    const oppo = Core.opp(side);
+    board[r][c] = side;
+    const four = winCells(board, side, renju);
+    let ok = false;
+    if (four.length === 1) {
+      board[four[0].r][four[0].c] = oppo;
+      ok = holdSolutions(board, side, renju).length > 0;
+      board[four[0].r][four[0].c] = "";
+    }
+    board[r][c] = "";
+    return ok;
   }
 
   /** All correct cells for a puzzle; empty array ⇒ not a valid puzzle. */
@@ -725,29 +779,7 @@
       // four the opponent must answer (and hands them no five of their own),
       // and the engine's VCF search finds the win after their forced block.
       // Two fours at once need no search — there is no answer to both.
-      for (const cell of nearCells(board, 2)) {
-        const { r, c } = cell;
-        if (Core.wouldWinRule(board, r, c, side, !!renju)) continue; // an outright five is win1, not vcf
-        if (forbidden(board, r, c, side, renju)) continue;
-        board[r][c] = side;
-        const mine = winCells(board, side, renju);
-        const theirs = winCells(board, oppo, renju);
-        let ok = false;
-        if (!theirs.length && mine.length >= 2) {
-          ok = !(renju && side === "b");   // 黑的双四在连珠下是禁手,不是胜
-        } else if (!theirs.length && mine.length === 1) {
-          if (blockForbidden(board, mine[0], oppo, renju)) ok = true;
-          else {
-            board[mine[0].r][mine[0].c] = oppo; // the only defence
-            ok = !!Ai3.findVCF(board, side, VCF_DEPTH, !!renju);
-            board[mine[0].r][mine[0].c] = "";
-          }
-        }
-        board[r][c] = "";
-        // 连珠下整条线还要逐手验禁手;forcedLine 会在踩线时返回空
-        if (ok && renju && side === "b") ok = forcedLine(board, side, { r, c }, renju).length > 0;
-        if (ok) out.push({ r, c });
-      }
+      for (const m of nearCells(board, 2)) if (startsVcf(board, side, m, renju)) out.push(m);
       return out;
     }
     if (type === "hold") return holdSolutions(board, side, renju);
@@ -850,7 +882,7 @@
           // v5.0:从实战中盘提取错过的「做杀」(活四/四三/双三)与「VCF 连续冲四」题
           const fms = forkCount < 2 && typeof Ai3.listForkMoves === "function"
             ? Ai3.listForkMoves(pre, side, renju) : [];
-          if (fms.length >= 1 && fms.length <= 2 && !fms.some((m) => m.r === played.r && m.c === played.c)) {
+          if (fms.length >= 1 && fms.length <= 2 && !fms.some((m) => m.r === played.r && m.c === played.c) && !startsVcf(pre, side, played, renju)) {
             p = makePuzzle(pre, side, "fork", SRC_GAME, fms.map((m) => [m.r, m.c]), meta);
             if (p) forkCount++;
           } else if (vcfCount < 2 && i >= 9 && typeof Ai3.findVCF === "function") {
@@ -886,6 +918,7 @@
         if (winCells(after, side, renju).length || !Ai3.findVCF(after, Core.opp(side), VCF_DEPTH, !!renju)) continue;
         tries++;
         const pre = Core.boardAfter(history, i - 1), sols = holdSolutions(pre, side, renju, 6);
+        if (sols.length && alsoHolds(pre, side, played, renju)) continue; // 那一手没挡错(先冲四,或远防)
         if (!sols.length || sols.length > 6 || sols.some((m) => m.r === played.r && m.c === played.c)) continue;
         const p = makePuzzle(pre, side, "hold", SRC_GAME, sols, { renju: renju, gameId: g.id || null, ply: i, mine: true });
         if (p) { out.push(p); n++; }
@@ -1518,7 +1551,9 @@
     fbFn = typeof html === "function" ? html : null;
     fbCls = cls || "";
     const el = document.getElementById("practice-feedback");
-    if (el) { el.innerHTML = fbFn ? fbFn() : html; el.className = "practice-feedback " + fbCls; }
+    if (!el) return;
+    el.innerHTML = String(fbFn ? fbFn() : html).replace(/([✓✗]) /g, "$1\u00a0"); // 记号不单独占一行
+    el.className = "practice-feedback " + fbCls;
   }
   /** key 为 null 时是当前这道题的题面 */
   function setTask(key) {
@@ -1784,12 +1819,12 @@
       for (const s of sols) marks.push({ r: s.r, c: s.c, color: "rgba(46,112,74,0.9)", label: coordLabel(s.r, s.c).length > 3 ? "" : coordLabel(s.r, s.c) });
     }
     let line = [];
-    if (cur.type === "vcf") {
+    if (cur.type === "vcf" || vcfPlay) {
       if (good && vcfPlay && vcfPlay.moves.length) {
         line = vcfMarks();
       } else if (vcfPlay && vcfPlay.moves.length) {
         const baseN = vcfPlay.moves.length;
-        const tail = sols.length ? forcedLine(vcfPlay.board, cur.side, sols[0], cur.renju) : [];
+        const tail = cur.type === "vcf" && sols.length ? forcedLine(vcfPlay.board, cur.side, sols[0], cur.renju) : [];
         line = vcfMarks().concat(tail.map((m) => ({
           r: m.r, c: m.c, n: baseN + m.n, stone: m.color, key: m.color === cur.side,
         })));
@@ -1852,7 +1887,10 @@
     if (r < 0 || r >= SIZE || c < 0 || c >= SIZE || bd[r][c]) return;
     hoverCell = null;
     const sols = activeSolutions();
-    const good = sols.some((s) => s.r === r && s.c === c);
+    // v17.3:「做杀」先冲四再绝杀的也算对;「挡杀」先冲一手四、回头还挡得住的,远处挡得住的,都不算错
+    const good = sols.some((s) => s.r === r && s.c === c) ||
+      (cur.type === "fork" && startsVcf(bd, cur.side, { r, c }, cur.renju)) ||
+      (cur.type === "hold" && alsoHolds(bd, cur.side, { r, c }, cur.renju));
     // 声音。练习(130 题)+ 每日是一整个模式,而它此前对 GobanAudio 的引用数是 0:
     // 主棋盘落一子排 4 个音频节点,这里排 0 个。和 v1.39 那次「练习自带一块棋盘」
     // 同一个形状 —— 主对局有的东西,这个模式一件都没有。
@@ -1882,7 +1920,8 @@
     }
 
     // v5.0:多步交互式 VCF —— 每落一步冲四,若未直接成五/双四,对手在 220ms 后自动落唯一被迫挡点
-    if (cur.type === "vcf") {
+    const listed = sols.some((s) => s.r === r && s.c === c);
+    if (cur.type === "vcf" || vcfPlay || !listed) {
       if (!vcfPlay) vcfPlay = { board: cloneBoard(cur.board), moves: [], busy: false, gen: ++vcfGen };
       vcfPlay.board[r][c] = cur.side;
       vcfPlay.moves.push({ r, c, color: cur.side, n: vcfPlay.moves.length + 1 });
@@ -1890,14 +1929,14 @@
       const must = wonNow ? [] : winCells(vcfPlay.board, cur.side, cur.renju);
       const doubleFourWin = !wonNow && must.length >= 2 && !(cur.renju && cur.side === "b");
       const noBlock = must.length === 1 && blockForbidden(vcfPlay.board, must[0], Core.opp(cur.side), cur.renju);
-      if (!wonNow && !doubleFourWin && !noBlock && must.length === 1) {
+      if (!wonNow && !doubleFourWin && !noBlock && must.length === 1 && (cur.type === "vcf" || !listed)) {
         if (A) A.playMove(cur.side, "threat");
         const stepNo = Math.ceil(vcfPlay.moves.length / 2);
         vcfPlay.busy = true;
         const myGen = vcfPlay.gen;
         const blk = must[0];
         drawBoard(vcfMarks(), null);
-        setFeedback(() => t("practice.vcf.step", { n: stepNo }), "good");
+        setFeedback(cur.type === "vcf" ? () => t("practice.vcf.step", { n: stepNo }) : "", "good");
         syncHintButtons();
         vcfTimer = setTimeout(() => {
           vcfTimer = 0;
@@ -1909,7 +1948,7 @@
           hintLevel = 0;
           if (A) A.playMove(oppo);
           drawBoard(vcfMarks(), null);
-          setFeedback(() => t("practice.vcf.continue"), "hint");
+          setFeedback(() => (cur.type === "fork" ? t("practice.fork.continue") : cur.type === "hold" ? t("practice.hold.continue") : t("practice.vcf.continue")), "hint");
           syncHintButtons();
         }, 220);
         return;
