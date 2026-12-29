@@ -1906,6 +1906,38 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   await page.close();
 }
 
+// ---- S34 v17.3 做杀:先冲四再绝杀也算对 · 挡杀:先冲一手四不算错 · 反馈的记号不单独占一行 ----
+{
+  const page = await newPage();
+  const out = {};
+  const B = (rows) => { const o = { b: [], w: [] }; rows.forEach((r, y) => [...r].forEach((x, c) => { if (x !== ".") o[x].push([y, c]); })); return o; };
+  const E15 = ".".repeat(15);
+  const FORK = Object.assign({ side: "b", type: "fork", sol: [[7, 6]] }, B([E15, E15, E15, E15, E15, ".........w.....", "......wbbw.....", "....ww.b.......", "...wbbbbw......", "....bw.w.......", "....b.........."]));
+  const at = (r, c) => page.evaluate(([r, c]) => { const cv = document.getElementById("practice-board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width;
+    return [q.left + (g.pad + c * g.step) * s, q.top + (g.pad + r * g.step) * s]; }, [r, c]);
+  const start = async (q) => {
+    await page.evaluate((q) => { const d = new Date(), z = (n) => String(n).padStart(2, "0"); localStorage.removeItem("goban.v12.practice");
+      const p = Object.assign({ source: "practice.src.bank", renju: false, gameId: null, ply: null, mine: false }, q);
+      localStorage.setItem("goban.v12.daily", JSON.stringify({ date: d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()), puzzles: [p, p] })); }, q);
+    await page.reload({ waitUntil: "load" }); await page.waitForTimeout(400);
+    await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(500);
+  };
+  const go = async (r, c) => { await page.mouse.click(...(await at(r, c))); await page.waitForTimeout(450);
+    return page.evaluate(() => { const f = document.getElementById("practice-feedback"), it = Object.values((JSON.parse(localStorage.getItem("goban.v12.practice") || "{}").items) || {}); return { cls: f.className.split(" ")[1] || "", t: f.textContent, next: !document.getElementById("practice-next").hidden, ok: it.map((x) => x.ok + "/" + x.wrong).join() }; }); };
+  await start(FORK); out.four = await go(5, 7); out.win = await go(7, 6);
+  await start(FORK); out.bad = await go(2, 2);
+  // 白有一条活三(行 7),黑先;黑在行 3 有现成的冲四
+  const HOLD = Object.assign({ side: "b", type: "hold" }, B([E15, E15, E15, ".wbb.b.........", E15, E15, E15, ".....www.......", E15, E15, ".........b.b..."]));
+  HOLD.sol = await page.evaluate((h) => { const P = GobanPractice.puzzles; return P.solutionsFor(P.boardOf(h), "b", "hold", false).map((m) => [m.r, m.c]); }, HOLD);
+  out.sols = HOLD.sol.length;
+  await start(HOLD); out.trade = await go(3, 4); out.block = await go(...HOLD.sol[0]);
+  const ok = out.four.cls === "hint" && !out.four.next && !out.four.ok && out.win.cls === "good" && out.win.next && out.win.ok === "true/0"
+    && out.bad.cls === "bad" && /^✗\u00a0/.test(out.bad.t) && out.bad.ok === "false/1"
+    && out.sols > 0 && out.trade.cls === "hint" && !out.trade.ok && out.block.cls === "good" && out.block.ok === "true/0" && !page.__errors.length;
+  report("S34 v17.3 做杀先冲四再绝杀也算对 · 挡杀先冲一手四不算错 · 真错照样记", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
 await browser.close();
 server.close();
 fs.rmSync(WORKER_SRC_DIR, { recursive: true, force: true });

@@ -1,6 +1,18 @@
-# Goban 路线图 — v17.2.0(本版) · 历史版本
+# Goban 路线图 — v17.3.0(本版) · 历史版本
 
-## v17.2.0 · 本版内容 —— 都留着
+## v17.3.0 · 本版内容 —— 判得公道
+
+依据与量法见 [REVIEW-v17.3](REVIEW-v17.3.md),改动见 [release-notes/v17.3.0](../.github/release-notes/v17.3.0.md)。
+
+| 项 | 做了什么 | 闸门 |
+|---|---|---|
+| 做杀 | 先冲四再绝杀也算对 | `test-surface` S34 |
+| 挡杀 | 先冲一手四、远处的防点不算错;守不住的答案剔掉 | `test-surface` S34 |
+| 反馈 | ✓ ✗ 不单独占一行 | `test-surface` S34 |
+
+不做:动棋力、画面、新题型、自动清错题本。
+
+## v17.2.0 —— 都留着
 
 依据与量法见 [REVIEW-v17.2](REVIEW-v17.2.md),改动见 [release-notes/v17.2.0](../.github/release-notes/v17.2.0.md)。
 
