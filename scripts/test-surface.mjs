@@ -1792,7 +1792,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   out.del.same = (await ids()) === all;
   await page.evaluate(() => document.querySelector(".game-open").click()); await page.waitForTimeout(500);
   out.open = Object.assign(await st(), { reviewing: await page.evaluate(() => !document.getElementById("review-side").hidden) });
-  await page.evaluate(() => document.querySelector("#toast .toast-act").click()); await page.waitForTimeout(500);
+  await page.keyboard.press("Escape"); await page.waitForTimeout(700); // v17.4:关掉复盘就回到原来那盘,不用撤销
   out.openBack = Object.assign(await st(), { reviewing: await page.evaluate(() => !document.getElementById("review-side").hidden) });
   // 面板:关上之后先变淡再消失;消失后点得到底下
   await page.evaluate(() => document.getElementById("settings-btn").click()); await page.waitForTimeout(350);
@@ -1808,7 +1808,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const lost = JSON.parse(out.left.match || "{}");
   const ok = out.before.pos === "8 / 8" && out.left.pos === "0 / 0" && !!out.left.offer && !out.left.ask && lost.free.b.l < 5 && out.hit === 0 &&
     out.back.pos === "8 / 8" && !out.back.offer && out.back.match === out.before.match && out.z.pos === "8 / 8" && out.z.match === out.before.match && !!out.aiFirst.offer && !out.moved.offer &&
-    out.del.n === 2 && !out.del.ask && out.del.same && out.open.pos === "9 / 9" && !out.open.ask && out.open.reviewing && !!out.open.offer && !out.openBack.reviewing && out.openBack.pos !== "9 / 9" &&
+    out.del.n === 2 && !out.del.ask && out.del.same && /^\d \/ 9$/.test(out.open.pos) && !out.open.ask && out.open.reviewing && !out.open.offer && !out.openBack.reviewing && out.openBack.pos !== "9 / 9" &&
     out.fade.mid >= 3 && out.fade.end === 0 && out.snd.ms.length === 2 && out.snd.ms.every((v) => v < 1.5) && out.snd.differ && out.asks === 1 && page.__errors.length === 0;
   report("S31 v17.0 不再弹框问 · 撤销原样回来(连「相当」的级别)· 撤销不压棋盘 · 面板渐隐 · 落子声一碰就响", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
@@ -1935,6 +1935,51 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     && out.bad.cls === "bad" && /^✗\u00a0/.test(out.bad.t) && out.bad.ok === "false/1"
     && out.sols > 0 && out.trade.cls === "hint" && !out.trade.ok && out.block.cls === "good" && out.block.ok === "true/0" && !page.__errors.length;
   report("S34 v17.3 做杀先冲四再绝杀也算对 · 挡杀先冲一手四不算错 · 真错照样记", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
+// ---- S35 v17.4 看旧局:正在下的棋放在一边,关掉复盘原样回来 · 停在关键那一手 · 重下永远执自己的颜色 · 没看完不写「失着 0」 · 列表对齐 ----
+{
+  const page = await newPage();
+  const out = {};
+  const OLD = [[7,7],[7,6],[8,6],[6,8],[8,7],[6,7],[8,5],[8,8],[8,4],[8,3],[7,8],[6,9],[6,6],[5,7],[6,10],[5,8],[4,9],[5,5],[5,6],[4,6],[3,5],[3,7],[6,4],[2,8],[1,9],[3,8],[4,8],[3,9],[3,10],[4,7],[2,7],[7,10],[3,6],[8,11]];
+  await page.evaluate((h) => { GobanArchive.add({ history: h.map(([r, c]) => ({ r, c })), ruleSet: "free", mode: "ai", difficulty: "match", humanColor: "b", result: "w", startedAt: 1, endedAt: Date.now() - 864e5, durationMs: 1 }); }, OLD);
+  await page.reload({ waitUntil: "load" }); await page.waitForTimeout(400);
+  const move = async (r, c) => { const xy = await page.evaluate(([r, c]) => { const cv = document.getElementById("board"), g = GobanDraw.pitchFor(cv.width), q = cv.getBoundingClientRect(), s = q.width / cv.width; return [q.left + (g.pad + c * g.step) * s, q.top + (g.pad + r * g.step) * s]; }, [r, c]); await page.mouse.click(...xy); };
+  const save = () => page.evaluate(() => { const s = JSON.parse(localStorage.getItem("goban.v12.save")); return { n: s.history.length, sig: s.history.slice(0, 2).map((m) => m.r + "," + m.c).join(" "), res: s.result, aside: !!s.aside, me: s.humanColor, retry: s.retry && s.retry.ply }; });
+  const open = async () => { await page.evaluate(() => document.getElementById("sgf-slots").click()); await page.waitForTimeout(250); };
+  const pick = async () => { await open(); await page.evaluate(() => document.querySelector("#games-list .game-open").click()); };
+  const ui = () => page.evaluate(() => ({ rev: document.getElementById("app").classList.contains("reviewing"), at: document.querySelector(".timeline-pos").textContent.trim(), retry: document.getElementById("review-side-retry").hidden ? "" : document.getElementById("review-side-retry").textContent, stat: document.getElementById("review-stat").textContent, toast: (document.querySelector(".toast.show") || {}).textContent || "" }));
+  await move(7, 7); await page.waitForFunction(() => JSON.parse(localStorage.getItem("goban.v12.save")).history.length === 2, null, { timeout: 15000 });
+  out.live = await save();
+  await open();
+  out.cols = await page.evaluate(() => { const b = (q) => Math.round(document.querySelector("#games-list " + q).getBoundingClientRect().left); return [b(".game-when"), b(".game-meta")]; });
+  await page.evaluate(() => document.querySelector("#games-list .game-open").click());
+  out.first = await ui(); out.viewing = await save();
+  // 停在最后一手(电脑赢的那一手)时,重下的是它前面自己的那一手
+  await page.waitForFunction(() => GobanReview.getData() && GobanReview.getData().deepened, null, { timeout: 60000 }); await page.waitForTimeout(200);
+  out.key = Object.assign(await ui(), { want: (await page.evaluate(() => GobanReview.keyMoves("b")[0] || {})).i });
+  await page.keyboard.press("End"); await page.waitForTimeout(150); out.end = await ui();
+  // 重下、回到原局、关掉复盘:一路回到正在下的那盘
+  await page.evaluate(() => document.getElementById("review-side-retry").click()); await page.waitForTimeout(200); out.retry = await save();
+  await page.evaluate(() => document.getElementById("retry-back").click()); await page.waitForTimeout(300);
+  await page.evaluate(() => document.getElementById("review-side-close").click()); await page.waitForTimeout(700);
+  out.back = await save(); out.backUi = await ui();
+  // 看着旧局时关掉应用,再打开还是正在下的那盘
+  await pick(); await page.waitForTimeout(200); await page.reload({ waitUntil: "load" }); await page.waitForTimeout(500);
+  out.reboot = await ui(); out.rebootSeen = await page.evaluate(() => document.getElementById("undo").disabled);
+  // 看着旧局时开新局:撤销回到旧局,放着的那盘还在
+  await pick(); await page.waitForTimeout(200); await page.evaluate(() => { document.activeElement.blur(); }); await page.keyboard.press("n"); await page.waitForTimeout(500);
+  out.fresh = await save(); out.freshUi = await ui();
+  await page.keyboard.press("z"); await page.waitForTimeout(700); out.undone = await save();
+  await page.keyboard.press("Escape"); await page.waitForTimeout(700); out.home = await save();
+  const L = OLD.length, same = (x) => x.n === 2 && x.sig === out.live.sig && x.res === "play" && !x.aside;
+  const ok = same(out.live) && out.cols[0] === out.cols[1] && out.first.rev && !out.first.toast && !/0/.test(out.first.stat) && out.viewing.n === L && out.viewing.aside
+    && out.key.want > 0 && out.key.want < L && out.key.at.startsWith(out.key.want + " /") && out.key.retry.includes(String(out.key.want)) && /\d/.test(out.key.stat)
+    && out.end.at.startsWith(L + " /") && out.end.retry.includes(String(L - 1)) && out.retry.me === "b" && out.retry.retry === L - 1
+    && same(out.back) && !out.backUi.rev && !out.reboot.rev && !out.rebootSeen
+    && !out.fresh.aside && /已放下上一局/.test(out.freshUi.toast) && out.undone.n === L && out.undone.aside && same(out.home) && !page.__errors.length;
+  report("S35 v17.4 看旧局不丢正在下的棋 · 停在关键那一手 · 重下执自己的颜色 · 没看完不写失着 0 · 列表对齐", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
 }
 

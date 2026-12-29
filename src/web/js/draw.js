@@ -833,9 +833,9 @@
       ctx.save();
       if (rm.line && rm.line.length === 2) {
         ctx.globalCompositeOperation = "destination-over"; // 从子的下面走(v14.0);压在子上又暗又脏
-        ctx.globalAlpha = 0.85;
+        ctx.globalAlpha = 0.7;
         ctx.strokeStyle = vermilion;
-        ctx.lineWidth = Math.max(2, step * 0.055);
+        ctx.lineWidth = Math.max(1.4 * _dpr, step * 0.03); // v17.4:看得见就够,不抢棋子
         ctx.lineCap = "round";
         ctx.beginPath();
         ctx.moveTo(px(rm.line[0]), py(rm.line[0]));
@@ -846,7 +846,7 @@
       }
       if (rm.punish && !board[rm.punish.r][rm.punish.c] && !(rm.best && rm.best.r === rm.punish.r && rm.best.c === rm.punish.c)) {
         ctx.strokeStyle = vermilion;
-        ctx.lineWidth = Math.max(1.6, step * 0.05);
+        ctx.lineWidth = Math.max(1.4 * _dpr, step * 0.034);
         ctx.beginPath();
         ctx.arc(px(rm.punish), py(rm.punish), Math.max(4, step * 0.3), 0, Math.PI * 2);
         ctx.stroke();
