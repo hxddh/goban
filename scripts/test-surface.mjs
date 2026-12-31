@@ -1828,6 +1828,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const pos = () => page.evaluate(() => document.getElementById("replay-pos").textContent);
   const win = async (ply) => {
     await page.evaluate(([S, H]) => { GobanHost.storageSet = function () {};
+      localStorage.removeItem("goban.v17.reviews");   // 同一局要喂两个不同的转折:别用上一次记下来的
       localStorage.setItem(S, JSON.stringify({ v: 4, history: H.map(([r, c]) => ({ r, c })), mode: "ai", difficulty: "normal", humanColor: "b", ruleSet: "free", elapsedBaseMs: 1000 })); }, [S, H]);
     await page.reload({ waitUntil: "load" }); await page.waitForTimeout(600);
     // 转折点本身由 bench-turning 量;按时间算的东西不放进这里
@@ -2064,6 +2065,52 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const good = (o) => o.drawn > 3 && o.drawn < 40 && o.cells.every(Boolean) && o.thumb.join() === "52,52" && o.gap >= 8 && o.under && o.inside && o.hidden === "true" && o.last[0] === 0 && o.last[1] > 100;
   const n = out.notebook1360, ok = Object.values(out).every(good) && n.cells[0][2] > n.cells[0][0] + 40 && n.cells[1][0] > n.cells[1][2] + 60 && out.wood1360.cells[0][0] < 60 && out.wood1360.cells[1][0] > 200 && !page.__errors.length;
   report("S37 对局列表:每局前面一块终局小棋盘 · 画的就是那一局 · 滚到才画 · 两行字不叠", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
+// ---- S38 v17.6 复盘按算的量停:忙不忙一个答案 · 算过的记下来,再开即到、换版本重算 · 窄窗口棋盘不跳 · 对局来的题点出对方刚下的一手 · 小棋盘留深连成的五颗 ----
+{
+  const page = await newPage();
+  const out = {};
+  const G = [[7,7],[7,6],[8,6],[6,8],[8,7],[6,7],[8,5],[8,8],[8,4],[8,3],[7,8],[6,9],[6,6],[5,7],[6,10],[5,8],[4,9],[5,5],[5,6],[4,6],[3,5],[3,7],[6,4],[2,8],[1,9],[3,8],[4,8],[3,9],[3,10],[4,7],[2,7],[7,10],[3,6],[8,11]];
+  await page.evaluate((h) => GobanArchive.add({ history: h.map(([r, c]) => ({ r, c })), ruleSet: "free", mode: "ai", difficulty: "match", humanColor: "b", result: "w", startedAt: 1, endedAt: Date.now(), durationMs: 1 }), G);
+  const open = (busy) => page.evaluate(async (busy) => {
+    const url = URL.createObjectURL(new Blob(["for(;;){}"])), ws = Array.from({ length: busy }, () => new Worker(url)), calls = []; let n = 0;
+    const o = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m) { if (m && m.id) n++; return o.apply(this, arguments); };
+    document.getElementById("sgf-slots").click(); document.querySelector("#games-list .game-open").click();
+    for (let i = 0; i < 1200; i++) { const d = GobanReview.getData(); if (d && d.len === 34 && d.deepened) break; await new Promise((r) => setTimeout(r, 50)); }
+    await new Promise((r) => setTimeout(r, 250)); ws.forEach((w) => w.terminate()); Worker.prototype.postMessage = o;
+    const d = GobanReview.getData(), res = { say: document.getElementById("review-side-explain").textContent + document.getElementById("review-stat").textContent, list: JSON.stringify(d.blunders.map((b) => [b.i, b.color, b.tier, b.reason, b.best, b.punish, b.gap, b.motif])), n };
+    document.getElementById("review-side-close").click(); await new Promise((r) => setTimeout(r, 400)); return res;
+  }, busy);
+  const forget = () => page.evaluate(() => localStorage.removeItem("goban.v17.reviews"));
+  const fresh = async () => { await page.reload({ waitUntil: "load" }); await page.waitForTimeout(400); };
+  const a = await open(0); await fresh(); const kept = await open(0);
+  await forget(); await fresh(); const b = await open(6);
+  await page.evaluate(() => { const o = JSON.parse(localStorage.getItem("goban.v17.reviews")); o.v = "0"; localStorage.setItem("goban.v17.reviews", JSON.stringify(o)); }); await fresh(); const old = await open(0);
+  out.same = [a.list === b.list, a.say === b.say, a.list === kept.list, a.say === kept.say, a.list === old.list]; out.jobs = [a.n, kept.n, old.n]; out.say = a.say;
+  // 小棋盘:连成的那几颗不透明,别的淡
+  out.thumb = await page.evaluate(async () => { document.getElementById("sgf-slots").click(); await new Promise((r) => setTimeout(r, 400)); const cv = document.querySelector(".game-thumb"), d = cv.getContext("2d").getImageData(0, 0, 104, 104).data; let solid = 0, faint = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] > 245) solid++; else if (d[i] > 80 && d[i] < 110) faint++; } document.getElementById("slots-close").click(); await new Promise((r) => setTimeout(r, 300)); return [solid, faint]; });
+  // 对局来的题:对方刚下的那一手有点,答过就收
+  out.came = await page.evaluate(async () => {
+    const hits = [], o = GobanDraw.paintDot; GobanDraw.paintDot = function (g, x, y, step, s) { if (g.canvas.id === "practice-board") { const p = GobanDraw.pitchFor(g.canvas.width); hits.push([Math.round((y - p.pad) / p.step), Math.round((x - p.pad) / p.step), s].join()); } return o.apply(this, arguments); };
+    document.getElementById("open-practice").click(); await new Promise((r) => setTimeout(r, 700));
+    const src = document.getElementById("practice-source").textContent, n = Number((src.match(/第.?(\d+).?手/) || [])[1]), h = GobanArchive.load()[0].history[n - 2], shown = hits[hits.length - 1]; hits.length = 0;
+    document.getElementById("practice-reveal").click(); await new Promise((r) => setTimeout(r, 300)); hits.length = 0; GobanPractice.redraw(); GobanDraw.paintDot = o; const after = hits.length;
+    document.getElementById("practice-close").click(); await new Promise((r) => setTimeout(r, 300));
+    return { src, shown, want: h && [h.r, h.c, (n - 2) % 2 ? "w" : "b"].join(), after };
+  });
+  // 窄窗口:空盘、下着、复盘,棋盘一个位置
+  out.still = {};
+  for (const [w, h] of [[760, 860], [560, 700]]) {
+    await page.setViewportSize({ width: w, height: h }); await page.evaluate(() => { localStorage.removeItem("goban.v12.save"); }); await fresh();
+    const at = () => page.evaluate(() => { const r = document.getElementById("board").getBoundingClientRect(); return [r.x, r.y, r.width].map(Math.round).join(); });
+    const l = [await at()]; await clicker(page)(7, 7); await page.waitForTimeout(600); l.push(await at());
+    await page.evaluate(() => { document.getElementById("sgf-slots").click(); document.querySelector("#games-list .game-open").click(); }); await page.waitForTimeout(900); l.push(await at()); out.still[w] = l;
+  }
+  const ok = out.same.every(Boolean) && out.jobs[0] > 2 && out.jobs[1] === 0 && out.jobs[2] > 2 && out.thumb[0] > 100 && out.thumb[1] > 300
+    && out.came.shown && out.came.shown === out.came.want && out.came.after === 0 && Object.values(out.still).every((l) => new Set(l).size === 1) && !page.__errors.length;
+  report("S38 v17.6 复盘忙不忙一个答案、再开即到、换版本重算 · 窄窗口棋盘不跳 · 题上点出对方刚下的一手 · 小棋盘留深连成的五颗", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
 }
 

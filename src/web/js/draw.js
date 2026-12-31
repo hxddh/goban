@@ -130,8 +130,9 @@
     });
   }
 
-  /** 对局列表里认棋用的小棋盘:只画终局的子,裁到有子的那一块(9–15 路)。不画格线、不标最后一手 —— 这么小只看得清棋形。 */
-  function paintThumb(cv, history, themeId) {
+  /** 对局列表里认棋用的小棋盘:只画终局的子,裁到有子的那一块(9–15 路)。不画格线。
+   *  连成的五颗(win)留深,其余变淡 —— 一眼看出是怎么赢的。 */
+  function paintThumb(cv, history, themeId, win) {
     const px = 104, g = cv.getContext("2d"), th = THEMES[themeId] || THEMES.wood, paper = onPaper(themeId);
     cv.width = cv.height = px;
     if (!history.length) return;
@@ -142,6 +143,7 @@
     g.lineWidth = Math.max(1.6, step * 0.17); g.lineJoin = "round";
     history.forEach((m, i) => {
       const x = (m.c - C + 0.5) * step, y = (m.r - R + 0.5) * step, q = step * STONE_R, b = i % 2 === 0;
+      g.globalAlpha = !win || win.some((k) => k.r === m.r && k.c === m.c) ? 1 : 0.38;
       g.beginPath();
       if (paper && b) { g.moveTo(x, y - q * 0.95); g.lineTo(x + q * 0.92, y + q * 0.7); g.lineTo(x - q * 0.92, y + q * 0.7); g.closePath(); }
       else g.arc(x, y, paper ? q * 0.84 : q, 0, Math.PI * 2);
@@ -1060,7 +1062,7 @@
     pressable: pressable,
     /** 这一子多久碰到盘面(毫秒):落子声按它推后(v10.0) */
     placeDur: placeDur,
-    STRIKE: STRIKE, paintThumb,
+    STRIKE: STRIKE, paintThumb, paintDot,
     setRim: setRim,
     numberInk: numberInk,
     textDrop: textDrop,

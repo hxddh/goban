@@ -65,6 +65,8 @@
       // 禁手规则要一路带到引擎:引擎在交货口验这一手是否合法(见 legalizeRenju)
       avoid: opts && opts.avoid,               // 「相当」在这个局面下过哪儿(v8.0)
       renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
+      // 复盘用(v17.6):按算了多少个局面停,不按时间;不沿用上一手的表、不挑对称的点 —— 同一个局面永远同一个回答
+      nodeBudget: opts && opts.nodeBudget,
     };
   }
 
@@ -366,7 +368,7 @@
         };
         const job = {
           timeMs: timeMs,
-          graceMs: 2000,
+          graceMs: payload.nodeBudget ? 8000 : 2000,   // 按量算的,慢机器上会久一点
           bg: !!(opts && opts.bg),
           isStale: isStale,
           resolve: (move) => finish(move),
@@ -384,6 +386,7 @@
             timeMs: timeMs,
             think: think,
             renju: payload.renju,
+            nodeBudget: payload.nodeBudget,
           },
         };
         // safety net: budget + margin. If it fires the worker is wedged on
@@ -484,7 +487,7 @@
   /** v13.0:输方最后一次还守得住是在哪一手(见 ai3.js)。要算几秒,没有后台线程就不算 —— 不能卡住界面。 */
   function turningPointAsync(opts) {
     return ask("turningPoint", { moves: opts.moves, loser: opts.loser, renju: !!opts.renju }, {
-      estMs: 8000, graceMs: 6000, initMs: 3000, bg: true, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
+      estMs: 8000, graceMs: 16000, initMs: 3000, bg: true, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
     });
   }
 

@@ -28,8 +28,10 @@
    *  length, so a loose 70-move game hit fourteen. A wall of red dots says
    *  no more than a blank curve did. */
   const MAX_BLUNDERS = 8;
-  /** 后台引擎比较每次调用的预算(ms)。8 条失着 × 2 次 ≈ 8 秒上限,可取消。 */
+  /** 后台引擎比较每次大约多久(ms),只用来排队和兜底。 */
   const DEEPEN_MS = 500;
+  /** v17.6:真正管停的是这个 —— 按算了多少个局面,不按时间,同一局棋每次说的才一样。 */
+  const DEEPEN_NODES = 100000;
 
   let deps = null;
   let data = null;
@@ -150,16 +152,52 @@
     return { b: bCount, w: wCount };
   }
 
+  // ---- 算过的复盘记下来(v17.6):再打开同一局不用重算。换了版本就作废;不进备份,丢了再算一遍就是 ----
+  const KEPT_KEY = "goban.v17.reviews", KEPT_MAX = 60;
+  let kept = null;
+  const keptKey = () => (human() || "-") + (deps.getRenju && deps.getRenju() ? "r" : "f") + deps.getHistory().map((m) => (m.r * 15 + m.c).toString(36).padStart(2, "0")).join("");
+  function loadKept() {
+    if (kept) return kept;
+    kept = [];
+    try {
+      const o = JSON.parse(global.GobanHost.storageGet(KEPT_KEY));
+      if (o && o.v === global.GOBAN_VERSION && Array.isArray(o.list)) kept = o.list.filter((e) => e && typeof e.k === "string" && Array.isArray(e.adv) && Array.isArray(e.blunders));
+    } catch (_) {}
+    return kept;
+  }
+  function keep(d) {
+    if (!global.GobanHost || !global.GOBAN_VERSION) return;
+    const k = keptKey(), list = loadKept().filter((e) => e.k !== k);
+    list.unshift({
+      k: k, adv: d.adv.map((x) => Math.round(x * 1000) / 1000), turning: d.turning, seal: d.seal,
+      blunders: d.blunders.map((b) => { const o = Object.assign({}, b); delete o.reason; return o; }),
+    });
+    kept = list.slice(0, KEPT_MAX);
+    if (!global.GobanHost.storageSet(KEPT_KEY, JSON.stringify({ v: global.GOBAN_VERSION, list: kept }))) global.GobanHost.storageRemove(KEPT_KEY);
+  }
+  function recall(N) {
+    if (N < 2 || !global.GobanHost || !global.GOBAN_VERSION) return null;
+    const k = keptKey(), e = loadKept().find((x) => x.k === k && x.adv.length === N + 1);
+    if (!e) return null;
+    const c = JSON.parse(JSON.stringify(e));
+    for (const b of c.blunders) Object.defineProperty(b, "reason", { enumerable: true, get() { return t(this.reasonKey); } });
+    return c;
+  }
+
   /** Analyze the whole game: per-ply Black-advantage + flagged blunders. */
   function compute() {
     const history = deps.getHistory();
     const gen = deps.getGameGen();
     const N = history.length;
     if (data && data.gen === gen && data.len === N) return data;
+    const opening = deps.identifyOpening ? deps.identifyOpening(history) : null, old = recall(N);
+    if (old) {
+      data = { adv: old.adv, blunders: old.blunders, summary: summarize(old.blunders), opening, gen, len: N, swept: true, deepened: true, deepening: false, turning: old.turning, seal: old.seal };
+      return data;
+    }
     const adv = [];
     for (let i = 0; i <= N; i++) adv.push(advAt(i));
     const blunders = detectBlunders(adv, history, false);
-    const opening = deps.identifyOpening ? deps.identifyOpening(history) : null;
     data = { adv, blunders, summary: summarize(blunders), opening, gen, len: N, swept: false, deepened: false, deepening: false };
     return data;
   }
@@ -226,7 +264,7 @@
         const played = history[b.i - 1];
         let best = null;
         try {
-          best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, bg: true, isStale: stale });
+          best = await deps.aiMoveAsync({ board: pre, side: b.color, difficulty: difficulty, timeMs: DEEPEN_MS, nodeBudget: DEEPEN_NODES, bg: true, isStale: stale });
         } catch (_) { best = null; }
         if (stale()) return d;
         // null 不是「引擎也这么走」:worker 出错或被重建时悬着的请求以 null 了结。
@@ -248,7 +286,7 @@
               after[played.r][played.c] = b.color;
               const oppC = b.color === "b" ? "w" : "b";
               try {
-                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, bg: true, isStale: stale });
+                const reply = await deps.aiMoveAsync({ board: after, side: oppC, difficulty: difficulty, timeMs: DEEPEN_MS, nodeBudget: DEEPEN_NODES, bg: true, isStale: stale });
                 if (stale()) return d;
                 b.punish = reply || null;
               } catch (_) { b.punish = null; }
@@ -306,6 +344,7 @@
       d.deepened = unresolved === 0;
       d.gaveUp = !d.deepened;
       d.deepening = false;
+      if (d.deepened && d.swept) keep(d);
       return d;
     };
     deepenPromise = run().catch(() => { d.deepening = d.seeking = false; d.gaveUp = true; return d; });
