@@ -1644,7 +1644,8 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   });
   await page.evaluate(() => document.getElementById("open-practice").click()); await page.waitForTimeout(600);
   out.daily = await page.evaluate(() => [document.getElementById("practice-source").textContent, document.getElementById("practice-task").textContent]);
-  await page.evaluate(() => document.getElementById("practice-source-open").click()); await page.waitForTimeout(4500);
+  await page.evaluate(() => document.getElementById("practice-source-open").click());
+  await page.waitForFunction(() => GobanReview.getData() && GobanReview.getData().deepened, null, { timeout: 60000 }).catch(() => {}); await page.waitForTimeout(200); // 等复核真的做完,不猜几秒
   out.chips = await page.evaluate(() => [...document.querySelectorAll("#review-side-chips .review-chip[data-i]")].map((c) => [Number(c.dataset.i), c.classList.contains("theirs")]));
   out.stat = await page.evaluate(() => document.getElementById("review-stat").textContent);
   const ok = Object.values(out.boot).every((l) => l.length === 1)
