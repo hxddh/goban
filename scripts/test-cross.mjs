@@ -1725,12 +1725,12 @@ if (runShard(2)) {
       const bs = [...document.querySelectorAll(".theme-row [data-theme]")];
       return bs.map((x) => {
         const cv = x.querySelector("canvas"), a = getComputedStyle(cv), d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data;
-        let ink = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 200) ink++;
+        let ink = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 120) ink++; // v17.5:练习本的子是铅笔线,石墨半透着纸
         return {
           t: x.dataset.theme,
           name: (x.textContent || "").trim(),
           title: x.getAttribute("title") || "",
-          swatch: a.backgroundImage, ink: Math.round((400 * ink) / d.length),
+          swatch: a.backgroundImage === "none" && a.backgroundColor !== "rgba(0, 0, 0, 0)" ? a.backgroundColor : a.backgroundImage, ink: Math.round((400 * ink) / d.length),
           h: Math.round(parseFloat(a.height) || 0),
           w: Math.round(parseFloat(a.width) || 0),
           bw: Math.round(x.getBoundingClientRect().width),

@@ -1473,7 +1473,7 @@
       D.paintHover(g, p.x, p.y, step, cur.side, themeId, dpr);
     }
 
-    const all = (marks || []).concat(dots || []);
+    const all = (marks || []).concat(dots || []), paper = D.THEMES[themeId] && D.THEMES[themeId].style === "pencil";
     for (const m of all) {
       const { x, y } = D.spot(m.r, m.c, pad, step);
       if (m.stone) {
@@ -1481,7 +1481,7 @@
         // 「半透明」换成「拉向中性灰、不透明」,理由是半透明的黑子叠在木色盘上
         // 合成出第三种颜色,答不出将落的是哪一色。
         D.paintStone(g, x, y, step * D.STONE_R, m.stone, themeId, { ghost: true, dpr: dpr });
-        if (m.key) {
+        if (m.key && !paper) {
           g.save();
           g.beginPath();
           g.arc(x, y, step * D.STONE_R + Math.max(1, dpr), 0, Math.PI * 2);
@@ -1490,11 +1490,11 @@
           g.stroke();
           g.restore();
         }
-        g.fillStyle = m.stone === "b" ? "#fff" : "#1a1a1a";
-        g.font = "600 " + Math.round(step * 0.5) + "px -apple-system, system-ui, sans-serif";
+        g.fillStyle = paper ? D.numberInk(m.stone, m.key, themeId) : m.stone === "b" ? "#fff" : "#1a1a1a";
+        g.font = "600 " + Math.round(step * (paper ? 0.36 : 0.5)) + "px -apple-system, system-ui, sans-serif";
         g.textAlign = "center";
         g.textBaseline = "middle";
-        g.fillText(String(m.n), x, y + step * 0.02);
+        g.fillText(String(m.n), x, y + step * D.textDrop(m.stone, themeId));
         continue;
       }
       if (m.ring) {
@@ -1502,6 +1502,11 @@
         // 色弱也分得出「这是提示」而不是「这是答案」。
         g.save();
         g.beginPath();
+        if (paper && activeBoard()[m.r][m.c]) {      // 练习本:荧光笔涂一下。圆圈外面再套圈看不清(v17.5)
+          g.globalCompositeOperation = "destination-over"; g.globalAlpha = 0.24;
+          g.arc(x, y, step * 0.49, 0, Math.PI * 2); g.fillStyle = m.ring; g.fill(); g.restore();
+          continue;
+        }
         const lw = Math.max(1.5, dpr * 2.2);
         // v15.1:圈的外沿正好到半格,挨着的两颗子各圈各的,不互相压线
         g.arc(x, y, activeBoard()[m.r][m.c] ? step / 2 - lw / 2 : step * 0.3, 0, Math.PI * 2);

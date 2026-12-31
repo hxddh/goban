@@ -18,7 +18,7 @@
  *     「你错了」.
  *
  * API(v3.3):
- *   init(isEnabled)            —— 接上「声音」开关
+ *   init(isEnabled, isPaper?)  —— 接上「声音」开关;isPaper 说现在是不是练习本(落子声换成铅笔在纸上走,v17.5)
  *   playMove(color, accent?, delayMs?) —— delayMs = 子还要多久碰到盘面; color 'b'|'w';accent 省略 = 普通一手,
  *                                 'threat' = 关键的威胁手(冲四 / 活三),略实、略亮,
  *                                 'win' = 成五那一手,略沉、略长。差别刻意很小。
@@ -30,9 +30,11 @@
 (function (global) {
   let audioCtx = null;
   let enabled = () => true;
+  let onPaper = () => false;
 
-  function init(isEnabled) {
+  function init(isEnabled, isPaper) {
     if (typeof isEnabled === "function") enabled = isEnabled;
+    if (typeof isPaper === "function") onPaper = isPaper;
   }
 
   function ensureAudio() {
@@ -81,6 +83,33 @@
     }
     return out;
   }
+
+  /**
+   * 铅笔在纸上走(v17.5)。笔尖一路磕着纸的纹路:一串极密、轻重不一的小碰撞,走得越快越密越亮;
+   * 每一笔从慢到快再到慢,起笔时笔尖先轻轻碰一下纸。三角三笔,圆圈一笔。strokes:[从第几秒, 走多久, 轻重]。
+   */
+  function scratch(rate, strokes) {
+    const end = Math.max(...strokes.map((s) => s[0] + s[1])) + 0.05, n = Math.ceil(rate * end), out = new Float32Array(n), dt = 1 / rate;
+    const pole = (f, bw) => { const r = Math.exp(-Math.PI * bw / rate), w = 2 * Math.PI * f / rate; return { a: 2 * r * Math.cos(w), b: -r * r, k: (1 - r) * Math.sqrt(1 - 2 * r * Math.cos(2 * w) + r * r), y1: 0, y2: 0 }; };   // 三个共振一样高
+    const run = (p, x) => { const y = p.a * p.y1 + p.b * p.y2 + p.k * x; p.y2 = p.y1; p.y1 = y; return y; };
+    for (const [at, dur, g] of strokes) {
+      const hi = pole(3900 * (1 + jitter(0.06)), 3600), mid = pole(1750 * (1 + jitter(0.06)), 1500), low = pole(330, 190);
+      let grain = 0, held = 1, wait = 0;
+      for (let i = Math.floor(at * rate), t = 0; t < dur + 0.03 && i < n; i++, t += dt) {
+        const u = Math.min(1, t / dur), v = t < dur ? Math.pow(Math.sin(Math.PI * Math.min(1, 0.06 + u * 0.94)), 0.7) : 0;
+        if (--wait <= 0) { held = 0.45 + Math.random() * 0.75; wait = rate * (0.0012 + Math.random() * 0.0035) / (0.35 + v); }   // 纸纹:力道几毫秒一变
+        grain += (held - grain) * 0.05;
+        const x = (Math.random() * 2 - 1) * v * grain, tap = t < 0.0012 ? 1 : 0;
+        out[i] += g * (run(hi, x) * (0.5 + 0.5 * v) + run(mid, x) * 0.8 + run(low, tap * 0.9 + x * 0.6));
+      }
+    }
+    let e = 1e-9;
+    for (let i = 0; i < n; i++) e += out[i] * out[i];
+    const k = 1 / Math.sqrt(e / n);                    // 按均方根归一,每一手一样轻
+    for (let i = 0; i < n; i++) out[i] *= k;
+    return out;
+  }
+  const PENCIL = 0.012;   // 比木盘上的落子轻
 
   /**
    * The one voice. Every pitched sound in the app is a call to this.
@@ -140,14 +169,17 @@
     try {
       const ctx = ensureAudio();
       const a = ACCENT[accent] || { gain: 1, bp: 1, cents: 0, dur: 1 };
-      const data = knock(ctx.sampleRate, color, a);
+      const paper = onPaper(), D = global.GobanDraw, T = (delayMs || 240) / 1000;      // 画多久就响多久,和笔一起走
+      const strokes = !paper ? null : color === "b" ? [0, 1, 2].map((k) => [T * k / 3, T / 3 * 0.9, 1 + jitter(0.12)]) : [[0, T, 1]];
+      if (paper && accent === "win" && delayMs && D) strokes.push([T + D.STRIKE.at / 1000, D.STRIKE.dur / 1000, 1.25]);   // 赢了:划过五颗子的那一笔
+      const data = paper ? scratch(ctx.sampleRate, strokes) : knock(ctx.sampleRate, color, a);
       const buf = ctx.createBuffer(1, data.length, ctx.sampleRate);
       buf.getChannelData(0).set(data);
       const src = ctx.createBufferSource(), g = ctx.createGain();
       src.buffer = buf;
-      g.gain.value = LOUD * a.gain * (1 + jitter(0.12));
+      g.gain.value = (paper ? PENCIL : LOUD) * a.gain * (1 + jitter(0.12));
       src.connect(g); g.connect(ctx.destination);
-      src.start(when(ctx, delayMs));
+      src.start(when(ctx, paper ? 0 : delayMs));
     } catch (_) {}
   }
 

@@ -388,6 +388,9 @@
     return p && deps.getShowCoords && deps.getShowCoords() ? " " + coord(p) : "";
   }
 
+  /** 对手的落点在盘上画成什么:枫木上是红圈,练习本上是红叉(v17.5,后手的子就是圆圈) */
+  function markName() { return t(typeof document !== "undefined" && document.documentElement.getAttribute("data-theme") === "notebook" ? "review.mark.paper" : "review.mark"); }
+
   /**
    * 一条失着的解释:一两句人话。v3.3 起不再逐句复述坐标(「当时…在 H8 / 你落在了 O1 / 替代:H8」),
    * 「哪里」交给棋盘上的标记(见 marks):实心点是更好的一手,红圈是对手的落点,细线是对手的那条威胁。
@@ -401,7 +404,7 @@
     if (b.kind === "missedWin") {
       lines.push(t("review.ex.missedWin", { cell: cellNote(b.best) }));
     } else if (b.kind === "missedBlock") {
-      lines.push(t("review.ex.missedBlock", { cell: cellNote(b.punish || b.best) }));
+      lines.push(t("review.ex.missedBlock", { cell: cellNote(b.punish || b.best), mark: markName() }));
     } else if (b.tier === "engine") {
       if (b.motif === "missedOpen4") {
         lines.push(t("review.ex.missedOpen4", { cell: cellNote(b.best) }));
@@ -412,23 +415,23 @@
       } else if (b.motif === "missedVct") {
         lines.push(t("review.ex.missedVct", { cell: cellNote(b.best) }));
       } else if (b.motif === "renjuTrap") {
-        lines.push(t("review.ex.renjuTrap", { cell: cellNote(b.punish) }));
+        lines.push(t("review.ex.renjuTrap", { cell: cellNote(b.punish), mark: markName() }));
         if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
       } else if (b.motif === "allowedOpen4") {
-        lines.push(t("review.ex.allowedOpen4", { cell: cellNote(b.punish) }));
+        lines.push(t("review.ex.allowedOpen4", { cell: cellNote(b.punish), mark: markName() }));
         if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
       } else if (b.motif === "allowedFork") {
-        lines.push(t("review.ex.allowedFork", { cell: cellNote(b.punish) }));
+        lines.push(t("review.ex.allowedFork", { cell: cellNote(b.punish), mark: markName() }));
         if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
       } else if (b.motif === "allowedVcf") {
-        lines.push(t("review.ex.allowedVcf", { cell: cellNote(b.punish) }));
+        lines.push(t("review.ex.allowedVcf", { cell: cellNote(b.punish), mark: markName() }));
         if (b.best) lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
       } else if (b.motif === "allowedVct" || b.motif === "turned") {
-        lines.push(t("review.ex." + b.motif, { cell: cellNote(b.punish) }));
+        lines.push(t("review.ex." + b.motif, { cell: cellNote(b.punish), mark: markName() }));
         if (b.best) lines.push(t("review.ex.hold", { cell: cellNote(b.best) }));
       } else {
         lines.push(t("review.ex.engine", { cell: cellNote(b.best) }));
-        if (b.punish) lines.push(t("review.ex.punish"));
+        if (b.punish) lines.push(t("review.ex.punish", { mark: markName() }));
       }
     } else {
       lines.push(t("review.ex.soft"));
@@ -545,7 +548,13 @@
     g.beginPath(); g.moveTo(x0, snap); g.lineTo(x0 + w, snap); g.stroke();
     g.globalAlpha = 1; g.lineWidth = 1.5; g.lineJoin = g.lineCap = "round";
     g.beginPath(); trace(); g.stroke();
-    for (const [cy, fill] of [[mid - h / 4, "#1d1d1f"], [mid + h / 4, "#fdfcf9"]]) {
+    const paper = document.documentElement.getAttribute("data-theme") === "notebook" && global.GobanDraw ? global.GobanDraw.THEMES.notebook : null;
+    if (paper) [[mid - h / 4, paper.pencilB], [mid + h / 4, paper.pencilW]].forEach(([cy, line], k) => {   // 练习本:小三角、小圆圈
+      g.beginPath();
+      if (k) g.arc(8, cy, 3.8, 0, Math.PI * 2); else { g.moveTo(8, cy - 4.8); g.lineTo(12.4, cy + 3.2); g.lineTo(3.6, cy + 3.2); g.closePath(); }
+      g.fillStyle = paper.paper; g.fill(); g.strokeStyle = line; g.lineWidth = 1.5; g.stroke();
+    });
+    else for (const [cy, fill] of [[mid - h / 4, "#1d1d1f"], [mid + h / 4, "#fdfcf9"]]) {
       g.beginPath(); g.arc(8, cy, 4, 0, Math.PI * 2);
       g.fillStyle = fill; g.fill(); g.strokeStyle = muted; g.lineWidth = 0.75; g.stroke();
     }

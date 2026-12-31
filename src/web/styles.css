@@ -33,12 +33,12 @@
 [data-theme="notebook"] {
   --bg: #52565b;
   --surface: linear-gradient(142deg, #575b60, #52565b 48%, #4a4d53);
-  --slab: linear-gradient(142deg, #faf7f0, #f5f1e8 55%, #efebe1);
+  --slab: #f8f5ed;   /* v17.5:一叠方格纸 —— 颜色匀,底下露出两页的边 */
   --shadow-slab:
-    inset 0 1px 0 #fff, 0 1px 0 #dedad0, 0 2px 0 #cbc7bd, 0 3px 0 #b2aea5,
+    0 1px 0 #cfcbc0, 0 2px 0 #f1ede4, 0 3px 0 #b5b1a7,
     0 4px 3px rgba(12,16,24,.32), 3px 9px 16px rgba(12,16,24,.20), 12px 30px 60px rgba(12,16,24,.24);
-  --slab-light: radial-gradient(120% 110% at 22% 8%, rgba(255,255,255,.5), rgba(255,255,255,0) 50%), radial-gradient(130% 130% at 30% 20%, rgba(70,64,50,0) 55%, rgba(70,64,50,.10));
-  --radius-slab: 5px;
+  --slab-light: radial-gradient(140% 130% at 24% 6%, rgba(255,255,255,.42), rgba(255,255,255,0) 60%);
+  --radius-slab: 4px;
   --muted: #5c5954; --on-board: #434a5b;
   --desk: #f6f4ef; --desk-2: #cfd0d0; --desk-red: #ffb3a6; --desk-good: #bfe3ca; --desk-pri-fg: #232a3a;
   --panel: #484c52; --glass: #fffefb; --pri: #2c3242;

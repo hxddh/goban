@@ -564,6 +564,7 @@
     saveSettings();
     syncSettingsUI();
     Draw.paintFittings(id);
+    if (Review.isSideOpen()) Review.renderSide();   // 解释里说的「红圈 / 红叉」、曲线旁的小子跟着换
     draw();
     Practice.redraw(); // v1.76(B16):练习时题目那块棋盘也当场换色
   }
@@ -917,7 +918,7 @@
   }
 
   // Sound synthesis lives in GobanAudio (js/audio.js); it reads soundOn lazily.
-  Audio2.init(() => soundOn);
+  Audio2.init(() => soundOn, () => themeId === "notebook");
   /** v3.3:accent 让落子声分出轻重 —— "win" 成五、"threat" 冲四(下一手就能成五),其余不传 */
   function playMoveSound(color, accent, delayMs) { Audio2.playMove(color, accent, delayMs); }
   /**
@@ -1957,7 +1958,7 @@
     const g = Draw.pitchFor(Math.round(board * dpr)), pad = g.pad / dpr, pitch = g.step / dpr;
     set("--board-size", board); set("--board-x", x); set("--board-y", y);
     const inset = Math.max(0, Math.min(over, Math.floor(pad - pitch * 0.475)));     // 板的边线上放得下整颗子
-    set("--over", inset); set("--sf-b", Math.round(H - y - face / 2) + 2);
+    Draw.setRim(inset); set("--over", inset); set("--sf-b", Math.round(H - y - face / 2) + 2);
     if (col) {   // 两边的东西落在棋盘的横线上;Mac 的红绿灯压着时,左边从第二路开始
       const row = y - board / 2 + pad, over1 = px("--inset-top", 0);
       set("--seat", Math.max(20, Math.min(pitch * 0.64, Math.min(LANE, (W - face) / 2) - 88)));
