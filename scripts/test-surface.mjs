@@ -347,35 +347,34 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
       const cv = document.getElementById("board"); const g = window.GobanDraw.pitchFor(cv.width); const ctx = cv.getContext("2d");
       const rr = g.step * window.GobanDraw.STONE_R; const Y = (d) => 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
       const px = (x, y) => window.__on(ctx.getImageData(Math.round(x), Math.round(y), 1, 1).data);
-      const res = {}, tri = document.documentElement.dataset.theme === "notebook", spans = [];
+      const res = {}, tri = document.documentElement.dataset.theme === "notebook", spans = [], rounds = [];
       for (const [r, c] of [[7, 7], [3, 3], [11, 11], [7, 8], [3, 4], [11, 10]]) {
         const { x, y } = window.GobanDraw.spot(r, c, g.pad, g.step); let ok = 0; // 子的实际落点(v8.0 起略偏格点),不是格点
-        if (tri && window.GobanDraw && (c === 8 || c === 4 || c === 10)) {   // 练习本的白方是铅笔三角:从中心往外,每个方向都撞得到笔线
-          const far = [];
+        if (tri) {   // 练习本(v17.5)只有笔线:从中心往外,每个方向都撞得到。先手三角的远近差得多,后手圆圈差不多
+          const first = r === c, far = [];
           for (let k = 0; k < 24; k++) {
             const a = (k / 24) * Math.PI * 2; let hit = 0;
-            for (let q = rr * 0.3; q < rr * 1.5 && !hit; q++) if (Y(px(x + Math.cos(a) * q, y + g.step * 0.075 + Math.sin(a) * q)) < 130) hit = q;
+            for (let q = rr * 0.3; q < rr * 1.5 && !hit; q++) if (Y(px(x + Math.cos(a) * q, y + (first ? g.step * 0.075 : 0) + Math.sin(a) * q)) < 150) hit = q;
             if (hit) { ok++; far.push(hit); }
           }
-          spans.push(Math.max(...far) / Math.min(...far));                       // 圆是 1,三角接近 2
+          (first ? spans : rounds).push(Math.max(...far) / Math.min(...far));
           res[r + "," + c] = Math.round((ok / 24) * 100);
           continue;
         }
         for (let k = 0; k < 24; k++) {
           const a = (k / 24) * Math.PI * 2, cx = Math.cos(a), sy = Math.sin(a);
           const o = Y(px(x + cx * (rr + 3), y + sy * (rr + 3)));
-          if (tri) { if (Math.abs(Y(px(x + cx * rr * 0.88, y + sy * rr * 0.88)) - o) >= 20) ok++; continue; } // 手画的圆有起伏,边内取深一点
           const d = Math.max(Math.abs(Y(px(x + cx * (rr - 2), y + sy * (rr - 2))) - o), Math.abs(Y(px(x + cx * (rr - 0.6), y + sy * (rr - 0.6))) - o));
           if (d >= 20) ok++;
         }
         res[r + "," + c] = Math.round((ok / 24) * 100);
       }
-      if (tri) res.triangle = Math.min(...spans) > 1.5 ? 100 : 0;
+      if (tri) res.triangle = Math.min(...spans) > 1.5 && Math.max(...rounds) < 1.25 ? 100 : 0;
       return res;
     });
   }
   const bad = Object.entries(out).flatMap(([th, v]) => Object.entries(v).filter(([, p]) => p < 80).map(([k, p]) => th + "@" + k + "=" + p + "%"));
-  report("S8 棋子轮廓:两套主题上每颗子至少 80% 的边看得见,练习本的白方是三角", bad.length === 0, JSON.stringify({ bad, out, errs: page.__errors }));
+  report("S8 棋子轮廓:两套主题上每颗子至少 80% 的边看得见,练习本先手是三角、后手是圆圈", bad.length === 0, JSON.stringify({ bad, out, errs: page.__errors }));
   await ctx2.close();
 }
 
@@ -1520,6 +1519,10 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
       D.paintPosition(g, { board: b, themeId: th, w: 1000, pad: k.pad, step: k.step, dpr: 2 });
       const mean = (x, y, w) => { const d = window.__on(g.getImageData(Math.round(x - w / 2), Math.round(y - w / 2), w, w).data, th); let s = 0; for (let i = 0; i < d.length; i += 4) s += L([d[i], d[i + 1], d[i + 2]]); return s / (d.length / 4); };
       const c = (a, z) => (Math.max(a, z) + 0.05) / (Math.min(a, z) + 0.05), bd = mean(k.pad + 7.5 * k.step, k.pad + 7.5 * k.step, 30);
+      if (th === "notebook") {       // v17.5:练习本的子只有线,量笔线最深的那些像素
+        const ink = (col) => { const e = Math.round(k.step), d = window.__on(g.getImageData(Math.round(k.pad + col * k.step - e / 2), Math.round(k.pad + 7 * k.step - e / 2), e, e).data, th), v = []; for (let i = 0; i < d.length; i += 4) v.push(L([d[i], d[i + 1], d[i + 2]])); v.sort((a, b) => a - b); const n = Math.round(v.length * 0.05); return v.slice(0, n).reduce((a, b) => a + b, 0) / n; };
+        res[th] = [c(ink(5), bd), c(ink(9), bd)].map((v) => Math.round(v * 100) / 100); continue;
+      }
       res[th] = [c(mean(k.pad + 5 * k.step, k.pad + 7 * k.step, 24), bd), c(mean(k.pad + 9 * k.step, k.pad + 7 * k.step, 24), bd)].map((v) => Math.round(v * 100) / 100);
     }
     return res;
@@ -1530,7 +1533,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   out.seats = await page.evaluate(() => [...document.querySelectorAll("canvas.seat-stone")].map((cv) => cv.getContext("2d").getImageData(cv.width / 2, cv.height / 2, 1, 1).data[0]));
   const c = out.contrast;
   const ok = out.held[0] === 0 && out.held[1] && out.away === 0 && out.esc === 0 && out.back === 1 && out.click === 2 &&
-    c.wood[0] >= 5 && c.notebook[0] >= 5 && c.wood[1] >= 1.6 && out.clear.alpha === 0 && out.clear.sharp && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
+    c.wood[0] >= 5 && c.notebook[0] >= 5 && c.notebook[1] >= 4.5 && c.wood[1] >= 1.6 && out.clear.alpha === 0 && out.clear.sharp && out.seats.length === 2 && out.seats[0] < 80 && out.seats[1] > 200 && page.__errors.length === 0;
   report("S24 v8.0 一副真的棋:按下拿起、松手落下、拖开或 Esc 收回 · 黑白对盘面都立得住 · 画布透明、棋子不糊 · 顶栏同款棋子", ok,
     JSON.stringify(Object.assign(out, { errs: page.__errors })));
   await page.close();
@@ -1980,6 +1983,53 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     && same(out.back) && !out.backUi.rev && !out.reboot.rev && !out.rebootSeen
     && !out.fresh.aside && /已放下上一局/.test(out.freshUi.toast) && out.undone.n === L && out.undone.aside && same(out.home) && !page.__errors.length;
   report("S35 v17.4 看旧局不丢正在下的棋 · 停在关键那一手 · 重下执自己的颜色 · 没看完不写失着 0 · 列表对齐", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
+// ---- S36 v17.5 练习本:蓝三角、红褐圆圈 · 方格印到纸边、不出纸 · 赢了划一道线 · 红叉代替红圈(话也跟着改) · 铅笔声和笔一起走 · 枫木不变 ----
+{
+  const page = await newPage();
+  const out = {};
+  const click = clicker(page), theme = (t) => page.evaluate((t) => document.querySelector('.theme-row [data-theme="' + t + '"]').click(), t);
+  // 某一块里最深的笔线是什么颜色;没有笔线就是 null
+  const ink = (r, c, f = 0.55) => page.evaluate(([r, c, f]) => { const cv = document.getElementById("board"), g = GobanDraw.geometry(), e = Math.round(g.step * f), d = cv.getContext("2d").getImageData(Math.round(g.pad + c * g.step - e / 2), Math.round(g.pad + r * g.step - e / 2), e, e).data, v = [];
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 170) v.push([d[i], d[i + 1], d[i + 2]]); if (v.length < 6) return null; return [0, 1, 2].map((k) => Math.round(v.reduce((a, x) => a + x[k], 0) / v.length)); }, [r, c, f]);
+  await toPvp(page); await theme("notebook"); await page.waitForTimeout(400);
+  const opening = [[7, 3], [9, 5], [7, 4], [9, 6], [7, 5], [9, 7], [7, 6]];
+  for (const m of opening) { await click(...m); await page.waitForTimeout(60); }
+  await page.mouse.move(2, 2); await page.waitForTimeout(400);
+  out.first = await ink(7, 4, 0.9); out.second = await ink(9, 5, 0.9);
+  // 方格:纸边里面有线,纸外面什么也没有
+  out.grid = await page.evaluate(() => { const cv = document.getElementById("board"), g = GobanDraw.geometry(), a = cv.getBoundingClientRect(), b = document.getElementById("slab").getBoundingClientRect(), k = cv.width / a.width, over = Math.round((b.left - a.left) * k), x = cv.getContext("2d");
+    const any = (y0, y1) => { const d = x.getImageData(Math.round(g.pad + 5 * g.step) - 2, y0, 5, Math.max(1, y1 - y0)).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 20) n++; return n; };
+    return { over, inside: any(over + 1, over + 6), outside: over > 1 ? any(0, over - 1) : 0 }; });
+  // 声音:画多久响多久,从落笔就响
+  out.snd = await page.evaluate(() => { const got = [], P = AudioBufferSourceNode.prototype, o = P.start; P.start = function (at) { got.push([this.buffer.duration, at - this.context.currentTime]); return o.apply(this, arguments); };
+    const d = GobanDraw.placeDur({}); GobanAudio.playMove("b", undefined, d); GobanAudio.playMove("w", "win", d); P.start = o; 
+    return { d, got: got.map((v) => v.map((x) => Math.round(x * 1000))) }; });
+  await theme("wood"); await page.waitForTimeout(500);
+  out.knock = await page.evaluate(() => { let n = 0; const P = AudioBufferSourceNode.prototype, o = P.start; P.start = function () { n = this.buffer.duration; return o.apply(this, arguments); }; GobanAudio.playMove("b", undefined, 70); P.start = o; return Math.round(n * 1000); });
+  await theme("notebook"); await page.waitForTimeout(500);
+  // 赢:一道线从头划到尾,两颗子之间也有;枫木上还是五粒朱点
+  await click(9, 8); await page.waitForTimeout(60); await click(7, 7); await page.waitForTimeout(1700); await page.mouse.move(2, 2);
+  out.strike = [await ink(7, 4.5, 0.12), await ink(7, 2.45, 0.12), await ink(7, 7.55, 0.12)];
+  await theme("wood"); await page.waitForTimeout(500); out.wood = await ink(7, 2.45, 0.12); await theme("notebook"); await page.waitForTimeout(500);
+  // 复盘:红叉
+  const OLD = [[7,7],[7,6],[8,6],[6,8],[8,7],[6,7],[8,5],[8,8],[8,4],[8,3],[7,8],[6,9],[6,6],[5,7],[6,10],[5,8],[4,9],[5,5],[5,6],[4,6],[3,5],[3,7],[6,4],[2,8],[1,9],[3,8],[4,8],[3,9],[3,10],[4,7],[2,7],[7,10],[3,6],[8,11]];
+  await page.evaluate((h) => { GobanArchive.add({ history: h.map(([r, c]) => ({ r, c })), ruleSet: "free", mode: "ai", difficulty: "match", humanColor: "b", result: "w", startedAt: 1, endedAt: Date.now(), durationMs: 1 }); document.getElementById("sgf-slots").click(); document.querySelector("#games-list .game-open").click(); }, OLD);
+  await page.waitForFunction(() => GobanReview.getData() && GobanReview.getData().deepened, null, { timeout: 60000 }); await page.waitForTimeout(300);
+  const at = await page.evaluate(() => { const d = GobanReview.getData().blunders.find((b) => b.punish && !(b.best && b.best.r === b.punish.r && b.best.c === b.punish.c)); return d && { i: d.i, p: d.punish }; });
+  if (at) {
+    const go = () => page.evaluate((i) => document.querySelector('#review-side-chips [data-i="' + i + '"]').click(), at.i), said = () => page.evaluate(() => document.getElementById("review-side-explain").textContent);
+    await go(); await page.waitForTimeout(300); out.cross = [await ink(at.p.r, at.p.c, 0.2), await said()];
+    await theme("wood"); await page.waitForTimeout(600); out.ring = [await ink(at.p.r, at.p.c, 0.2), await said()];
+  }
+  const blue = (c) => !!c && c[2] > c[0] + 40, red = (c) => !!c && c[0] > c[2] + 60, grey = (c) => !!c && Math.max(...c) - Math.min(...c) < 40;
+  const [tri, win] = out.snd.got;
+  const ok = blue(out.first) && red(out.second) && out.grid.inside > 0 && out.grid.outside === 0 && out.strike.every(grey) && !out.wood
+    && out.snd.d >= 180 && out.snd.d <= 300 && Math.abs(tri[0] - out.snd.d) < 80 && win[0] > out.snd.d + 500 && tri[1] <= 5 && out.knock === 300
+    && !!at && red(out.cross[0]) && /红叉/.test(out.cross[1]) && !/红圈/.test(out.cross[1]) && /红圈/.test(out.ring[1]) && !page.__errors.length;
+  report("S36 v17.5 练习本:蓝三角、红褐圆圈 · 方格印到纸边 · 赢了划一道线 · 红叉和说法一致 · 铅笔声和笔一起走", ok, JSON.stringify(Object.assign(out, { at, errors: page.__errors })));
   await page.close();
 }
 

@@ -39,7 +39,7 @@ xattr -dr com.apple.quarantine /Applications/Goban.app
 
 ## 两套棋盘
 
-v15.0 起棋盘是**放在深色桌面上的一块薄板**：枫木是真木头的扫描染成蜜色（`src/web/img/maple.jpg`，来自 Poly Haven 的 [White Maple Veneer](https://polyhaven.com/a/white_maple_veneer)，CC0），练习本是一张纸；桌面素、不抢眼，朱色只留给「最后一手、失着」。棋子由 `src/web/js/bake.js`、`draw.js` 逐颗画出来。界面只用系统字体。
+v15.0 起棋盘是**放在深色桌面上的一块薄板**：枫木是真木头的扫描染成蜜色（`src/web/img/maple.jpg`，来自 Poly Haven 的 [White Maple Veneer](https://polyhaven.com/a/white_maple_veneer)，CC0），练习本是一叠方格纸，先手用蓝铅笔画三角、后手用红褐铅笔画圆圈，赢了一道线划过去（v17.5）；桌面素、不抢眼，朱色只留给「最后一手、失着」。棋子由 `src/web/js/bake.js`、`draw.js` 逐颗画出来。界面只用系统字体。
 
 | 枫木 | 练习本 |
 |:---:|:---:|
