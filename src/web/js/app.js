@@ -1742,6 +1742,9 @@
     offerBack(held);
   }
 
+  let thumbSeen = null;
+  /** 这一局连成的那一线;没下完、和棋是 null */
+  function winOf(g) { return window.GobanCore.winLineAt(g.history, g.history.length, g.ruleSet === "renju"); }
   function renderGamesList() {
     const list = document.getElementById("games-list");
     const empty = document.getElementById("games-empty");
@@ -1749,6 +1752,7 @@
     const arr = Archive.load();
     if (empty) empty.hidden = arr.length > 0;
     list.innerHTML = "";
+    const thumbs = new Map();   // 小棋盘:滚到眼前才画,五百局也不用先画五百块
     // v2.0:一局一行 —— 「胜 · 今天 12:31 · 普通 · 23 手」,点整行以复盘打开(没下完的接着下);删除收在行尾
     const now = new Date();
     const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
@@ -1786,7 +1790,10 @@
         opening: opText,
         rule: g.ruleSet === "renju" ? t("games.renjuTag") : "",
       });
-      open.append(r, w, meta);
+      const thumb = document.createElement("canvas");
+      thumb.className = "game-thumb"; thumb.setAttribute("aria-hidden", "true");
+      thumbs.set(thumb, g);
+      open.append(thumb, r, w, meta);
       const del = document.createElement("button");
       del.type = "button";
       del.className = "text-link danger game-del";
@@ -1801,6 +1808,11 @@
       full.textContent = t("games.full", { n: Archive.MAX });
       list.appendChild(full);
     }
+    if (thumbSeen) thumbSeen.disconnect();
+    thumbSeen = new IntersectionObserver((es) => es.forEach((e) => {
+      if (e.isIntersecting) { thumbSeen.unobserve(e.target); Draw.paintThumb(e.target, thumbs.get(e.target).history, themeId, winOf(thumbs.get(e.target))); }
+    }), { root: list, rootMargin: "200px" });
+    thumbs.forEach((_, cv) => thumbSeen.observe(cv));
     list.onscroll = () => list.classList.toggle("more", list.scrollHeight - list.scrollTop - list.clientHeight > 4);
     requestAnimationFrame(list.onscroll); // 面板显示之后才量得到高度
   }
@@ -1917,7 +1929,7 @@
   let dockAnimUntil = 0;
   let dockAnimActive = false;
   let lastLayout = "";
-  const TUCK = 4;
+  const TUCK = 4, DOCK_KEEP = 62; // 后者:下面那一条最高大约这么高
   function layoutDock() {
     const dock = document.getElementById("dock"), root = document.documentElement;
     const css = getComputedStyle(appEl);
@@ -1948,7 +1960,9 @@
       sb = Math.max(6, edge - THICK) + dockH;
       face = Math.min(W - 2 * edge, H - (chrome - TUCK) - sb - THICK);
       set("--sheet-w", Math.max(face, Math.min(692, W - 24)));
-      y = chrome - TUCK + (H - chrome + TUCK - sb - THICK) / 2;
+      // v17.6:下面那一条(欢迎、结果、复盘)来了又走,棋盘不跟着上下跳:有富余时位置先留出来,棋盘大小不受影响
+      const spare = Math.max(0, H - (chrome - TUCK) - sb - THICK - face);
+      y = chrome - TUCK + (H - chrome + TUCK - sb - Math.min(spare, Math.max(0, DOCK_KEEP - dockH)) - THICK) / 2;
     }
     face = Math.max(150, Math.floor(face));
     // 画布两边各多出一样的整数,中心落在整像素上,格线才清楚

@@ -70,6 +70,9 @@ self.onmessage = function (ev) {
       timeMs: timeMs,
       think: think,
       renju: !!data.renju,
+      nodeBudget: data.nodeBudget,
+      vary: data.nodeBudget ? false : undefined,
+      fresh: !!data.nodeBudget,
     });
     self.postMessage({ id: id, move: move });
   } catch (err) {

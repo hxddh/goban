@@ -1321,7 +1321,7 @@
     // 同一局面再问一次)就从空表开始 —— 同样的问题仍然得到同样的回答
     sharp = prof.sharp;
     const forWhom = difficulty + (renjuB ? "r" : "f");
-    if (!sharp || ttFor !== forWhom || stones <= ttStones || stones > ttStones + 2) ttGen = (ttGen % 250) + 1;
+    if (!sharp || opts.fresh || ttFor !== forWhom || stones <= ttStones || stones > ttStones + 2) ttGen = (ttGen % 250) + 1;
     ttFor = forWhom; ttStones = stones;
     killers.fill(-1);
     history.fill(0);
@@ -1751,17 +1751,22 @@
    *   at    对手的那一点;说不出时是对局里他实际的应手
    * 每手限时而不是限节点:连杀搜索不计节点,限节点时最长要 18 秒。
    */
-  const TURN_MS = 60, TURN_CHECK_MS = 150, TURN_SPAN = 20, TURN_MAX_MS = 7500, TURN_BEHIND = 1800;
+  // v17.6:按算了多少个局面停,不按时间 —— 机器忙的时候算得浅,同一局棋会说出两个答案。TURN_MAX_MS 只兜底,
+  // 真撞上了就在结果里写明 cut,复盘不把这样的结论记下来
+  const TURN_NODES = 25000, TURN_CHECK_NODES = 110000, TURN_ALL_NODES = 4500000, TURN_SPAN = 20, TURN_MAX_MS = 90000, TURN_BEHIND = 1800;
   function turningPoint(moves, loser, opts) {
     const renju = !!(opts && opts.renju), foe = Core.opp(loser);
-    const until = nowMs() + TURN_MAX_MS;
+    const until = nowMs() + TURN_MAX_MS, late = (ms) => nowMs() > until + ms && (out.cut = true);
+    const out = { ply: 0, best: null, why: "", at: null };
+    let spent = 0;                                                  // 整局一共算了多少,到量就停
     // 一方已经算出连杀就算他赢,不必下完
-    const play = (n, timeMs, difficulty) => {
+    const play = (n, budget, difficulty) => {
       const b = Core.boardAfter(moves, n), line = [];
       for (let k = n; k < n + TURN_SPAN && k < N; k++) {
-        if (nowMs() > until + 1000) return { winner: foe, line: line }; // 来不及了:没试完的不算守得住
+        if (late(1000) || spent > TURN_ALL_NODES * 1.1) return { winner: foe, line: line }; // 来不及了:没试完的不算守得住
         const side = k % 2 ? "w" : "b";
-        const m = aiMove({ board: b, side: side, difficulty: difficulty, renju: renju, timeMs: timeMs, vary: false });
+        const m = aiMove({ board: b, side: side, difficulty: difficulty, renju: renju, nodeBudget: budget, vary: false, fresh: k === n });
+        spent += nodes;
         if (!m || b[m.r][m.c]) return { winner: null, line: line };
         b[m.r][m.c] = side; line.push({ r: m.r, c: m.c });
         if (Core.findWinRule(b, m.r, m.c, side, renju)) return { winner: side, line: line };
@@ -1771,11 +1776,10 @@
       if (searchScore(b, loser, { renju: renju, toMove: (n + line.length) % 2 ? "w" : "b", nodeBudget: 6000 }) < -TURN_BEHIND) return { winner: foe, line: line };
       return { winner: null, line: line };
     };
-    const out = { ply: 0, best: null, why: "", at: null };
     let maybe = null;
     for (let i = moves.length; i > 0; i--) {
       if (((i - 1) % 2 ? "w" : "b") !== loser) continue;
-      if (nowMs() > until) break;
+      if (late(0) || spent > TURN_ALL_NODES) break;
       const pre = Core.boardAfter(moves, i - 1), did = moves[i - 1];
       if (searchScore(pre, loser, { renju: renju, toMove: loser, nodeBudget: 8000 }) <= -EVAL_WIN) continue;
       // 放着自己的五不下、对手要成五没去挡:错得明明白白,不拿粗筛去判
@@ -1785,14 +1789,14 @@
         out.ply = i; out.best = d0.ownFive;
         break;
       }
-      // 漏挡的不推演:推演按时间算,机器忙的时候会时对时错。上面已经排除了挡住也必输的
+      // 漏挡的不推演:明摆着的不用算。上面已经排除了挡住也必输的
       if (d0.oppFives.length === 1 && (d0.oppFives[0].r !== did.r || d0.oppFives[0].c !== did.c)) {
         out.ply = i; out.best = d0.oppFives[0];
         break;
       }
-      const first = play(i - 1, TURN_MS, "hard");
+      const first = play(i - 1, TURN_NODES, "hard");
       if (first.winner === foe) continue;
-      const held = play(i - 1, TURN_CHECK_MS, "extreme"), sure = held.winner !== foe && held.line.length > 0;
+      const held = play(i - 1, TURN_CHECK_NODES, "extreme"), sure = held.winner !== foe && held.line.length > 0;
       const mine = (sure ? held : first).line[0];
       if (!mine || (mine.r === did.r && mine.c === did.c)) continue; // 引擎也这么下:错不在这一手
       if (!sure) { if (!maybe) maybe = { ply: i, best: mine }; continue; }

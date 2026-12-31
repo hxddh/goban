@@ -1438,6 +1438,14 @@
   let hoverCell = null, kbCursor = null;
   function redraw() { if (isOpen() && cur) drawBoard(lastMarks, lastDots); }
 
+  /** 这道题之前对方的那一手;不是对局里来的、那一局已经不在,就没有 */
+  function cameFrom(p) {
+    if (p.came !== undefined) return p.came;
+    const g = p.gameId && p.ply > 1 ? deps.getGames().find((x) => x.id === p.gameId) : null, m = g && g.history[p.ply - 2];
+    p.came = m && p.board[m.r] && p.board[m.r][m.c] === Core.opp(p.side) ? { r: m.r, c: m.c } : null;
+    return p.came;
+  }
+
   function drawBoard(marks, dots) {
     const cv = document.getElementById("practice-board");
     if (!cv || !cur) return;
@@ -1464,6 +1472,10 @@
       board: cur.board, themeId: themeId, w: px,
       pad: pad, step: step, dpr: dpr, coords: showCoords,
     });
+
+    // v17.6:题目来自自己的对局时,对方刚下的那一手照样点出来,和真下棋时一样;往下走了就不再点
+    const came = !answered && activeBoard() === cur.board ? cameFrom(cur) : null;
+    if (came) { const p = D.spot(came.r, came.c, pad, step); D.paintDot(g, p.x, p.y, step, cur.board[came.r][came.c], themeId); }
 
     if (!answered && liftedCell && !activeBoard()[liftedCell.r][liftedCell.c]) {
       const p = D.spot(liftedCell.r, liftedCell.c, pad, step);
@@ -1855,6 +1867,7 @@
     if (vcfTimer) { clearTimeout(vcfTimer); vcfTimer = 0; }
     if (vcfPlay) vcfPlay.busy = false;
     answered = true;
+    redraw();          // 答完了,对方刚下的那一点收掉
     hoverCell = null;
     kbCursor = null;
     const cv = document.getElementById("practice-board");
