@@ -130,6 +130,26 @@
     });
   }
 
+  /** 对局列表里认棋用的小棋盘:只画终局的子,裁到有子的那一块(9–15 路)。不画格线、不标最后一手 —— 这么小只看得清棋形。 */
+  function paintThumb(cv, history, themeId) {
+    const px = 104, g = cv.getContext("2d"), th = THEMES[themeId] || THEMES.wood, paper = onPaper(themeId);
+    cv.width = cv.height = px;
+    if (!history.length) return;
+    const rs = history.map((m) => m.r), cs = history.map((m) => m.c);
+    const r0 = Math.min(...rs), r1 = Math.max(...rs), c0 = Math.min(...cs), c1 = Math.max(...cs);
+    const n = Math.min(15, Math.max(9, r1 - r0 + 3, c1 - c0 + 3)), step = px / n;
+    const from = (a, b) => Math.max(0, Math.min(15 - n, Math.round((a + b - n + 1) / 2))), R = from(r0, r1), C = from(c0, c1);
+    g.lineWidth = Math.max(1.6, step * 0.17); g.lineJoin = "round";
+    history.forEach((m, i) => {
+      const x = (m.c - C + 0.5) * step, y = (m.r - R + 0.5) * step, q = step * STONE_R, b = i % 2 === 0;
+      g.beginPath();
+      if (paper && b) { g.moveTo(x, y - q * 0.95); g.lineTo(x + q * 0.92, y + q * 0.7); g.lineTo(x - q * 0.92, y + q * 0.7); g.closePath(); }
+      else g.arc(x, y, paper ? q * 0.84 : q, 0, Math.PI * 2);
+      if (paper) { g.strokeStyle = b ? th.pencilB : th.pencilW; g.stroke(); }
+      else { g.fillStyle = b ? "#1d1c1b" : "#f6f3ec"; g.fill(); }
+    });
+  }
+
   /**
    * 拿起、放下(v8.0):按下时子悬在那一点上,松手才落;拖出这一格或按 Esc 就收回去,松手什么也不发生。
    * 主盘与练习盘共用。落子仍由各自的 click 处理:先问 take(),false 就是「刚才收回了」。
@@ -1040,7 +1060,7 @@
     pressable: pressable,
     /** 这一子多久碰到盘面(毫秒):落子声按它推后(v10.0) */
     placeDur: placeDur,
-    STRIKE: STRIKE,
+    STRIKE: STRIKE, paintThumb,
     setRim: setRim,
     numberInk: numberInk,
     textDrop: textDrop,

@@ -1742,6 +1742,7 @@
     offerBack(held);
   }
 
+  let thumbSeen = null;
   function renderGamesList() {
     const list = document.getElementById("games-list");
     const empty = document.getElementById("games-empty");
@@ -1749,6 +1750,7 @@
     const arr = Archive.load();
     if (empty) empty.hidden = arr.length > 0;
     list.innerHTML = "";
+    const thumbs = new Map();   // 小棋盘:滚到眼前才画,五百局也不用先画五百块
     // v2.0:一局一行 —— 「胜 · 今天 12:31 · 普通 · 23 手」,点整行以复盘打开(没下完的接着下);删除收在行尾
     const now = new Date();
     const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
@@ -1786,7 +1788,10 @@
         opening: opText,
         rule: g.ruleSet === "renju" ? t("games.renjuTag") : "",
       });
-      open.append(r, w, meta);
+      const thumb = document.createElement("canvas");
+      thumb.className = "game-thumb"; thumb.setAttribute("aria-hidden", "true");
+      thumbs.set(thumb, g.history);
+      open.append(thumb, r, w, meta);
       const del = document.createElement("button");
       del.type = "button";
       del.className = "text-link danger game-del";
@@ -1801,6 +1806,11 @@
       full.textContent = t("games.full", { n: Archive.MAX });
       list.appendChild(full);
     }
+    if (thumbSeen) thumbSeen.disconnect();
+    thumbSeen = new IntersectionObserver((es) => es.forEach((e) => {
+      if (e.isIntersecting) { thumbSeen.unobserve(e.target); Draw.paintThumb(e.target, thumbs.get(e.target), themeId); }
+    }), { root: list, rootMargin: "200px" });
+    thumbs.forEach((_, cv) => thumbSeen.observe(cv));
     list.onscroll = () => list.classList.toggle("more", list.scrollHeight - list.scrollTop - list.clientHeight > 4);
     requestAnimationFrame(list.onscroll); // 面板显示之后才量得到高度
   }

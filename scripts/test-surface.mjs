@@ -1957,7 +1957,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   await move(7, 7); await page.waitForFunction(() => JSON.parse(localStorage.getItem("goban.v12.save")).history.length === 2, null, { timeout: 15000 });
   out.live = await save();
   await open();
-  out.cols = await page.evaluate(() => { const b = (q) => Math.round(document.querySelector("#games-list " + q).getBoundingClientRect().left); return [b(".game-when"), b(".game-meta")]; });
+  out.cols = await page.evaluate(() => { const b = (q) => Math.round(document.querySelector("#games-list " + q).getBoundingClientRect().left); return [b(".game-res"), b(".game-meta")]; });   // v17.6:左边是小棋盘,两行字同一个左缘
   await page.evaluate(() => document.querySelector("#games-list .game-open").click());
   out.first = await ui(); out.viewing = await save();
   // 停在最后一手(电脑赢的那一手)时,重下的是它前面自己的那一手
@@ -2031,6 +2031,39 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     && out.snd.d >= 180 && out.snd.d <= 300 && Math.abs(tri[0] - out.snd.d) < 80 && win[0] > out.snd.d + 500 && tri[1] <= 5 && out.knock === 300
     && !!at && red(out.cross[0]) && /红叉/.test(out.cross[1]) && !/红圈/.test(out.cross[1]) && /红圈/.test(out.ring[1]) && !page.__errors.length;
   report("S36 v17.5 练习本:蓝三角、红褐圆圈 · 方格印到纸边 · 赢了划一道线 · 红叉和说法一致 · 铅笔声和笔一起走", ok, JSON.stringify(Object.assign(out, { at, errors: page.__errors })));
+  await page.close();
+}
+
+// ---- S37 对局列表:每局前面一块终局小棋盘 · 画的就是那一局 · 滚到才画 · 两行字不叠 · 两套主题各画各的 ----
+{
+  const page = await newPage();
+  const out = {};
+  await page.evaluate(() => {
+    const a = []; for (let i = 0; i < 300; i++) a.push({ id: "t" + i, history: [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5 - (i % 3)]].map(([r, c]) => ({ r, c })), ruleSet: "free", mode: "ai", difficulty: "normal", humanColor: "b", result: "w", startedAt: 1, endedAt: Date.now() - i * 864e5, durationMs: 1, lines: [] });
+    localStorage.setItem("goban.v12.games", JSON.stringify(a));
+  });
+  await page.reload({ waitUntil: "load" });
+  for (const [th, w, lang] of [["wood", 1360, "zh"], ["notebook", 1360, "en"], ["notebook", 760, "zh"]]) {
+    await page.setViewportSize({ width: w, height: 860 }); await page.evaluate((l) => document.querySelector('#lang-seg [data-lang="' + l + '"], button[data-lang="' + l + '"]').click(), lang);
+    await page.evaluate((t) => document.querySelector('.theme-row [data-theme="' + t + '"]').click(), th); await page.waitForTimeout(500);
+    await page.evaluate(() => document.getElementById("sgf-slots").click()); await page.waitForTimeout(400);
+    out[th + w] = await page.evaluate(async () => {
+      const l = document.getElementById("games-list"), cvs = [...l.querySelectorAll(".game-thumb")];
+      const ink = (cv) => { const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 60) n++; return n; };
+      // 5 颗子裁到 9 路:第一手在第几格就该在那一格有颜色;最深的蓝减红,分得出是笔线还是黑子
+      const px = (cv, r, c) => { const s = cv.width / 9, d = cv.getContext("2d").getImageData(Math.round(c * s), Math.round(r * s), Math.round(s), Math.round(s)).data; let b = null; for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200 && (!b || d[i] < b[0])) b = [d[i], d[i + 1], d[i + 2]]; return b; };
+      const g = GobanArchive.load()[0].history, cs = g.map((m) => m.c), rs = g.map((m) => m.r), o = (v) => Math.round((Math.min(...v) + Math.max(...v) - 8) / 2);
+      const cells = g.map((m) => px(cvs[0], m.r - o(rs), m.c - o(cs)));
+      const drawn = cvs.filter((c) => c.width === 104).length, before = ink(cvs[299]);
+      const row = l.querySelector(".game-row"), R = (q) => row.querySelector(q).getBoundingClientRect(), t = R(".game-thumb"), a = R(".game-res"), m = R(".game-meta");
+      const res = { drawn, cells, thumb: [t.width, t.height], gap: Math.round(a.left - t.right), under: m.top >= a.bottom - 1, inside: R(".game-open").right <= l.getBoundingClientRect().right + 1, hidden: cvs[0].getAttribute("aria-hidden") };
+      l.scrollTop = 1e9; await new Promise((r) => setTimeout(r, 300)); res.last = [before, ink(cvs[299])]; l.scrollTop = 0;
+      document.getElementById("slots-close").click(); await new Promise((r) => setTimeout(r, 250)); return res;
+    });
+  }
+  const good = (o) => o.drawn > 3 && o.drawn < 40 && o.cells.every(Boolean) && o.thumb.join() === "52,52" && o.gap >= 8 && o.under && o.inside && o.hidden === "true" && o.last[0] === 0 && o.last[1] > 100;
+  const n = out.notebook1360, ok = Object.values(out).every(good) && n.cells[0][2] > n.cells[0][0] + 40 && n.cells[1][0] > n.cells[1][2] + 60 && out.wood1360.cells[0][0] < 60 && out.wood1360.cells[1][0] > 200 && !page.__errors.length;
+  report("S37 对局列表:每局前面一块终局小棋盘 · 画的就是那一局 · 滚到才画 · 两行字不叠", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
 }
 

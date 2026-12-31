@@ -479,15 +479,18 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 .games-list:empty { display: none; }
 .games-list.more { -webkit-mask-image: linear-gradient(#000 calc(100% - 56px), transparent); mask-image: linear-gradient(#000 calc(100% - 56px), transparent); }
 .games-full { margin: 0; padding: 14px 10px; }
-.game-row { display: flex; align-items: center; border-radius: var(--radius-sm); }
+.game-row { position: relative; border-radius: var(--radius-sm); }
 .game-row:hover, .game-row:focus-within { background: var(--hover); }
-.game-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }
-.game-res { min-width: 2.6em; color: var(--muted); }
+/* 左边一块终局小棋盘,右边两行字:胜负和日期、难度手数和开局 */
+.game-open { width: 100%; display: grid; grid-template: auto auto / 52px auto 1fr; gap: 1px 10px; padding: 6px 10px; border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer; }
+.game-thumb { grid-row: 1 / 3; align-self: center; width: 52px; height: 52px; border-radius: var(--radius-sm); background: var(--slab); }
+[data-theme="notebook"] .game-thumb { border-radius: var(--radius-xs); }
+.game-res { align-self: end; color: var(--muted); }
 .game-res.won { color: var(--text); font-weight: 500; }
-.game-when { flex: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.game-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.game-when { align-self: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.game-meta { grid-column: 2 / 4; min-width: 0; font-size: var(--fs-micro); }
 #app:not(.col) #slots-modal .modal { width: min(400px, calc(100vw - 32px)); }
-.game-del { padding: 0 10px; opacity: 0; }
+.game-del { position: absolute; right: 4px; bottom: 6px; padding: 2px 8px; border-radius: var(--radius-sm); background: linear-gradient(var(--hover), var(--hover)) var(--panel); opacity: 0; } /* 垫底色:字再长也不叠在一起 */
 .game-row:hover .game-del, .game-row:focus-within .game-del { opacity: 1; }
 
 /* ---- 宽窗口:四张面板开在棋盘右边:同一个左缘、同一个宽度、同一个起点(v11.0,位置由 layoutDock 给)---- */
@@ -501,10 +504,6 @@ canvas { display: block; width: 100%; height: 100%; cursor: default; }
 #app.col .modal .setting-row { grid-template-columns: auto 1fr; }
 #app.col .modal .setting-row > .pill { justify-self: end; width: 120px; }
 #app.col .theme-row { gap: 10px; }
-#app.col .game-open { display: grid; grid-template-columns: 2.4em 1fr; gap: 2px 6px; align-items: baseline; } /* v17.4:第二行与日期对齐 */
-html[lang="en"] #app.col .game-open { grid-template-columns: 3.4em 1fr; }
-#app.col .game-res { min-width: 0; }
-#app.col .game-meta { grid-column: 2; white-space: normal; font-size: var(--fs-micro); }
 #app.col #slots-modal .close-row { flex-wrap: wrap; }
 #app.col.sheet-open .dock, #app.col:has(.modal-bg.show:not(#confirm-modal)) .dock { visibility: hidden; }
 
