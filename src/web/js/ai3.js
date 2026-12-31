@@ -1753,7 +1753,7 @@
    */
   // v17.6:按算了多少个局面停,不按时间 —— 机器忙的时候算得浅,同一局棋会说出两个答案。TURN_MAX_MS 只兜底,
   // 真撞上了就在结果里写明 cut,复盘不把这样的结论记下来
-  const TURN_NODES = 25000, TURN_CHECK_NODES = 110000, TURN_ALL_NODES = 4500000, TURN_SPAN = 20, TURN_MAX_MS = 90000, TURN_BEHIND = 1800;
+  const TURN_NODES = 25000, TURN_CHECK_NODES = 85000, TURN_ALL_NODES = 3600000, TURN_SPAN = 20, TURN_MAX_MS = 90000, TURN_BEHIND = 1800;
   function turningPoint(moves, loser, opts) {
     const renju = !!(opts && opts.renju), foe = Core.opp(loser);
     const until = nowMs() + TURN_MAX_MS, late = (ms) => nowMs() > until + ms && (out.cut = true);
