@@ -1751,17 +1751,19 @@
    *   at    对手的那一点;说不出时是对局里他实际的应手
    * 每手限时而不是限节点:连杀搜索不计节点,限节点时最长要 18 秒。
    */
-  // v17.6:按算了多少个局面停,不按时间 —— 机器忙的时候算得浅,同一局棋会说出两个答案。TURN_MAX_MS 只兜底
-  const TURN_NODES = 25000, TURN_CHECK_NODES = 110000, TURN_ALL_NODES = 4500000, TURN_SPAN = 20, TURN_MAX_MS = 18000, TURN_BEHIND = 1800;
+  // v17.6:按算了多少个局面停,不按时间 —— 机器忙的时候算得浅,同一局棋会说出两个答案。TURN_MAX_MS 只兜底,
+  // 真撞上了就在结果里写明 cut,复盘不把这样的结论记下来
+  const TURN_NODES = 25000, TURN_CHECK_NODES = 110000, TURN_ALL_NODES = 4500000, TURN_SPAN = 20, TURN_MAX_MS = 90000, TURN_BEHIND = 1800;
   function turningPoint(moves, loser, opts) {
     const renju = !!(opts && opts.renju), foe = Core.opp(loser);
-    const until = nowMs() + TURN_MAX_MS;
+    const until = nowMs() + TURN_MAX_MS, late = (ms) => nowMs() > until + ms && (out.cut = true);
+    const out = { ply: 0, best: null, why: "", at: null };
     let spent = 0;                                                  // 整局一共算了多少,到量就停
     // 一方已经算出连杀就算他赢,不必下完
     const play = (n, budget, difficulty) => {
       const b = Core.boardAfter(moves, n), line = [];
       for (let k = n; k < n + TURN_SPAN && k < N; k++) {
-        if (nowMs() > until + 1000 || spent > TURN_ALL_NODES * 1.1) return { winner: foe, line: line }; // 来不及了:没试完的不算守得住
+        if (late(1000) || spent > TURN_ALL_NODES * 1.1) return { winner: foe, line: line }; // 来不及了:没试完的不算守得住
         const side = k % 2 ? "w" : "b";
         const m = aiMove({ board: b, side: side, difficulty: difficulty, renju: renju, nodeBudget: budget, vary: false, fresh: k === n });
         spent += nodes;
@@ -1774,11 +1776,10 @@
       if (searchScore(b, loser, { renju: renju, toMove: (n + line.length) % 2 ? "w" : "b", nodeBudget: 6000 }) < -TURN_BEHIND) return { winner: foe, line: line };
       return { winner: null, line: line };
     };
-    const out = { ply: 0, best: null, why: "", at: null };
     let maybe = null;
     for (let i = moves.length; i > 0; i--) {
       if (((i - 1) % 2 ? "w" : "b") !== loser) continue;
-      if (nowMs() > until || spent > TURN_ALL_NODES) break;
+      if (late(0) || spent > TURN_ALL_NODES) break;
       const pre = Core.boardAfter(moves, i - 1), did = moves[i - 1];
       if (searchScore(pre, loser, { renju: renju, toMove: loser, nodeBudget: 8000 }) <= -EVAL_WIN) continue;
       // 放着自己的五不下、对手要成五没去挡:错得明明白白,不拿粗筛去判

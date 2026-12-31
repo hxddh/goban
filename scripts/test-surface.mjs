@@ -2078,7 +2078,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     const url = URL.createObjectURL(new Blob(["for(;;){}"])), ws = Array.from({ length: busy }, () => new Worker(url)), calls = []; let n = 0;
     const o = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m) { if (m && m.id) n++; return o.apply(this, arguments); };
     document.getElementById("sgf-slots").click(); document.querySelector("#games-list .game-open").click();
-    for (let i = 0; i < 1200; i++) { const d = GobanReview.getData(); if (d && d.len === 34 && d.deepened) break; await new Promise((r) => setTimeout(r, 50)); }
+    for (let i = 0; i < 2400; i++) { const d = GobanReview.getData(); if (d && d.len === 34 && d.deepened) break; await new Promise((r) => setTimeout(r, 50)); }
     await new Promise((r) => setTimeout(r, 250)); ws.forEach((w) => w.terminate()); Worker.prototype.postMessage = o;
     const d = GobanReview.getData(), res = { say: document.getElementById("review-side-explain").textContent + document.getElementById("review-stat").textContent, list: JSON.stringify(d.blunders.map((b) => [b.i, b.color, b.tier, b.reason, b.best, b.punish, b.gap, b.motif])), n };
     document.getElementById("review-side-close").click(); await new Promise((r) => setTimeout(r, 400)); return res;
@@ -2088,6 +2088,11 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const a = await open(0); await fresh(); const kept = await open(0);
   await forget(); await fresh(); const b = await open(6);
   await page.evaluate(() => { const o = JSON.parse(localStorage.getItem("goban.v17.reviews")); o.v = "0"; localStorage.setItem("goban.v17.reviews", JSON.stringify(o)); }); await fresh(); const old = await open(0);
+  // 被时间打断的结论不记下来
+  await forget(); await fresh();
+  await page.evaluate(() => { GobanEngine.turningPointAsync = async () => ({ ply: 9, best: { r: 5, c: 8 }, why: "", at: null, cut: true }); });
+  await open(0); out.cutKept = await page.evaluate(() => !!localStorage.getItem("goban.v17.reviews"));
+  await fresh();
   out.same = [a.list === b.list, a.say === b.say, a.list === kept.list, a.say === kept.say, a.list === old.list]; out.jobs = [a.n, kept.n, old.n]; out.say = a.say;
   // 小棋盘:连成的那几颗不透明,别的淡
   out.thumb = await page.evaluate(async () => { document.getElementById("sgf-slots").click(); await new Promise((r) => setTimeout(r, 400)); const cv = document.querySelector(".game-thumb"), d = cv.getContext("2d").getImageData(0, 0, 104, 104).data; let solid = 0, faint = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] > 245) solid++; else if (d[i] > 80 && d[i] < 110) faint++; } document.getElementById("slots-close").click(); await new Promise((r) => setTimeout(r, 300)); return [solid, faint]; });
@@ -2108,7 +2113,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     const l = [await at()]; await clicker(page)(7, 7); await page.waitForTimeout(600); l.push(await at());
     await page.evaluate(() => { document.getElementById("sgf-slots").click(); document.querySelector("#games-list .game-open").click(); }); await page.waitForTimeout(900); l.push(await at()); out.still[w] = l;
   }
-  const ok = out.same.every(Boolean) && out.jobs[0] > 2 && out.jobs[1] === 0 && out.jobs[2] > 2 && out.thumb[0] > 100 && out.thumb[1] > 300
+  const ok = out.same.every(Boolean) && out.jobs[0] > 2 && out.jobs[1] === 0 && out.jobs[2] > 2 && out.cutKept === false && out.thumb[0] > 100 && out.thumb[1] > 300
     && out.came.shown && out.came.shown === out.came.want && out.came.after === 0 && Object.values(out.still).every((l) => new Set(l).size === 1) && !page.__errors.length;
   report("S38 v17.6 复盘忙不忙一个答案、再开即到、换版本重算 · 窄窗口棋盘不跳 · 题上点出对方刚下的一手 · 小棋盘留深连成的五颗", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();

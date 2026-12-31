@@ -344,7 +344,7 @@
       d.deepened = unresolved === 0;
       d.gaveUp = !d.deepened;
       d.deepening = false;
-      if (d.deepened && d.swept) keep(d);
+      if (d.deepened && d.swept && !d.partial) keep(d);
       return d;
     };
     deepenPromise = run().catch(() => { d.deepening = d.seeking = false; d.gaveUp = true; return d; });
@@ -374,6 +374,7 @@
     let p = null;
     try { p = await deps.turningPointAsync({ moves: history, loser: me === "b" ? "w" : "b", renju: !!(deps.getRenju && deps.getRenju()), isStale: stale }); } catch (_) { p = null; }
     if (stale()) return;
+    if (!p || p.cut) d.partial = true;
     const at = p && p.ply ? p.ply + 1 : 0;
     d.seal = at > 0 && at < history.length && !d.blunders.some((b) => b.i === at && b.tier === "hard") ? at : 0;
     if (d.seal) { d.blunders = d.blunders.filter((b) => b.i !== at); d.summary = summarize(d.blunders); }
@@ -390,6 +391,7 @@
     try { p = await deps.turningPointAsync({ moves: history, loser: loser, renju: renju, isStale: stale }); } catch (_) { p = null; }
     if (stale()) return;
     d.seeking = false;
+    if (!p || p.cut) d.partial = true;   // 没算完的结论不记下来,下次再开重新算
     if (!p) return;
     d.turning = { ply: p.ply, color: loser };
     if (!p.ply) return;

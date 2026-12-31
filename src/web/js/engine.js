@@ -487,7 +487,7 @@
   /** v13.0:输方最后一次还守得住是在哪一手(见 ai3.js)。要算几秒,没有后台线程就不算 —— 不能卡住界面。 */
   function turningPointAsync(opts) {
     return ask("turningPoint", { moves: opts.moves, loser: opts.loser, renju: !!opts.renju }, {
-      estMs: 8000, graceMs: 16000, initMs: 3000, bg: true, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
+      estMs: 8000, graceMs: 90000, initMs: 3000, bg: true, isStale: opts.isStale, ok: (r) => !!r && typeof r.ply === "number",
     });
   }
 
