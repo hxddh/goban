@@ -1449,14 +1449,14 @@
    * 「相当」不下重样的棋(v8.0):这一手以前在同一局面下过,就在差不多好的几手里挑最少下过的;
    * 重复得越多,越肯退一步换(「相当」跟着输赢调级,强弱自己会找回来)。
    * 只在没有战术压力时换(挡、赢、连杀、漏看都不动);opts.avoid = [{r, c, n}] 由 GobanSession.seenMoves 给。
-   * 只给「相当」用:固定四档试过,多搜这一步会让「普通」明显变强(REVIEW-v7.0)。
+   * 「相当」每局都记;普通、困难、极限只记自己输的那些局(v17.7):堵的是背谱,强弱量过没有变(REVIEW-v17.7)。
    */
-  const ELSE_MARGIN = 250, ELSE_NODES = 3000;
+  const ELSE_MARGIN = 250, ELSE_NODES = 3000, ELSE_NODES_FIXED = 25000; // 固定档换的那一手算得深些,约多等 0.3 秒
   function elsewhere(opts, mv) {
     const used = (m) => { const a = opts.avoid.find((x) => x.r === m.r && x.c === m.c); return a ? a.n : 0; };
     if (!mv || !used(mv) || !/^(search|book)$/.test(lastStage)) return mv;
     const stage = lastStage, info = lastInfo, me = opts.side === "b" || opts.side === "w" ? opts.side : Core.opp(opts.humanColor || "b");
-    const b = opts.board.map((row) => row.slice()), o = { renju: !!opts.renju, toMove: Core.opp(me), nodeBudget: ELSE_NODES };
+    const b = opts.board.map((row) => row.slice()), o = { renju: !!opts.renju, toMove: Core.opp(me), nodeBudget: ELSE_NODES }, fixed = opts.difficulty !== "match";
     const list = [];
     for (let r = 0; r < SZ; r++) for (let c = 0; c < SZ; c++) {
       if (b[r][c]) continue;
@@ -1467,11 +1467,13 @@
     }
     list.sort((x, y) => y.e - x.e);
     const top = list.slice(0, 8);
+    if (fixed) o.nodeBudget = ELSE_NODES_FIXED;
     let own = top.find((x) => x.r === mv.r && x.c === mv.c);
     if (!own) top.push((own = { r: mv.r, c: mv.c, e: 0 }));
     for (const x of top) { b[x.r][x.c] = me; x.s = searchScore(b, me, o); b[x.r][x.c] = ""; }
     const good = top.filter((x) => x.s >= own.s - ELSE_MARGIN * used(mv)).sort((x, y) => used(x) - used(y) || y.s - x.s);
     lastStage = stage; lastInfo = info;
+    if (fixed && used(good[0])) return mv;   // 差不多好的都输过:还是下认真算出来的那一手
     return { r: good[0].r, c: good[0].c };
   }
 

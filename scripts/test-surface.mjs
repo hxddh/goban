@@ -1904,8 +1904,7 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
     const before = GobanCore.boardAfter, seen = new Set(); GobanCore.boardAfter = function (h) { if (h.length === 40) seen.add(JSON.stringify(h)); return before.apply(this, arguments); };
     document.getElementById("open-practice").click(); const now = seen.size; await new Promise((r) => setTimeout(r, 5000)); return { click: now, later: seen.size };
   });
-  const year = new Date().getFullYear();
-  const ok = out.near.rows === 499 && !out.near.full && out.near.more && !out.near.end && !/^\d{4}-/.test(out.near.first) === (new Date(Date.now() - 4 * 864e5).getFullYear() === year) && /^20\d\d-\d\d-\d\d /.test(out.near.last)
+  const ok = out.near.rows === 499 && !out.near.full && out.near.more && !out.near.end && !/^\d{4}-/.test(out.near.first) && /^20\d\d-\d\d-\d\d /.test(out.near.last)
     && JSON.stringify(out.add) === '[500,"x498",500,"x497"]' && /500/.test(out.at.full) && out.scan.click <= 1 && out.scan.later > 5 && !page.__errors.length;
   report("S33 v17.2 对局库留 500 局 · 满了写明 · 往年带年份 · 列表底下淡出 · 点「练习」不现扫整个库", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
@@ -2116,6 +2115,44 @@ const sought = (page) => page.waitForFunction(() => { const d = window.GobanRevi
   const ok = out.same.every(Boolean) && out.jobs[0] > 2 && out.jobs[1] === 0 && out.jobs[2] > 2 && out.cutKept === false && out.thumb[0] > 100 && out.thumb[1] > 300
     && out.came.shown && out.came.shown === out.came.want && out.came.after === 0 && Object.values(out.still).every((l) => new Set(l).size === 1) && !page.__errors.length;
   report("S38 v17.6 复盘忙不忙一个答案、再开即到、换版本重算 · 窄窗口棋盘不跳 · 题上点出对方刚下的一手 · 小棋盘留深连成的五颗", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
+  await page.close();
+}
+
+// ---- S39 v17.7 固定档输过的谱不再走第二遍 · 升级后记下的复盘还在 · 刚跨年时上个月的棋不带年份 ----
+{
+  const page = await newPage();
+  const out = {}, H = [[7, 7], [6, 8], [7, 6], [8, 8], [7, 5], [7, 4], [6, 6], [5, 5], [8, 6], [9, 6], [5, 7], [4, 8], [8, 4], [9, 3], [4, 7], [3, 7], [6, 7], [9, 7]].map(([r, c]) => ({ r, c }));
+  const boot = async (h, diff, human) => {
+    await page.evaluate(([h, diff, human]) => { const keep = localStorage.getItem("goban.v17.lost"); GobanHost.storageSet = () => true; localStorage.clear(); if (keep) localStorage.setItem("goban.v17.lost", keep);
+      localStorage.setItem("goban.v12.save", JSON.stringify({ v: 4, history: h, mode: "ai", difficulty: diff, humanColor: human, ruleSet: "free", elapsedBaseMs: 1000 })); }, [h, diff, human]);
+    await page.reload({ waitUntil: "load" }); await page.waitForTimeout(500);
+  };
+  const lost = () => page.evaluate(() => JSON.parse(localStorage.getItem("goban.v17.lost") || "{}"));
+  // 走到第 n 手前,落下 m:看发给引擎的「避开」是什么
+  const asked = async (n, diff) => {
+    await boot(H.slice(0, n), diff, "b");
+    await page.evaluate(() => { window.__avoid = undefined; const o = Worker.prototype.postMessage; Worker.prototype.postMessage = function (m) { if (m && m.id && m.board && window.__avoid === undefined) window.__avoid = m.avoid || null; return o.apply(this, arguments); }; });
+    await clicker(page)(H[n].r, H[n].c); await page.waitForTimeout(900);
+    return page.evaluate(() => window.__avoid);
+  };
+  const end = async (diff, human, m) => { await boot(human === "b" ? H : H.slice(0, 17), diff, human); await clicker(page)(m[0], m[1]); await page.waitForTimeout(900); };
+  out.before = await asked(2, "normal");
+  await end("easy", "b", [8, 7]); out.easy = Object.keys(await lost());
+  await end("normal", "b", [8, 7]); const st = await lost(); out.normal = [Object.keys(st), Object.keys(st.normal || {}).length];
+  await end("normal", "b", [8, 7]); out.twice = Math.max(...Object.values((await lost()).normal).flatMap((o) => Object.values(o)));
+  out.after = await asked(2, "normal"); out.hard = await asked(2, "hard");
+  // 复盘:记下时的版本号与应用的版本号无关
+  out.kept = await page.evaluate(async () => { localStorage.setItem("goban.v17.reviews", JSON.stringify({ v: "17.6.0", list: [] })); const s = await (await fetch("js/review.js")).text(); return !/GOBAN_VERSION/.test(s) && /KEPT_REV = "\d+\.\d+\.\d+"/.test(s); });
+  // 日期:钟拨到元旦
+  out.when = await page.evaluate(async () => {
+    const real = Date.now, at = new Date(2027, 0, 1, 12).getTime(), D = Date; window.Date = class extends D { constructor(...a) { a.length ? super(...a) : super(at); } static now() { return at; } };
+    localStorage.removeItem("goban.v12.games"); for (const d of [400, 20, 3]) GobanArchive.add({ history: [{ r: 7, c: 7 }], ruleSet: "free", mode: "pvp", result: "b", endedAt: at - d * 864e5 });
+    document.getElementById("sgf-slots").click(); await new Promise((r) => setTimeout(r, 300)); const l = [...document.querySelectorAll(".game-when")].slice(0, 3).map((e) => e.textContent); window.Date = D; return l;
+  });
+  const ok = !(out.before || []).length && out.easy.length === 0 && out.normal[0].join() === "normal" && out.normal[1] > 4
+    && Array.isArray(out.after) && out.after.some((m) => m.r === H[3].r && m.c === H[3].c) && out.twice === 2 && out.after.every((m) => m.n === 1) && !(out.hard || []).length && out.kept
+    && /^12-29 /.test(out.when[0]) && /^12-12 /.test(out.when[1]) && /^2025-11-27 /.test(out.when[2]) && !page.__errors.length;
+  report("S39 v17.7 固定档输过的谱不再走第二遍 · 升级后记下的复盘还在 · 刚跨年时上个月的棋不带年份", ok, JSON.stringify(Object.assign(out, { errors: page.__errors })));
   await page.close();
 }
 
