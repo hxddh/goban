@@ -24,6 +24,7 @@
     "goban.v12.games",
     "goban.v12.match",
     "goban.v12.seen",
+    "goban.v17.lost",
   ];
 
   const FORMAT = "goban-backup";

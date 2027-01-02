@@ -3206,6 +3206,18 @@ const Practice = ctx.GobanPractice;
   assert(d.r === 7 && d.c === 7, "不重样:该挡的四照样挡 (" + [d.r, d.c] + ")");
 }
 
+// --- v17.7 记下的复盘什么时候作废:结论会变的代码动了,就得有人来决定 ---
+{
+  const crypto = await import("crypto");
+  const src = (f) => fs.readFileSync(path.join(root, "src/web/js", f), "utf8"), rv = src("review.js");
+  const part = rv.slice(rv.indexOf("function squash("), rv.indexOf("// ---- 算过的复盘记下来")) + rv.slice(rv.indexOf("function scoreAfter("), rv.indexOf("function tierLabel("));
+  // 注释、空白不算
+  const bare = (s) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "").replace(/\s+/g, " ");
+  const print = crypto.createHash("sha256").update([part, ...["core.js", "ai-util.js", "kernel.js", "net.js", "ai3.js"].map(src)].map(bare).join("\n")).digest("hex").slice(0, 16);
+  const KNOWN = "d88324ce98abf242";
+  assert(part.length > 5000 && print === KNOWN, "复盘用到的代码变了:结论会变就把 review.js 的 KEPT_REV 改成这一版;不会变就只更新这里的指纹 → " + print);
+}
+
 // --- v7.0「相当」:跟着你升降的对手 ---
 {
   const S = ctx.GobanSession, A = ctx.GobanAi3, C = ctx.GobanCore, MAX = A.MATCH_MAX;

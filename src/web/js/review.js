@@ -152,8 +152,9 @@
     return { b: bCount, w: wCount };
   }
 
-  // ---- 算过的复盘记下来(v17.6):再打开同一局不用重算。换了版本就作废;不进备份,丢了再算一遍就是 ----
-  const KEPT_KEY = "goban.v17.reviews", KEPT_MAX = 60;
+  // ---- 算过的复盘记下来(v17.6):再打开同一局不用重算。结论变了才作废;不进备份,丢了再算一遍就是 ----
+  // KEPT_REV:复盘的结论最后一次变是哪一版(v17.7,此前每升一版都作废)。test-game 按代码指纹看着它
+  const KEPT_KEY = "goban.v17.reviews", KEPT_MAX = 60, KEPT_REV = "17.6.0";
   let kept = null;
   const keptKey = () => (human() || "-") + (deps.getRenju && deps.getRenju() ? "r" : "f") + deps.getHistory().map((m) => (m.r * 15 + m.c).toString(36).padStart(2, "0")).join("");
   function loadKept() {
@@ -161,22 +162,22 @@
     kept = [];
     try {
       const o = JSON.parse(global.GobanHost.storageGet(KEPT_KEY));
-      if (o && o.v === global.GOBAN_VERSION && Array.isArray(o.list)) kept = o.list.filter((e) => e && typeof e.k === "string" && Array.isArray(e.adv) && Array.isArray(e.blunders));
+      if (o && o.v === KEPT_REV && Array.isArray(o.list)) kept = o.list.filter((e) => e && typeof e.k === "string" && Array.isArray(e.adv) && Array.isArray(e.blunders));
     } catch (_) {}
     return kept;
   }
   function keep(d) {
-    if (!global.GobanHost || !global.GOBAN_VERSION) return;
+    if (!global.GobanHost) return;
     const k = keptKey(), list = loadKept().filter((e) => e.k !== k);
     list.unshift({
       k: k, adv: d.adv.map((x) => Math.round(x * 1000) / 1000), turning: d.turning, seal: d.seal,
       blunders: d.blunders.map((b) => { const o = Object.assign({}, b); delete o.reason; return o; }),
     });
     kept = list.slice(0, KEPT_MAX);
-    if (!global.GobanHost.storageSet(KEPT_KEY, JSON.stringify({ v: global.GOBAN_VERSION, list: kept }))) global.GobanHost.storageRemove(KEPT_KEY);
+    if (!global.GobanHost.storageSet(KEPT_KEY, JSON.stringify({ v: KEPT_REV, list: kept }))) global.GobanHost.storageRemove(KEPT_KEY);
   }
   function recall(N) {
-    if (N < 2 || !global.GobanHost || !global.GOBAN_VERSION) return null;
+    if (N < 2 || !global.GobanHost) return null;
     const k = keptKey(), e = loadKept().find((x) => x.k === k && x.adv.length === N + 1);
     if (!e) return null;
     const c = JSON.parse(JSON.stringify(e));

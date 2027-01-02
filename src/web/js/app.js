@@ -91,6 +91,26 @@
   function loadSeen() {
     try { const o = JSON.parse(Host.storageGet(SEEN_KEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (_) { return {}; }
   }
+  /** 固定档输过的谱(v17.7):{ 难度: 同上的表 }。赢过一次就照着背下来再赢,没有意思 —— 再走到那个局面,换一手差不多的。
+   *  只记电脑输的:每局都记会一直逼它换,那是另一回事。「入门」本来就随手,不记 */
+  const LOST_KEY = "goban.v17.lost", LOST_FOR = ["normal", "hard", "extreme"];
+  function loadLost() {
+    try { const o = JSON.parse(Host.storageGet(LOST_KEY) || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (_) { return {}; }
+  }
+  function noteLost() {
+    if (mode !== "ai" || result !== humanColor || !LOST_FOR.includes(difficulty)) return;
+    const o = loadLost();
+    o[difficulty] = Session.seenAdd(o[difficulty], history, opp(humanColor), isRenju());
+    Host.storageSet(LOST_KEY, JSON.stringify(o));
+  }
+  /** 这个局面上电脑该避开的几手。重下关键一手时不避:要的就是原来那个对手 */
+  function avoidNow() {
+    if (retry) return undefined;
+    if (difficulty === "match") return Session.seenMoves(loadSeen(), history, isRenju());
+    if (!LOST_FOR.includes(difficulty)) return undefined;
+    // 次数不带过去:次数越多越肯退一步换,「相当」会自己调级,固定档会越换越弱
+    return Session.seenMoves(loadLost()[difficulty], history, isRenju()).map((m) => ({ r: m.r, c: m.c, n: 1 }));
+  }
   function settleMatch() {
     matchPrev = null;
     const g = matchOf();
@@ -1766,7 +1786,7 @@
       const hm = p(d.getHours()) + ":" + p(d.getMinutes());
       const when = dayKey(d) === dayKey(now) ? t("games.today", { t: hm })
         : dayKey(d) === dayKey(yest) ? t("games.yesterday", { t: hm })
-          : (d.getFullYear() === now.getFullYear() ? "" : d.getFullYear() + "-") + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
+          : (now - d < 300 * 86400000 ? "" : d.getFullYear() + "-") + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + hm;
       const res = g.result === "play" ? t("games.res.playing") : g.mode === "ai"
         ? t(g.result === "draw" ? "games.res.draw" : g.result === g.humanColor ? "games.res.win" : "games.res.loss")
         : t(g.result === "b" ? "games.res.b" : g.result === "w" ? "games.res.w" : "games.res.draw");
@@ -2048,7 +2068,7 @@
       difficulty: difficulty,
       think: thinkLevel,
       timeMs: budgetForDiff(difficulty),
-      avoid: difficulty === "match" && !retry ? Session.seenMoves(loadSeen(), history, isRenju()) : undefined,
+      avoid: avoidNow(),
       isStale: () => gen !== gameGen,
     }).then((m) => {
       if (gen !== gameGen) return;
@@ -2151,6 +2171,7 @@
       return;
     }
     settleMatch();
+    noteLost();
     // v1.73(B8):从库里打开的「进行中」一局接着下完,写回原来那一条
     const prev = lastArchiveId ? Archive.get(lastArchiveId) : null;
     // resumed:这一条是「接着下完」写回的,悔棋时退回进行中,而不是整条删掉(v3.2.1)

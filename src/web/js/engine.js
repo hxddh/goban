@@ -63,7 +63,7 @@
       difficulty: (opts && opts.difficulty) || d.difficulty,
       level: opts && opts.level !== undefined ? opts.level : d.level, // 「相当」是哪一级(v7.0)
       // 禁手规则要一路带到引擎:引擎在交货口验这一手是否合法(见 legalizeRenju)
-      avoid: opts && opts.avoid,               // 「相当」在这个局面下过哪儿(v8.0)
+      avoid: opts && opts.avoid,               // 电脑在这个局面下过哪儿(v8.0),固定档只有输过的(v17.7)
       renju: !!(opts && opts.renju !== undefined ? opts.renju : d.renju),
       // 复盘用(v17.6):按算了多少个局面停,不按时间;不沿用上一手的表、不挑对称的点 —— 同一个局面永远同一个回答
       nodeBudget: opts && opts.nodeBudget,
